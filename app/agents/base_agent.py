@@ -2,7 +2,7 @@ import contextlib
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Optional
-
+from core.telemetry.tracer import get_global_tracer
 
 if TYPE_CHECKING:
     from core.telemetry.tracer import Tracer
@@ -75,8 +75,6 @@ class BaseAgent(metaclass=AgentMeta):
         self._current_task: Any | None = None
         self._force_stop = False
 
-        from core.telemetry.tracer import get_global_tracer
-
         tracer = get_global_tracer()
         if tracer:
             tracer.log_agent_creation(
@@ -107,8 +105,6 @@ class BaseAgent(metaclass=AgentMeta):
                 tracer.update_tool_execution(execution_id=exec_id, status="completed", result={})
 
     def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
-        from core.telemetry.tracer import get_global_tracer
-
         tracer = get_global_tracer()
 
         try:
@@ -192,9 +188,6 @@ class BaseAgent(metaclass=AgentMeta):
         if self.state.has_waiting_timeout():
             self.state.resume_from_waiting()
             self.state.add_message("user", "Waiting timeout reached. Resuming execution.")
-
-            from core.telemetry.tracer import get_global_tracer
-
             tracer = get_global_tracer()
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "running")
@@ -341,23 +334,9 @@ class BaseAgent(metaclass=AgentMeta):
         error_msg = str(error.message)
         error_details = error.details
         self.state.add_error(error_msg)
-
-        if self.non_interactive:
-            self.state.set_completed({"success": False, "error": error_msg})
-            if tracer:
-                tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
-                if error_details:
-                    exec_id = tracer.log_tool_execution_start(
-                        self.state.agent_id,
-                        "sandbox_error_details",
-                        {"error": error_msg, "details": error_details},
-                    )
-                    tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
-            return {"success": False, "error": error_msg, "details": error_details}
-
-        self.state.enter_waiting_state()
+        self.state.set_completed({"success": False, "error": error_msg})
         if tracer:
-            tracer.update_agent_status(self.state.agent_id, "sandbox_failed", error_msg)
+            tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
             if error_details:
                 exec_id = tracer.log_tool_execution_start(
                     self.state.agent_id,
@@ -365,7 +344,6 @@ class BaseAgent(metaclass=AgentMeta):
                     {"error": error_msg, "details": error_details},
                 )
                 tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
-
         return {"success": False, "error": error_msg, "details": error_details}
 
     def _handle_llm_error(
@@ -376,23 +354,9 @@ class BaseAgent(metaclass=AgentMeta):
         error_msg = str(error)
         error_details = getattr(error, "details", None)
         self.state.add_error(error_msg)
-
-        if self.non_interactive:
-            self.state.set_completed({"success": False, "error": error_msg})
-            if tracer:
-                tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
-                if error_details:
-                    exec_id = tracer.log_tool_execution_start(
-                        self.state.agent_id,
-                        "llm_error_details",
-                        {"error": error_msg, "details": error_details},
-                    )
-                    tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
-            return {"success": False, "error": error_msg}
-
-        self.state.enter_waiting_state(llm_failed=True)
+        self.state.set_completed({"success": False, "error": error_msg})
         if tracer:
-            tracer.update_agent_status(self.state.agent_id, "llm_failed", error_msg)
+            tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
             if error_details:
                 exec_id = tracer.log_tool_execution_start(
                     self.state.agent_id,
@@ -400,8 +364,7 @@ class BaseAgent(metaclass=AgentMeta):
                     {"error": error_msg, "details": error_details},
                 )
                 tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
-
-        return None
+        return {"success": False, "error": error_msg}
 
     def _handle_iteration_error(
         self,

@@ -5,7 +5,7 @@ import socket
 import time
 from pathlib import Path
 from typing import cast
-
+from core.telemetry.tracer import get_global_tracer
 import docker
 import httpx
 from docker.errors import DockerException, ImageNotFound, NotFound
@@ -45,8 +45,6 @@ class DockerRuntime(AbstractRuntime):
 
     def _get_scan_id(self, agent_id: str) -> str:
         try:
-            from core.telemetry.tracer import get_global_tracer
-
             tracer = get_global_tracer()
             if tracer and tracer.scan_config:
                 return str(tracer.scan_config.get("scan_id", "default-scan"))
