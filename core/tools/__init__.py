@@ -1,6 +1,6 @@
 import os
 
-from strix.config import Config
+from app.config import Config
 
 from .executor import (
     execute_tool,

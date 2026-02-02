@@ -9,7 +9,7 @@ from typing import Any
 
 import defusedxml.ElementTree as DefusedET
 
-from strix.utils.resource_paths import get_strix_resource_path
+from core.utils.resource_paths import get_strix_resource_path
 
 
 tools: list[dict[str, Any]] = []
@@ -30,7 +30,7 @@ class ImplementedInClientSideOnlyError(Exception):
 def _process_dynamic_content(content: str) -> str:
     if "{{DYNAMIC_SKILLS_DESCRIPTION}}" in content:
         try:
-            from strix.skills import generate_skills_description
+            from core.skills import generate_skills_description
 
             skills_description = generate_skills_description()
             content = content.replace("{{DYNAMIC_SKILLS_DESCRIPTION}}", skills_description)

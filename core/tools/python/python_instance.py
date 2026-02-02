@@ -29,7 +29,7 @@ class PythonInstance:
 
     def _setup_proxy_functions(self) -> None:
         try:
-            from strix.tools.proxy import proxy_actions
+            from core.tools.proxy import proxy_actions
 
             proxy_functions = [
                 "list_requests",

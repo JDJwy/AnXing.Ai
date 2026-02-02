@@ -1,6 +1,6 @@
 from typing import Any
 
-from strix.tools.registry import register_tool
+from core.tools.registry import register_tool
 
 
 def calculate_cvss_and_severity(
@@ -153,11 +153,11 @@ def create_vulnerability_report(
     )
 
     try:
-        from strix.telemetry.tracer import get_global_tracer
+        from core.telemetry.tracer import get_global_tracer
 
         tracer = get_global_tracer()
         if tracer:
-            from strix.llm.dedupe import check_duplicate
+            from core.llm.dedupe import check_duplicate
 
             existing_reports = tracer.get_existing_vulnerabilities()
 

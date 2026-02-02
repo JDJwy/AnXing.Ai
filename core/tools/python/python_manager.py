@@ -3,7 +3,7 @@ import contextlib
 import threading
 from typing import Any
 
-from strix.tools.context import get_current_agent_id
+from core.tools.context import get_current_agent_id
 
 from .python_instance import PythonInstance
 
