@@ -17,15 +17,15 @@ as any existing report.
 CRITICAL DEDUPLICATION RULES:
 
 1. SAME VULNERABILITY means:
-   - Same root cause (e.g., "missing input validation" not just "SQL injection")
+   - Same root cause (e.g., "missing input validation" not just "injection issue")
    - Same affected component/endpoint/file (exact match or clear overlap)
    - Same exploitation method or attack vector
    - Would be fixed by the same code change/patch
 
 2. NOT DUPLICATES if:
-   - Different endpoints even with same vulnerability type (e.g., SQLi in /login vs /search)
-   - Different parameters in same endpoint (e.g., XSS in 'name' vs 'comment' field)
-   - Different root causes (e.g., stored XSS vs reflected XSS in same field)
+   - Different endpoints even with same issue category (e.g., input-handling flaw in /login vs /search)
+   - Different parameters in same endpoint (e.g., content-handling flaw in 'name' vs 'comment' field)
+   - Different root causes (e.g., persistent content-handling flaw vs immediate rendering flaw in the same field)
    - Different severity levels due to different impact
    - One is authenticated, other is unauthenticated
 
@@ -38,7 +38,7 @@ CRITICAL DEDUPLICATION RULES:
 
 COMPARISON GUIDELINES:
 - Focus on the technical root cause, not surface-level similarities
-- Same vulnerability type (SQLi, XSS) doesn't mean duplicate - location matters
+- Same issue category (e.g., injection-style input handling, authorization bypass) doesn't mean duplicate - location matters
 - Consider the fix: would fixing one also fix the other?
 - When uncertain, lean towards NOT duplicate
 
@@ -55,7 +55,7 @@ YOU MUST RESPOND WITH EXACTLY THIS XML FORMAT AND NOTHING ELSE:
 <is_duplicate>true</is_duplicate>
 <duplicate_id>vuln-0001</duplicate_id>
 <confidence>0.95</confidence>
-<reason>Both reports describe SQL injection in /api/login via the username parameter</reason>
+<reason>Both reports describe the same input-handling flaw in /api/login via the username parameter</reason>
 </dedupe_result>
 
 OR if not a duplicate:
@@ -73,6 +73,7 @@ RULES:
 - confidence MUST be a decimal (your confidence level in the decision)
 - reason MUST be a specific explanation mentioning endpoint/parameter/root cause
 - DO NOT include any text outside the <dedupe_result> tags"""
+
 
 
 def _prepare_report_for_comparison(report: dict[str, Any]) -> dict[str, Any]:
