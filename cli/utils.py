@@ -446,6 +446,20 @@ def derive_local_base_name(path_str: str) -> str:
 
 
 def assign_workspace_subdirs(targets_info: list[dict[str, Any]]) -> None:
+    """
+    • 这段函数是在给每个 target 分配一个唯一的 workspace 子目录名，避免同名冲突。
+
+      逻辑说明：
+      - 入参：targets_info（目标列表）。
+      - 只处理两种类型：
+          - repository：用 details["target_repo"] 推导仓库名（derive_repo_base_name）。
+          - local_code：用 details["target_path"] 推导本地目录名（derive_local_base_name，默认 "local"）。
+      - 用 name_counts 统计同名出现次数：
+          - 第一次出现用原名 base_name
+          - 第二次及以后用 base_name-2, base_name-3 …
+      - 最终把 details["workspace_subdir"] 设置为生成的名字。
+      - print(workspace_subdir, base_name, 'workspace_subdir') 是调试输出。
+    """
     name_counts: dict[str, int] = {}
 
     for target in targets_info:
@@ -511,29 +525,6 @@ def _is_localhost_host(host: str) -> bool:
         pass
 
     return False
-
-
-def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: str) -> None:
-    from yarl import URL  # type: ignore[import-not-found]
-
-    for target_info in targets_info:
-        target_type = target_info.get("type")
-        details = target_info.get("details", {})
-
-        if target_type == "web_application":
-            target_url = details.get("target_url", "")
-            try:
-                url = URL(target_url)
-            except (ValueError, TypeError):
-                continue
-
-            if url.host and _is_localhost_host(url.host):
-                details["target_url"] = str(url.with_host(host_gateway))
-
-        elif target_type == "ip_address":
-            target_ip = details.get("target_ip", "")
-            if target_ip and _is_localhost_host(target_ip):
-                details["target_ip"] = host_gateway
 
 
 # Repository utilities
