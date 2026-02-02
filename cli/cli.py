@@ -5,23 +5,18 @@ import signal
 import sys
 from typing import Any
 
-from strix.telemetry import get_global_tracer
+from core.telemetry import get_global_tracer
 
-from strix.agents.StrixAgent import StrixAgent
-from strix.llm.config import LLMConfig
-from strix.telemetry.tracer import Tracer, set_global_tracer
+from app.agents import StrixAgent
+from core.llm.config import LLMConfig
+from core.telemetry.tracer import Tracer, set_global_tracer
 
 from .utils import format_vulnerability_report
 
 
 def run_cli(args: Any) -> None:  # noqa: PLR0915
     logger = logging.getLogger(__name__)
-    debug_enabled = bool(getattr(args, "debug", False))
     flow_prefix = "【流程】"
-
-    def debug_log(message: str, *params: Any) -> None:
-        if debug_enabled:
-            logger.debug(message, *params)
 
     print(f"{flow_prefix} 初始化扫描配置")
     scan_mode = getattr(args, "scan_mode", "deep")
@@ -68,7 +63,7 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     tracer.vulnerability_found_callback = display_vulnerability
 
     def cleanup_on_exit() -> None:
-        from strix.runtime import cleanup_runtime
+        from core.sandbox import cleanup_runtime
         """
         • 这是一个“把扫描结果落盘”的函数，负责把最终报告和漏洞详情写到 strix_runs/<run_id>/ 目录里。
 

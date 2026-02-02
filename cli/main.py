@@ -14,11 +14,15 @@ from typing import Any
 import litellm
 from docker.errors import DockerException
 
-from strix.config import Config
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from app.config import Config
 
 
-from strix.interface.cli import run_cli  # noqa: E402
-from strix.interface.utils import (  # noqa: E402
+from cli.cli import run_cli  # noqa: E402
+from cli.utils import (  # noqa: E402
     assign_workspace_subdirs,
     build_final_stats_text,
     check_docker_connection,
@@ -30,8 +34,8 @@ from strix.interface.utils import (  # noqa: E402
     rewrite_localhost_targets,
     validate_llm_response,
 )
-from strix.runtime.docker_runtime import HOST_GATEWAY_HOSTNAME  # noqa: E402
-from strix.telemetry.tracer import get_global_tracer  # noqa: E402
+from core.sandbox.docker_runtime import HOST_GATEWAY_HOSTNAME  # noqa: E402
+from core.telemetry.tracer import get_global_tracer  # noqa: E402
 
 
 _DEBUG_ENV_VARS = ("STRIX_DEBUG", "STRIX_LOG_DEBUG")

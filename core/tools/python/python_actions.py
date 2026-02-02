@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from strix.tools.registry import register_tool
+from core.tools.registry import register_tool
 
 
 PythonAction = Literal["new_session", "execute", "close", "list_sessions"]

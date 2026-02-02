@@ -68,9 +68,9 @@ class ToolExecutionResponse(BaseModel):
 
 
 def _run_tool(agent_id: str, tool_name: str, kwargs: dict[str, Any]) -> Any:
-    from strix.tools.argument_parser import convert_arguments
-    from strix.tools.context import set_current_agent_id
-    from strix.tools.registry import get_tool_by_name
+    from core.tools.argument_parser import convert_arguments
+    from core.tools.context import set_current_agent_id
+    from core.tools.registry import get_tool_by_name
 
     set_current_agent_id(agent_id)
 

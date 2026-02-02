@@ -1,6 +1,6 @@
 import os
 
-from strix.config import Config
+from app.config import Config
 
 
 class LLMConfig:

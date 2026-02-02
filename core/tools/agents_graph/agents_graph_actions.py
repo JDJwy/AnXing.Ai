@@ -1,9 +1,9 @@
 import logging
 import threading
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
-from strix.tools.registry import register_tool
+from core.tools.registry import register_tool
 
 
 _agent_graph: dict[str, Any] = {
@@ -22,6 +22,8 @@ _agent_instances: dict[str, Any] = {}
 _agent_states: dict[str, Any] = {}
 
 logger = logging.getLogger(__name__)
+
+UTC = timezone.utc
 
 
 def _run_agent_in_thread(
@@ -224,7 +226,7 @@ def create_agent(
             }
 
         if skill_list:
-            from strix.skills import get_all_skill_names, validate_skill_names
+            from core.skills import get_all_skill_names, validate_skill_names
 
             validation = validate_skill_names(skill_list)
             if validation["invalid"]:
@@ -238,9 +240,9 @@ def create_agent(
                     "agent_id": None,
                 }
 
-        from strix.agents import StrixAgent
-        from strix.agents.state import AgentState
-        from strix.llm.config import LLMConfig
+        from app.agents import StrixAgent
+        from app.agents.state import AgentState
+        from core.llm.config import LLMConfig
 
         state = AgentState(task=task, agent_name=name, parent_id=parent_id, max_iterations=300)
 
@@ -532,7 +534,7 @@ def stop_agent(agent_id: str) -> dict[str, Any]:
         agent_node["status"] = "stopping"
 
         try:
-            from strix.telemetry.tracer import get_global_tracer
+            from core.telemetry.tracer import get_global_tracer
 
             tracer = get_global_tracer()
             if tracer:
@@ -625,7 +627,7 @@ def wait_for_message(
             _agent_graph["nodes"][agent_id]["waiting_reason"] = reason
 
         try:
-            from strix.telemetry.tracer import get_global_tracer
+            from core.telemetry.tracer import get_global_tracer
 
             tracer = get_global_tracer()
             if tracer:

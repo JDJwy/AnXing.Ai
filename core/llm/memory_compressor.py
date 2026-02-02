@@ -3,7 +3,7 @@ from typing import Any
 
 import litellm
 
-from strix.config import Config
+from app.config import Config
 
 
 logger = logging.getLogger(__name__)

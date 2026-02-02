@@ -9,17 +9,17 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from litellm import completion, completion_cost, supports_reasoning
 from litellm.utils import supports_prompt_caching, supports_vision
 
-from strix.config import Config
-from strix.llm.config import LLMConfig
-from strix.llm.memory_compressor import MemoryCompressor
-from strix.llm.utils import (
+from app.config import Config
+from core.llm.config import LLMConfig
+from core.llm.memory_compressor import MemoryCompressor
+from core.llm.utils import (
     _truncate_to_first_function,
     fix_incomplete_tool_call,
     parse_tool_invocations,
 )
-from strix.skills import load_skills
-from strix.tools import get_tools_prompt
-from strix.utils.resource_paths import get_strix_resource_path
+from core.skills import load_skills
+from core.tools import get_tools_prompt
+from core.utils.resource_paths import get_strix_resource_path
 
 
 litellm.drop_params = True
@@ -117,7 +117,7 @@ class LLM:
             """
             return str(result)
         except Exception as e:  # noqa: BLE001
-            print(e.with_traceback(1))
+            print(e.with_traceback(None))
             return ""
 
     def set_agent_identity(self, agent_name: str | None, agent_id: str | None) -> None:

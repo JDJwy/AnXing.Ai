@@ -1,6 +1,6 @@
 from typing import Any
 
-from strix.tools.registry import register_tool
+from core.tools.registry import register_tool
 
 
 def _validate_root_agent(agent_state: Any) -> dict[str, Any] | None:
@@ -16,7 +16,7 @@ def _validate_root_agent(agent_state: Any) -> dict[str, Any] | None:
 
 def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
     try:
-        from strix.tools.agents_graph.agents_graph_actions import _agent_graph
+        from core.tools.agents_graph.agents_graph_actions import _agent_graph
 
         if agent_state and agent_state.agent_id:
             current_agent_id = agent_state.agent_id
@@ -114,7 +114,7 @@ def finish_scan(
         return {"success": False, "message": "Validation failed", "errors": validation_errors}
 
     try:
-        from strix.telemetry.tracer import get_global_tracer
+        from core.telemetry.tracer import get_global_tracer
 
         tracer = get_global_tracer()
         if tracer:

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 
 if TYPE_CHECKING:
-    from strix.telemetry.tracer import Tracer
+    from core.telemetry.tracer import Tracer
 
 from jinja2 import (
     Environment,
@@ -13,11 +13,11 @@ from jinja2 import (
     select_autoescape,
 )
 
-from strix.llm import LLM, LLMConfig, LLMRequestFailedError
-from strix.llm.utils import clean_content
-from strix.runtime import SandboxInitializationError
-from strix.tools import process_tool_invocations
-from strix.utils.resource_paths import get_strix_resource_path
+from core.llm import LLM, LLMConfig, LLMRequestFailedError
+from core.llm.utils import clean_content
+from core.sandbox import SandboxInitializationError
+from core.tools import process_tool_invocations
+from core.utils.resource_paths import get_strix_resource_path
 
 from .state import AgentState
 
@@ -81,7 +81,7 @@ class BaseAgent(metaclass=AgentMeta):
         self._current_task: Any | None = None
         self._force_stop = False
 
-        from strix.telemetry.tracer import get_global_tracer
+        from core.telemetry.tracer import get_global_tracer
 
         tracer = get_global_tracer()
         if tracer:
@@ -115,7 +115,7 @@ class BaseAgent(metaclass=AgentMeta):
         self._add_to_agents_graph()
 
     def _add_to_agents_graph(self) -> None:
-        from strix.tools.agents_graph import agents_graph_actions
+        from core.tools.agents_graph import agents_graph_actions
 
         node = {
             "id": self.state.agent_id,
@@ -147,7 +147,7 @@ class BaseAgent(metaclass=AgentMeta):
             agents_graph_actions._root_agent_id = self.state.agent_id
 
     def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
-        from strix.telemetry.tracer import get_global_tracer
+        from core.telemetry.tracer import get_global_tracer
 
         tracer = get_global_tracer()
 
@@ -243,14 +243,14 @@ class BaseAgent(metaclass=AgentMeta):
             self.state.resume_from_waiting()
             self.state.add_message("user", "Waiting timeout reached. Resuming execution.")
 
-            from strix.telemetry.tracer import get_global_tracer
+            from core.telemetry.tracer import get_global_tracer
 
             tracer = get_global_tracer()
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "running")
 
             try:
-                from strix.tools.agents_graph.agents_graph_actions import _agent_graph
+                from core.tools.agents_graph.agents_graph_actions import _agent_graph
 
                 if self.state.agent_id in _agent_graph["nodes"]:
                     _agent_graph["nodes"][self.state.agent_id]["status"] = "running"
@@ -304,7 +304,7 @@ class BaseAgent(metaclass=AgentMeta):
 
         sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
         if not sandbox_mode and self.state.sandbox_id is None:
-            from strix.runtime import get_runtime
+            from core.sandbox import get_runtime
 
             try:
                 runtime = get_runtime()
@@ -318,7 +318,7 @@ class BaseAgent(metaclass=AgentMeta):
                 if "agent_id" in sandbox_info:
                     self.state.sandbox_info["agent_id"] = sandbox_info["agent_id"]
             except Exception as e:
-                from strix.telemetry import posthog
+                from core.telemetry import posthog
 
                 posthog.error("sandbox_init_error", str(e))
                 raise
@@ -400,7 +400,7 @@ class BaseAgent(metaclass=AgentMeta):
 
     def _check_agent_messages(self, state: AgentState) -> None:  # noqa: PLR0912
         try:
-            from strix.tools.agents_graph.agents_graph_actions import _agent_graph, _agent_messages
+            from core.tools.agents_graph.agents_graph_actions import _agent_graph, _agent_messages
 
             agent_id = state.agent_id
             if not agent_id or agent_id not in _agent_messages:
@@ -419,7 +419,7 @@ class BaseAgent(metaclass=AgentMeta):
                                     state.resume_from_waiting()
                                     has_new_messages = True
 
-                                    from strix.telemetry.tracer import get_global_tracer
+                                    from core.telemetry.tracer import get_global_tracer
 
                                     tracer = get_global_tracer()
                                     if tracer:
@@ -428,7 +428,7 @@ class BaseAgent(metaclass=AgentMeta):
                                 state.resume_from_waiting()
                                 has_new_messages = True
 
-                                from strix.telemetry.tracer import get_global_tracer
+                                from core.telemetry.tracer import get_global_tracer
 
                                 tracer = get_global_tracer()
                                 if tracer:
@@ -470,7 +470,7 @@ class BaseAgent(metaclass=AgentMeta):
                         message["read"] = True
 
                 if has_new_messages and not state.is_waiting_for_input():
-                    from strix.telemetry.tracer import get_global_tracer
+                    from core.telemetry.tracer import get_global_tracer
 
                     tracer = get_global_tracer()
                     if tracer:

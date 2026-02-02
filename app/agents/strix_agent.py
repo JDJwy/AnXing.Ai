@@ -1,7 +1,7 @@
 from typing import Any
 
-from strix.agents.base_agent import BaseAgent
-from strix.llm.config import LLMConfig
+from app.agents.base_agent import BaseAgent
+from core.llm.config import LLMConfig
 
 
 class StrixAgent(BaseAgent):
