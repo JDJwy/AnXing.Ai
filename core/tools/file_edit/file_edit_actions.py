@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
-from strix.tools.registry import register_tool
+from core.tools.registry import register_tool
 
 
 def _parse_file_editor_output(output: str) -> dict[str, Any]:

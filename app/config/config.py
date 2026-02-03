@@ -16,7 +16,6 @@ class Config:
     strix_memory_compressor_timeout = "30"
     llm_timeout = "300"
     # Tool & Feature Configuration
-    perplexity_api_key = None
     strix_disable_browser = "false"
 
     # Runtime Configuration

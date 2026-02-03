@@ -5,7 +5,7 @@ import socket
 import time
 from pathlib import Path
 from typing import cast
-
+from core.telemetry.tracer import get_global_tracer
 import docker
 import httpx
 from docker.errors import DockerException, ImageNotFound, NotFound
@@ -13,7 +13,7 @@ from docker.models.containers import Container
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
-from strix.config import Config
+from app.config import Config
 
 from . import SandboxInitializationError
 from .runtime import AbstractRuntime, SandboxInfo
@@ -45,8 +45,6 @@ class DockerRuntime(AbstractRuntime):
 
     def _get_scan_id(self, agent_id: str) -> str:
         try:
-            from strix.telemetry.tracer import get_global_tracer
-
             tracer = get_global_tracer()
             if tracer and tracer.scan_config:
                 return str(tracer.scan_config.get("scan_id", "default-scan"))

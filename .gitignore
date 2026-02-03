@@ -1,0 +1,8 @@
+*.pyc
+.idea
+sctest.py
+demo.py
+*test.py
+venv
+__pycache__
+.vscode
