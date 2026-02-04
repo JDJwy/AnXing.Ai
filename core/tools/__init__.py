@@ -1,14 +1,8 @@
-import os
-
-from app.config import Config
-
 from .executor import (
     execute_tool,
     execute_tool_invocation,
     execute_tool_with_validation,
-    extract_screenshot_from_result,
     process_tool_invocations,
-    remove_screenshot_from_result,
     validate_tool_availability,
 )
 from .registry import (
@@ -21,39 +15,27 @@ from .registry import (
     tools,
 )
 
+# Ensure tool modules are imported so @register_tool runs.
+from core.tools.file_edit import file_edit_actions  # noqa: F401,E402
+from core.tools.finish import finish_actions  # noqa: F401,E402
+from core.tools.python import python_actions  # noqa: F401,E402
+from core.tools.reporting import reporting_actions  # noqa: F401,E402
+from core.tools.terminal import terminal_actions  # noqa: F401,E402
+from core.tools.thinking import thinking_actions  # noqa: F401,E402
 
-SANDBOX_MODE = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
 
-HAS_PERPLEXITY_API = bool(Config.get("perplexity_api_key"))
-
-if not SANDBOX_MODE:
-    from .agents_graph import *  # noqa: F403
-
-    from .file_edit import *  # noqa: F403
-    from .finish import *  # noqa: F403
-    from .python import *  # noqa: F403
-    from .reporting import *  # noqa: F403
-    from .terminal import *  # noqa: F403
-    from .thinking import *  # noqa: F403
-    from .todo import *  # noqa: F403
-else:
-    from .file_edit import *  # noqa: F403
-    from .python import *  # noqa: F403
-    from .terminal import *  # noqa: F403
 
 __all__ = [
     "ImplementedInClientSideOnlyError",
     "execute_tool",
     "execute_tool_invocation",
     "execute_tool_with_validation",
-    "extract_screenshot_from_result",
     "get_tool_by_name",
     "get_tool_names",
     "get_tools_prompt",
     "needs_agent_state",
     "process_tool_invocations",
     "register_tool",
-    "remove_screenshot_from_result",
     "tools",
     "validate_tool_availability",
 ]

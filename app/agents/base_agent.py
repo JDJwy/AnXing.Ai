@@ -108,9 +108,11 @@ class BaseAgent(metaclass=AgentMeta):
         tracer = get_global_tracer()
 
         try:
+            print(111111111111)
             self._initialize_sandbox_and_state(task)
         except SandboxInitializationError as e:
             return self._handle_sandbox_error(e, tracer)
+        print(2222222222222)
 
         while True:
             if self._force_stop:
@@ -234,10 +236,7 @@ class BaseAgent(metaclass=AgentMeta):
             )
 
     def _initialize_sandbox_and_state(self, task: str) -> None:
-        import os
-
-        sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-        if not sandbox_mode and self.state.sandbox_id is None:
+        if self.state.sandbox_id is None:
             from core.sandbox import get_runtime
 
             try:
@@ -260,8 +259,10 @@ class BaseAgent(metaclass=AgentMeta):
         self.state.add_message("user", task)
 
     def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
+        print(44444)
         response = self.llm.generate(self.state.get_conversation_history())
         final_response = response
+        print(response)
         if tracer and response.content:
             tracer.update_streaming_content(self.state.agent_id, response.content)
 

@@ -6,6 +6,7 @@ Agent Interface
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from docker.errors import DockerException
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+print(ROOT_DIR,'AAAAAAAAAAAa')
 
 from app.config import Config
 from cli.cli import run_cli  # noqa: E402
@@ -128,27 +130,19 @@ def check_docker_installed() -> None:
         sys.exit(1)
 
 
-def pull_docker_image() -> None:
+def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> None:
     client = check_docker_connection()
-
     if image_exists(client, Config.get("strix_image")):  # type: ignore[arg-type]
         return
 
-    print()
-    print(f"Pulling image {Config.get('strix_image')}")
-    print("This only happens on first run and may take a few minutes...")
-    try:
-        for _line in client.api.pull(Config.get("strix_image"), stream=True, decode=True):
-            pass
-    except DockerException as e:
-        print()
-        print("FAILED TO PULL IMAGE")
-        print(f"Could not download: {Config.get('strix_image')}")
-        print(str(e))
-        sys.exit(1)
-
-    print("Docker image ready")
-    print()
+    print(dockerfile_path, context_dir)
+    result = subprocess.run(  # noqa: S603
+        ["docker", "build", "-t", image_tag, "-f", str(dockerfile_path), str(context_dir)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise DockerException(f"构建镜像失败: {result.stderr.strip()}")
 
 
 def warm_up_llm() -> None:
@@ -310,12 +304,10 @@ def main() -> None:
     flow_prefix = "【流程】"
     print(f"{flow_prefix} 解析参数完成")
     # docker entrypoint.sh中设置
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-    if sandbox_mode:
-        print(f"{flow_prefix} 检查 Docker 可用性")
-        check_docker_installed()
-        print(f"{flow_prefix} 拉取/准备运行镜像")
-        pull_docker_image()
+    print(f"{flow_prefix} 检查 Docker 可用性")
+    check_docker_installed()
+    print(f"{flow_prefix} 拉取/准备运行镜像")
+    build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "strix-sandbox-ubuntu:latest")
 
     print(f"{flow_prefix} 校验环境变量")
     validate_environment()

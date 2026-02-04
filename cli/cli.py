@@ -95,7 +95,6 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
 
     set_global_tracer(tracer)
 
-    logger.info(f"Scan mode: {scan_mode}")
     if args.instruction:
         logger.info("客户提供instructions")
     try:
