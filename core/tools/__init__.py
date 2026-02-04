@@ -35,7 +35,6 @@ if not SANDBOX_MODE:
     from .reporting import *  # noqa: F403
     from .terminal import *  # noqa: F403
     from .thinking import *  # noqa: F403
-    from .todo import *  # noqa: F403
 else:
     from .file_edit import *  # noqa: F403
     from .python import *  # noqa: F403

@@ -223,13 +223,56 @@ def _check_error_result(result: Any) -> tuple[bool, Any]:
     is_error = False
     error_payload: Any = None
 
-    if (isinstance(result, dict) and "error" in result) or (
-        isinstance(result, str) and result.strip().lower().startswith("error:")
-    ):
-        is_error = True
-        error_payload = result
+    if isinstance(result, dict):
+        if "error" in result:
+            is_error = True
+            error_payload = result.get("error") or result
+        elif result.get("success") is False:
+            is_error = True
+            error_payload = result.get("error") or result.get("message") or result
+    elif isinstance(result, str):
+        normalized = result.strip().lower()
+        if normalized.startswith("error"):
+            is_error = True
+            error_payload = result
 
     return is_error, error_payload
+
+
+def _summarize_error_payload(error_payload: Any) -> str:
+    if error_payload is None:
+        return "unknown"
+
+    if isinstance(error_payload, dict):
+        value = (
+            error_payload.get("error")
+            or error_payload.get("message")
+            or error_payload.get("detail")
+            or error_payload
+        )
+    else:
+        value = error_payload
+
+    text = str(value)
+    text = " ".join(text.split())
+    if len(text) > 500:
+        text = text[:500] + "... [truncated]"
+    return text
+
+
+def _log_tool_result(tool_name: str, is_error: bool, error_payload: Any) -> None:
+    if is_error:
+        reason = _summarize_error_payload(error_payload)
+        logger.info(
+            "事件=tool_result 说明=工具调用结果 字段=tool=%s status=failed reason=%s",
+            tool_name,
+            reason,
+        )
+    else:
+        logger.info(
+            "事件=tool_result 说明=工具调用结果 字段=tool=%s status=success",
+            tool_name,
+        )
 
 
 def _update_tracer_with_result(
@@ -369,6 +412,7 @@ def _execute_single_tool(
         result = execute_tool_invocation(tool_inv, agent_state)
 
         is_error, error_payload = _check_error_result(result)
+        _log_tool_result(tool_name, is_error, error_payload)
 
         if (
             tool_name in ("finish_scan", "agent_finish")
@@ -394,6 +438,7 @@ def _execute_single_tool(
 
     except (ConnectionError, RuntimeError, ValueError, TypeError, OSError) as e:
         error_msg = str(e)
+        _log_tool_result(tool_name, True, error_msg)
         if tracer and execution_id:
             tracer.update_tool_execution(execution_id, "error", error_msg)
         logger.exception("Tool execution failed: %s agent=%s", tool_name, agent_id)

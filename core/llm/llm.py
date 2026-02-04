@@ -6,12 +6,16 @@ from typing import Any
 
 import litellm
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from core.utils.logging import get_logger
+
+logger = get_logger(__name__)
 from litellm import completion, completion_cost, supports_reasoning
 from litellm.utils import supports_prompt_caching, supports_vision
 
 from app.config import Config
 from core.llm.config import LLMConfig
-from core.llm.memory_compressor import MemoryCompressor
+from core.llm.memory_compressor import MemoryCompressor, _extract_message_text, _get_message_tokens
 from core.llm.utils import (
     _truncate_to_first_function,
     fix_incomplete_tool_call,
@@ -86,8 +90,11 @@ class LLM:
             """
             prompt_dir = get_strix_resource_path("agents", agent_name)
             skills_dir = get_strix_resource_path("skills")
-            print(prompt_dir,'prompt_dir')
-            print(skills_dir,'skills_dir')
+            logger.debug(
+                "事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=%s,skills_dir=%s",
+                prompt_dir,
+                skills_dir,
+            )
             env = Environment(
                 loader=FileSystemLoader([prompt_dir, skills_dir]),
                 autoescape=select_autoescape(enabled_extensions=(), default_for_string=False),
@@ -117,7 +124,7 @@ class LLM:
             """
             return str(result)
         except Exception as e:  # noqa: BLE001
-            print(e.with_traceback(None))
+            logger.error("事件=prompt_load 说明=加载 system prompt 失败 字段=error=%s", e)
             return ""
 
     def set_agent_identity(self, agent_name: str | None, agent_id: str | None) -> None:
@@ -151,7 +158,6 @@ class LLM:
 
                 """
                 content = fix_incomplete_tool_call(_truncate_to_first_function(content))
-
                 return LLMResponse(
                     content=content,
                     tool_invocations=parse_tool_invocations(content),
@@ -186,11 +192,37 @@ class LLM:
         conversation_history.clear()
         conversation_history.extend(compressed)
         messages.extend(compressed)
-        print(compressed,"compressed")
+        logger.debug("事件=conversation_compress 说明=压缩对话内容 字段=compressed=%s", compressed)
         if self._is_anthropic() and self.config.enable_prompt_caching:
             messages = self._add_cache_control(messages)
 
+        self._log_request_message_summary(messages)
+
         return messages
+
+    def _log_request_message_summary(self, messages: list[dict[str, Any]]) -> None:
+        model_name = self.config.model_name
+        if not messages:
+            lines = [
+                "事件=conversation_request 说明=本次请求消息摘要",
+                "    total_chars: 0",
+                "    total_tokens: 0",
+            ]
+            logger.info("\n".join(lines))
+            return
+
+        lines = ["事件=conversation_request 说明=本次请求消息摘要"]
+        total_chars = 0
+        total_tokens = 0
+        for msg in messages:
+            text = _extract_message_text(msg)
+            chars = len(text)
+            tokens = _get_message_tokens(msg, model_name)
+            total_chars += chars
+            total_tokens += tokens
+        lines.append(f"    total_chars: {total_chars}")
+        lines.append(f"    total_tokens: {total_tokens}")
+        logger.info("\n".join(lines))
 
     def _build_completion_args(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         if not self._supports_vision():
