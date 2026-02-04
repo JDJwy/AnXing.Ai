@@ -265,6 +265,16 @@ class BaseAgent(metaclass=AgentMeta):
         self.state.add_message("user", task)
 
     def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
+        self.llm.set_iteration(self.state.iteration)
+        history = self.state.get_conversation_history()
+        prev_count_raw = self.state.context.get("log_prev_message_count", 0)
+        try:
+            prev_count = int(prev_count_raw)
+        except (TypeError, ValueError):
+            prev_count = 0
+        if prev_count < 0 or prev_count > len(history):
+            prev_count = 0
+        self.llm.set_log_delta_messages(list(history[prev_count:]))
         response = self.llm.generate(self.state.get_conversation_history())
         final_response = response
         if tracer and response.content:
