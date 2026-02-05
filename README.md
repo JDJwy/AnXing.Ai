@@ -30,18 +30,16 @@ pip install -r requirements-base.txt
 说明：Docker 镜像内会安装 `requirements-sandbox.txt` 中的依赖与安全工具，默认不需要在本机安装该文件里的依赖。
 
 ## 配置
-最少需要配置 LLM 模型名称：
+ LLM 配置：
 ```bash
 export STRIX_LLM="openai/gpt-5"
-```
-
-示例（云端或本地模型）：
-```bash
 export LLM_API_KEY="your-api-key"
 export LLM_API_BASE="http://localhost:11434"
 ```
 
 完整配置清单（环境变量）：
+
+LLM 相关：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `STRIX_LLM` | 无 | 必填，LLM 模型名称 |
@@ -55,10 +53,10 @@ export LLM_API_BASE="http://localhost:11434"
 | `STRIX_MEMORY_COMPRESSOR_TIMEOUT` | `30` | 记忆压缩超时（秒） |
 | `LLM_TIMEOUT` | `300` | LLM 请求超时（秒） |
 | `STRIX_MOCK_LLM` | `false` | 设为 `true` 跳过 LLM 预热 |
-| `STRIX_DISABLE_BROWSER` | `false` | 预留字段，当前未使用 |
-| `PERPLEXITY_API_KEY` | 无 | 可选，Perplexity API Key |
-| `STRIX_SANDBOX_MODE` | `false` | 预留字段，当前未使用 |
-| `STRIX_NO_DOCKER` | `false` | 预留字段，当前未使用 |
+
+日志相关：
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
 | `STRIX_LOG_LEVEL` | `INFO` | 控制台日志级别 |
 | `STRIX_LOG_FILE_LEVEL` | `DEBUG` | 文件日志级别 |
 | `STRIX_LLM_LOG_LEVEL` | `DEBUG` | LLM 日志级别 |
@@ -70,10 +68,22 @@ export LLM_API_BASE="http://localhost:11434"
 | `STRIX_LLM_LOGGER_PREFIXES` | `core.llm` | LLM 日志前缀过滤 |
 | `STRIX_DEBUG` | 无 | 工具 I/O 调试输出 |
 | `STRIX_LOG_DEBUG` | 无 | `STRIX_DEBUG` 别名 |
+
+沙箱与运行时：
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
 | `STRIX_IMAGE` | `strix-sandbox-ubuntu:latest` | 沙箱镜像名 |
 | `STRIX_RUNTIME_BACKEND` | `docker` | 沙箱后端（当前仅支持 `docker`） |
 | `STRIX_SANDBOX_EXECUTION_TIMEOUT` | `120` | 沙箱内工具执行超时（秒） |
 | `STRIX_SANDBOX_CONNECT_TIMEOUT` | `10` | 沙箱连接超时（秒） |
+| `STRIX_SANDBOX_MODE` | `false` | 预留字段，当前未使用 |
+| `STRIX_NO_DOCKER` | `false` | 预留字段，当前未使用 |
+
+其他：
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `STRIX_DISABLE_BROWSER` | `false` | 预留字段，当前未使用 |
+| `PERPLEXITY_API_KEY` | 无 | 可选，Perplexity API Key |
 | `STRIX_TELEMETRY` | `1` | 预留字段，当前未使用 |
 
 ## 运行
