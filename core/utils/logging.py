@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import logging
+import os
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Iterable
+
+_CONFIGURED = False
+_CONSOLE_HANDLER_CONFIGURED = False
+_FILE_HANDLERS_CONFIGURED = False
+
+
+class _PrefixFilter(logging.Filter):
+    def __init__(self, prefixes: Iterable[str]) -> None:
+        super().__init__()
+        self._prefixes = tuple(p for p in (p.strip() for p in prefixes) if p)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not self._prefixes:
+            return False
+        name = record.name
+        return any(name.startswith(prefix) for prefix in self._prefixes)
+
+
+def _parse_level(value: str | None, default: int) -> int:
+    if not value:
+        return default
+    upper = value.upper()
+    if upper.isdigit():
+        return int(upper)
+    return logging._nameToLevel.get(upper, default)
+
+
+def _parse_int(value: str | None, default: int) -> int:
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+def setup_logging(
+    console_level: str | None = None,
+    log_dir: str | Path | None = None,
+    log_file: str | None = None,
+    llm_log_file: str | None = None,
+    enable_file_logging: bool = True,
+    reconfigure_files: bool = False,
+) -> None:
+    global _CONFIGURED, _CONSOLE_HANDLER_CONFIGURED, _FILE_HANDLERS_CONFIGURED
+
+    root = logging.getLogger()
+    if not _CONFIGURED:
+        root.setLevel(logging.DEBUG)
+        _CONFIGURED = True
+
+    if not _CONSOLE_HANDLER_CONFIGURED:
+        console_level = console_level or os.getenv("STRIX_LOG_LEVEL", "INFO")
+        console_handler = logging.StreamHandler()
+        console_handler.setLevel(_parse_level(console_level, logging.INFO))
+        console_handler.setFormatter(
+            logging.Formatter(
+                "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
+        )
+        setattr(console_handler, "_specter_console", True)
+        root.addHandler(console_handler)
+        _CONSOLE_HANDLER_CONFIGURED = True
+
+        # Suppress LiteLLM's internal DEBUG logging to keep console clean.
+        for name in ("LiteLLM", "litellm"):
+            ll = logging.getLogger(name)
+            ll.handlers.clear()
+            ll.propagate = False
+            ll.setLevel(logging.WARNING)
+
+    if not enable_file_logging:
+        return
+
+    if _FILE_HANDLERS_CONFIGURED and not reconfigure_files:
+        return
+
+    if _FILE_HANDLERS_CONFIGURED and reconfigure_files:
+        for handler in list(root.handlers):
+            if getattr(handler, "_specter_file", False):
+                root.removeHandler(handler)
+                handler.close()
+        _FILE_HANDLERS_CONFIGURED = False
+
+    file_level = os.getenv("STRIX_LOG_FILE_LEVEL", "DEBUG")
+    llm_level = os.getenv("STRIX_LLM_LOG_LEVEL", "DEBUG")
+
+    log_dir = Path(
+        log_dir or os.getenv("STRIX_LOG_DIR", "specter_runs/logs")
+    ).expanduser()
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    log_file = log_file or os.getenv("STRIX_LOG_FILE", "specter.log")
+    llm_log_file = llm_log_file or os.getenv("STRIX_LLM_LOG_FILE", "llm.log")
+
+    max_bytes = _parse_int(os.getenv("STRIX_LOG_MAX_BYTES"), 10 * 1024 * 1024)
+    backup_count = _parse_int(os.getenv("STRIX_LOG_BACKUP_COUNT"), 5)
+
+    file_handler = RotatingFileHandler(
+        log_dir / log_file,
+        maxBytes=max_bytes,
+        backupCount=backup_count,
+        encoding="utf-8",
+    )
+    file_handler.setLevel(_parse_level(file_level, logging.DEBUG))
+    file_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    setattr(file_handler, "_specter_file", True)
+
+    llm_handler = RotatingFileHandler(
+        log_dir / llm_log_file,
+        maxBytes=max_bytes,
+        backupCount=backup_count,
+        encoding="utf-8",
+    )
+    llm_handler.setLevel(_parse_level(llm_level, logging.DEBUG))
+    llm_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    prefixes = os.getenv("STRIX_LLM_LOGGER_PREFIXES", "core.llm")
+    llm_handler.addFilter(_PrefixFilter(prefixes.split(",")))
+    setattr(llm_handler, "_specter_file", True)
+
+    root.addHandler(file_handler)
+    root.addHandler(llm_handler)
+    _FILE_HANDLERS_CONFIGURED = True
+
+
+def get_logger(name: str | None = None) -> logging.Logger:
+    return logging.getLogger(name)

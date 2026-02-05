@@ -17,7 +17,6 @@ from docker.errors import DockerException
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
-print(ROOT_DIR,'AAAAAAAAAAAa')
 
 from app.config import Config
 from cli.cli import run_cli  # noqa: E402
@@ -32,7 +31,10 @@ from cli.utils import (  # noqa: E402
     infer_target_type,
     validate_llm_response,
 )
+from core.utils.logging import get_logger, setup_logging  # noqa: E402
 from core.telemetry.tracer import get_global_tracer  # noqa: E402
+
+logger = get_logger(__name__)
 
 def validate_environment() -> None:  # noqa: PLR0912, PLR0915
     missing_required_vars = []
@@ -59,74 +61,25 @@ def validate_environment() -> None:  # noqa: PLR0912, PLR0915
         missing_optional_vars.append("STRIX_REASONING_EFFORT")
 
     if missing_required_vars:
-        lines = ["MISSING REQUIRED ENVIRONMENT VARIABLES", ""]
-        for var in missing_required_vars:
-            lines.append(f"- {var} is not set")
-
+        required_text = ", ".join(missing_required_vars)
         if missing_optional_vars:
-            lines.append("")
-            lines.append("Optional environment variables:")
-            for var in missing_optional_vars:
-                lines.append(f"- {var} is not set")
-
-        lines.append("")
-        lines.append("Required environment variables:")
-        for var in missing_required_vars:
-            if var == "STRIX_LLM":
-                lines.append(
-                    "- STRIX_LLM: Model name to use with litellm (e.g., 'openai/gpt-5')"
-                )
-
-        if missing_optional_vars:
-            lines.append("")
-            lines.append("Optional environment variables:")
-            for var in missing_optional_vars:
-                if var == "LLM_API_KEY":
-                    lines.append(
-                        "- LLM_API_KEY: API key for the LLM provider "
-                        "(not needed for local models, Vertex AI, AWS, etc.)"
-                    )
-                elif var == "LLM_API_BASE":
-                    lines.append(
-                        "- LLM_API_BASE: Custom API base URL if using local models "
-                        "(e.g., Ollama, LMStudio)"
-                    )
-                elif var == "STRIX_REASONING_EFFORT":
-                    lines.append(
-                        "- STRIX_REASONING_EFFORT: Reasoning effort level: none, minimal, "
-                        "low, medium, high, xhigh (default: high)"
-                    )
-
-        lines.append("")
-        lines.append("Example setup:")
-        lines.append("export STRIX_LLM='openai/gpt-5'")
-        if missing_optional_vars:
-            for var in missing_optional_vars:
-                if var == "LLM_API_KEY":
-                    lines.append(
-                        "export LLM_API_KEY='your-api-key-here'  "
-                        "# not needed for local models, Vertex AI, AWS, etc."
-                    )
-                elif var == "LLM_API_BASE":
-                    lines.append(
-                        "export LLM_API_BASE='http://localhost:11434'  "
-                        "# needed for local models only"
-                    )
-                # elif var == "PERPLEXITY_API_KEY":
-                #     lines.append("export PERPLEXITY_API_KEY='your-perplexity-key-here'")
-                elif var == "STRIX_REASONING_EFFORT":
-                    lines.append("export STRIX_REASONING_EFFORT='high'")
-
-        print("\n".join(lines))
+            optional_text = ", ".join(missing_optional_vars)
+            logger.error(
+                "事件=env_check 说明=环境变量校验失败 字段=required_missing=%s,optional_missing=%s",
+                required_text,
+                optional_text,
+            )
+        else:
+            logger.error(
+                "事件=env_check 说明=环境变量校验失败 字段=required_missing=%s",
+                required_text,
+            )
         sys.exit(1)
 
 
 def check_docker_installed() -> None:
     if shutil.which("docker") is None:
-        print("DOCKER NOT INSTALLED")
-        print("")
-        print("The 'docker' CLI was not found in your PATH.")
-        print("Please install Docker and ensure the 'docker' command is available.")
+        logger.error("事件=docker_check 说明=Docker 可用性检查失败 字段=reason=cli_not_found")
         sys.exit(1)
 
 
@@ -180,11 +133,7 @@ def warm_up_llm() -> None:
         validate_llm_response(response)
 
     except Exception as e:  # noqa: BLE001
-        print("LLM CONNECTION FAILED")
-        print("")
-        print("Could not establish connection to the language model.")
-        print("Please check your configuration and try again.")
-        print(f"Error: {e}")
+        logger.error("事件=llm_warmup 说明=LLM 连接预热失败 字段=error=%s", e)
         sys.exit(1)
 
 
@@ -261,7 +210,7 @@ def parse_arguments() -> argparse.Namespace:
             )
         except ValueError:
             parser.error(f"Invalid target '{target}'")
-    print(args.targets_info,'targets_info')
+    logger.debug("事件=parse_args 说明=参数解析完成 字段=targets_info=%s", args.targets_info)
     assign_workspace_subdirs(args.targets_info)
     return args
 
@@ -275,48 +224,57 @@ def display_completion_message(args: argparse.Namespace, results_path: Path) -> 
 
     has_vulnerabilities = tracer and len(tracer.vulnerability_reports) > 0
 
-    print()
+    lines: list[str] = []
     if scan_completed:
-        print("Penetration test completed")
+        lines.append("事件=scan_result 说明=扫描结果 字段=status=completed")
     else:
-        print("SESSION ENDED")
-    print()
+        lines.append("事件=scan_result 说明=扫描结果 字段=status=ended")
     if len(args.targets_info) == 1:
-        print(f"Target: {args.targets_info[0]['original']}")
+        lines.append(
+            f"事件=scan_target 说明=目标信息 字段=target={args.targets_info[0]['original']}"
+        )
     else:
-        print(f"Targets: {len(args.targets_info)}")
+        lines.append(f"事件=scan_targets 说明=目标数量 字段=count={len(args.targets_info)}")
         for target_info in args.targets_info:
-            print(f"- {target_info['original']}")
+            lines.append(
+                f"事件=scan_target 说明=目标信息 字段=target={target_info['original']}"
+            )
 
     stats_text = build_final_stats_text(tracer)
     if stats_text.plain:
-        print()
-        print(stats_text.plain)
+        lines.append(f"事件=scan_stats 说明=统计信息 字段={stats_text.plain}")
 
     if scan_completed or has_vulnerabilities:
-        print()
-        print(f"Output: {results_path}")
-    print()
+        lines.append(f"事件=scan_output 说明=输出路径 字段=path={results_path}")
+
+    logger.info("\n".join(lines))
 
 
 def main() -> None:
+    setup_logging(enable_file_logging=False)
     args = parse_arguments()
-    flow_prefix = "【流程】"
-    print(f"{flow_prefix} 解析参数完成")
-    # docker entrypoint.sh中设置
-    print(f"{flow_prefix} 检查 Docker 可用性")
+    logger.info(
+        "事件=parse_args 说明=解析参数完成 字段=targets=%d", len(args.targets_info)
+    )
+    logger.info("事件=docker_check 说明=检查 Docker 可用性")
     check_docker_installed()
-    print(f"{flow_prefix} 拉取/准备运行镜像")
+    logger.info("事件=image_prepare 说明=拉取/准备运行镜像")
     build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "strix-sandbox-ubuntu:latest")
 
-    print(f"{flow_prefix} 校验环境变量")
+    logger.info("事件=env_check 说明=校验环境变量")
     validate_environment()
-    print(f"{flow_prefix} LLM 连接预热")
+    logger.info("事件=llm_warmup 说明=LLM 连接预热")
     warm_up_llm()
 
-    print(f"{flow_prefix} 准备扫描任务,生成任务名称")
     "ffmpeg_ax0f"
     args.run_name = generate_run_name(args.targets_info)
+    logger.info(
+        "事件=scan_prepare 说明=准备扫描任务，生成任务名称 字段=run_name=%s",
+        args.run_name,
+    )
+    results_path = Path("specter_runs") / args.run_name
+    run_log_dir = results_path / "logs"
+    setup_logging(log_dir=run_log_dir, enable_file_logging=True, reconfigure_files=True)
 
     """
     [{'type': 'local_code', 'details': {'target_path': '/home/swift/workstation/github/FFmpeg'}, 'original': '/home/swift/workstation/github/FFmpeg'}] targets_info
@@ -334,7 +292,11 @@ def main() -> None:
     [{'source_path': '/home/swift/workstation/github/FFmpeg', 'workspace_subdir': 'FFmpeg'}]
     """
     try:
-        print(f"{flow_prefix} 启动扫描执行")
+        logger.info(
+            "事件=scan_start 说明=启动扫描执行 字段=run_name=%s,targets=%d",
+            args.run_name,
+            len(args.targets_info),
+        )
         run_cli(args)
     except KeyboardInterrupt:
         exit_reason = "interrupted"
@@ -344,7 +306,6 @@ def main() -> None:
     finally:
         tracer = get_global_tracer()
 
-    results_path = Path("specter_runs") / args.run_name
     display_completion_message(args, results_path)
 
     tracer = get_global_tracer()

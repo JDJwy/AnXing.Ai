@@ -16,7 +16,7 @@ from .utils import format_vulnerability_report
 
 def run_cli(args: Any) -> None:  # noqa: PLR0915
     logger = logging.getLogger(__name__)
-    logger.info("初始化扫描配置")
+    logger.info("事件=scan_config 说明=初始化扫描配置")
     scan_mode = getattr(args, "scan_mode", "deep")
 
     scan_config = {
@@ -95,34 +95,47 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
 
     set_global_tracer(tracer)
 
+    logger.info("事件=scan_mode 说明=扫描模式 字段=mode=%s", scan_mode)
     if args.instruction:
-        logger.info("客户提供instructions")
+        logger.info("事件=instructions 说明=收到用户自定义指令")
     try:
         agent = StrixAgent(agent_config)
         result = agent.execute_scan(scan_config)
         if isinstance(result, dict) and not result.get("success", True):
             error_msg = result.get("error", "Unknown error")
             error_details = result.get("details")
-            logger.info(f"Penetration test failed: {error_msg}")
+            logger.info("事件=scan_failed 说明=扫描失败 字段=error=%s", error_msg)
             if error_details:
-                logger.info(error_details)
+                logger.info(
+                    "事件=scan_failed_detail 说明=失败详情 字段=details=%s",
+                    error_details,
+                )
             sys.exit(1)
     except Exception as e:
-        logger.exception("Error during penetration test")
-        logger.info(f"Error during penetration test: {e}")
+        logger.exception("事件=scan_exception 说明=扫描异常")
+        logger.info("事件=scan_exception 说明=扫描异常 字段=error=%s", e)
         tracer = get_global_tracer()
         if tracer and getattr(tracer, "scan_config", None):
-            logger.info("输入参数:")
-            logger.info(json.dumps(tracer.scan_config, ensure_ascii=False, indent=2))
+            logger.info("事件=scan_config_dump 说明=输入参数")
+            logger.info(
+                "事件=scan_config_dump 说明=输入参数 字段=config=%s",
+                json.dumps(tracer.scan_config, ensure_ascii=False, indent=2),
+            )
         if tracer and getattr(tracer, "last_llm_tool_calls", None):
-            logger.info("模型工具调用(<tool>):")
-            logger.info(tracer.last_llm_tool_calls)
+            logger.info("事件=llm_tool_calls 说明=模型工具调用")
+            logger.info(
+                "事件=llm_tool_calls 说明=模型工具调用 字段=calls=%s",
+                tracer.last_llm_tool_calls,
+            )
         if tracer and getattr(tracer, "last_tool_results", None):
-            logger.info("工具执行结果:")
+            logger.info("事件=tool_results 说明=工具执行结果")
             for item in tracer.last_tool_results:
-                logger.info(item)
+                logger.info("事件=tool_result 说明=工具执行结果 字段=result=%s", item)
         raise
 
     if tracer.final_scan_result:
-        logger.info(tracer.final_scan_result)
-    logger.info("扫描执行完成")
+        logger.info(
+            "事件=scan_result 说明=扫描最终结果 字段=result=%s",
+            tracer.final_scan_result,
+        )
+    logger.info("事件=scan_complete 说明=扫描执行完成")

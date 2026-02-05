@@ -14,6 +14,7 @@ from jinja2 import (
 )
 
 from core.llm import LLM, LLMConfig, LLMRequestFailedError
+from core.llm.memory_compressor import _extract_message_text, _get_message_tokens
 from core.llm.utils import clean_content
 from core.sandbox import SandboxInitializationError
 from core.tools import process_tool_invocations
@@ -108,11 +109,9 @@ class BaseAgent(metaclass=AgentMeta):
         tracer = get_global_tracer()
 
         try:
-            print(111111111111)
             self._initialize_sandbox_and_state(task)
         except SandboxInitializationError as e:
             return self._handle_sandbox_error(e, tracer)
-        print(2222222222222)
 
         while True:
             if self._force_stop:
@@ -133,6 +132,10 @@ class BaseAgent(metaclass=AgentMeta):
 
             # 迭代+1
             self.state.increment_iteration()
+            logger.info(
+                "事件=agent_loop 说明=进入第%d轮迭代",
+                self.state.iteration,
+            )
 
             # 迭代次数将要用尽，添加警告信息到message中
             if (
@@ -259,10 +262,18 @@ class BaseAgent(metaclass=AgentMeta):
         self.state.add_message("user", task)
 
     def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
-        print(44444)
+        self.llm.set_iteration(self.state.iteration)
+        history = self.state.get_conversation_history()
+        prev_count_raw = self.state.context.get("log_prev_message_count", 0)
+        try:
+            prev_count = int(prev_count_raw)
+        except (TypeError, ValueError):
+            prev_count = 0
+        if prev_count < 0 or prev_count > len(history):
+            prev_count = 0
+        self.llm.set_log_delta_messages(list(history[prev_count:]))
         response = self.llm.generate(self.state.get_conversation_history())
         final_response = response
-        print(response)
         if tracer and response.content:
             tracer.update_streaming_content(self.state.agent_id, response.content)
 
@@ -285,6 +296,9 @@ class BaseAgent(metaclass=AgentMeta):
             self.state.add_message("user", corrective_message)
             return False
 
+        self.state.context["log_prev_message_count"] = len(
+            self.state.get_conversation_history()
+        )
         thinking_blocks = getattr(final_response, "thinking_blocks", None)
         self.state.add_message("assistant", final_response.content, thinking_blocks=thinking_blocks)
         if tracer:
@@ -300,11 +314,74 @@ class BaseAgent(metaclass=AgentMeta):
             if hasattr(final_response, "tool_invocations") and final_response.tool_invocations
             else []
         )
-        logger.info(f"大模型返回的工具调用：{final_response.tool_invocations}")
+        tool_entries: list[tuple[str, Any]] = []
+        for action in actions:
+            if isinstance(action, dict):
+                name = action.get("toolName") or action.get("tool_name")
+                args = action.get("args")
+            else:
+                name = getattr(action, "toolName", None) or getattr(action, "tool_name", None)
+                args = getattr(action, "args", None)
+            if name:
+                tool_entries.append((str(name), args))
+        if tool_entries:
+            lines = ["事件=tool_calls 说明=大模型返回工具调用", ""]
+            for name, args in tool_entries:
+                lines.append("-" * 48)
+                lines.append("")
+                lines.append(f"《{name}》")
+                if isinstance(args, dict):
+                    lines.append("  args:")
+                    for key, value in args.items():
+                        lines.append(f"    {key}: {value}")
+                else:
+                    lines.append(f"  args: {args}")
+                lines.append("")
+                lines.append("-" * 48)
+                lines.append("")
+            logger.info("\n".join(lines))
+            logger.debug(
+                "事件=tool_calls_detail 说明=工具调用详情 字段=tool_calls=%s",
+                final_response.tool_invocations,
+            )
+        else:
+            logger.info("事件=tool_calls 说明=本轮无工具调用")
         if actions:
-            return self._execute_actions(actions, tracer)
+            should_finish = self._execute_actions(actions, tracer)
+            self._log_new_message_summary()
+            return should_finish
 
+        self._log_new_message_summary()
         return False
+
+    def _log_new_message_summary(self) -> None:
+        messages = self.state.get_conversation_history()
+        prev_count_raw = self.state.context.get("log_prev_message_count", 0)
+        try:
+            prev_count = int(prev_count_raw)
+        except (TypeError, ValueError):
+            prev_count = 0
+        if prev_count < 0:
+            prev_count = 0
+        if prev_count > len(messages):
+            prev_count = len(messages)
+
+        new_messages = messages[prev_count:]
+        model_name = self.llm_config.model_name
+        lines = ["事件=conversation_append 说明=本轮新增消息摘要", "    messages:"]
+        total_chars = 0
+        total_tokens = 0
+        for msg in new_messages:
+            role = msg.get("role", "unknown")
+            text = _extract_message_text(msg)
+            chars = len(text)
+            tokens = _get_message_tokens(msg, model_name)
+            total_chars += chars
+            total_tokens += tokens
+            lines.append(f"      - role: {role}, chars: {chars}, tokens: {tokens}")
+        lines.append(f"    total_chars: {total_chars}")
+        lines.append(f"    total_tokens: {total_tokens}")
+        logger.info("\n".join(lines))
 
     def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> bool:
         """Execute actions and return True if agent should finish."""
@@ -373,7 +450,11 @@ class BaseAgent(metaclass=AgentMeta):
         tracer: Optional["Tracer"],
     ) -> bool:
         error_msg = f"Error in iteration {self.state.iteration}: {error!s}"
-        logger.exception(error_msg)
+        logger.exception(
+            "事件=iteration_error 说明=迭代异常 字段=iteration=%d,error=%s",
+            self.state.iteration,
+            error,
+        )
         self.state.add_error(error_msg)
         if tracer:
             tracer.update_agent_status(self.state.agent_id, "error")

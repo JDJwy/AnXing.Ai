@@ -6,12 +6,16 @@ from typing import Any
 
 import litellm
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from core.utils.logging import get_logger
+
+logger = get_logger(__name__)
 from litellm import completion, completion_cost, supports_reasoning
 from litellm.utils import supports_prompt_caching, supports_vision
 
 from app.config import Config
 from core.llm.config import LLMConfig
-from core.llm.memory_compressor import MemoryCompressor
+from core.llm.memory_compressor import MemoryCompressor, _extract_message_text, _get_message_tokens
 from core.llm.utils import (
     _truncate_to_first_function,
     fix_incomplete_tool_call,
@@ -66,6 +70,9 @@ class LLM:
         self._total_stats = RequestStats()
         self.memory_compressor = MemoryCompressor(model_name=config.model_name)
         self.system_prompt = self._load_system_prompt(agent_name)
+        self._request_seq = 0
+        self._current_iteration: int | None = None
+        self._log_delta_messages: list[dict[str, Any]] | None = None
 
         reasoning = Config.get("strix_reasoning_effort")
         if reasoning:
@@ -86,8 +93,11 @@ class LLM:
             """
             prompt_dir = get_strix_resource_path("agents", agent_name)
             skills_dir = get_strix_resource_path("skills")
-            print(prompt_dir,'prompt_dir')
-            print(skills_dir,'skills_dir')
+            logger.debug(
+                "事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=%s,skills_dir=%s",
+                prompt_dir,
+                skills_dir,
+            )
             env = Environment(
                 loader=FileSystemLoader([prompt_dir, skills_dir]),
                 autoescape=select_autoescape(enabled_extensions=(), default_for_string=False),
@@ -100,7 +110,6 @@ class LLM:
             skill_content = load_skills(skills_to_load)
             env.globals["get_skill"] = lambda name: skill_content.get(name, "")
 
-            # print(get_tools_prompt(),'get_tools_prompt')
             """
             打印tools目录中所有函数的xml格式的描述，比如函数参数 函数的意义 函数怎么做 等等
             """
@@ -117,7 +126,7 @@ class LLM:
             """
             return str(result)
         except Exception as e:  # noqa: BLE001
-            print(e.with_traceback(None))
+            logger.error("事件=prompt_load 说明=加载 system prompt 失败 字段=error=%s", e)
             return ""
 
     def set_agent_identity(self, agent_name: str | None, agent_id: str | None) -> None:
@@ -126,6 +135,12 @@ class LLM:
         if agent_id:
             self.agent_id = agent_id
 
+    def set_iteration(self, iteration: int | None) -> None:
+        self._current_iteration = iteration
+
+    def set_log_delta_messages(self, messages: list[dict[str, Any]] | None) -> None:
+        self._log_delta_messages = messages
+
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
         """
         message包含系统提示词用户提示词等等，比如
@@ -133,12 +148,10 @@ class LLM:
         {"role": "user", "content": self.user_prompt}]
         """
         messages = self._prepare_messages(conversation_history)
-        # print(messages,"输入模型记录信息")
         max_retries = int(Config.get("strix_llm_max_retries") or "5")
         for attempt in range(max_retries + 1):
             try:
                 self._total_stats.requests += 1
-                # print(self._build_completion_args(messages),'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD')
                 response = completion(**self._build_completion_args(messages))
                 self._update_usage_stats(response)
 
@@ -151,7 +164,6 @@ class LLM:
 
                 """
                 content = fix_incomplete_tool_call(_truncate_to_first_function(content))
-
                 return LLMResponse(
                     content=content,
                     tool_invocations=parse_tool_invocations(content),
@@ -167,7 +179,6 @@ class LLM:
 
     def _prepare_messages(self, conversation_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         messages = [{"role": "system", "content": self.system_prompt}]
-        # print(messages,'iiiiiiiiiiiiiiiiiiiii')
         if self.agent_name:
             messages.append(
                 {
@@ -186,11 +197,82 @@ class LLM:
         conversation_history.clear()
         conversation_history.extend(compressed)
         messages.extend(compressed)
-        print(compressed,"compressed")
         if self._is_anthropic() and self.config.enable_prompt_caching:
             messages = self._add_cache_control(messages)
 
+        self._log_request_message_summary(messages)
+
         return messages
+
+    def _log_request_message_summary(self, messages: list[dict[str, Any]]) -> None:
+        model_name = self.config.model_name
+        if not messages:
+            lines = [
+                "事件=conversation_request 说明=本次请求消息摘要",
+                "    total_chars: 0",
+                "    total_tokens: 0",
+            ]
+            logger.info("\n".join(lines))
+            return
+
+        if self._current_iteration is not None:
+            round_id = self._current_iteration
+        else:
+            self._request_seq += 1
+            round_id = self._request_seq
+        label = self._format_round_label(round_id)
+        log_messages = self._log_delta_messages if self._log_delta_messages is not None else messages
+        detail_lines = [f"================== {label}轮迭代 =================="]
+        for msg in log_messages:
+            role = msg.get("role", "unknown")
+            if role == "system" and round_id > 1:
+                continue
+            if role == "system":
+                detail_lines.append("[system]")
+                detail_lines.append("  ----------------系统提示词---------------")
+                detail_lines.append("----------------------------------------")
+                continue
+            text = _extract_message_text(msg)
+            detail_lines.append(f"[{role}]")
+            if text:
+                for line in text.splitlines():
+                    detail_lines.append(f"  {line}")
+            else:
+                detail_lines.append("  [empty]")
+            detail_lines.append("----------------------------------------")
+        detail_lines.append("==================")
+        self._log_delta_messages = None
+        logger.debug("\n".join(detail_lines))
+
+        lines = ["事件=conversation_request 说明=本次请求消息摘要"]
+        total_chars = 0
+        total_tokens = 0
+        for msg in messages:
+            text = _extract_message_text(msg)
+            chars = len(text)
+            tokens = _get_message_tokens(msg, model_name)
+            total_chars += chars
+            total_tokens += tokens
+        lines.append(f"    total_chars: {total_chars}")
+        lines.append(f"    total_tokens: {total_tokens}")
+        logger.info("\n".join(lines))
+
+    def _format_round_label(self, round_id: int) -> str:
+        mapping = {
+            1: "第一",
+            2: "第二",
+            3: "第三",
+            4: "第四",
+            5: "第五",
+            6: "第六",
+            7: "第七",
+            8: "第八",
+            9: "第九",
+            10: "第十",
+        }
+        if round_id in mapping:
+            return mapping[round_id]
+        return f"第{round_id}"
 
     def _build_completion_args(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         if not self._supports_vision():

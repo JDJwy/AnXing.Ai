@@ -189,8 +189,15 @@ class MemoryCompressor:
         )
 
         # 如果token没达到最大限制的0.9直接返回，不需要处理
-        if total_tokens <= MAX_TOTAL_TOKENS * 0.9:
+        threshold = int(MAX_TOTAL_TOKENS * 0.9)
+        if total_tokens <= threshold:
             return messages
+
+        logger.info(
+            "事件=conversation_compress 说明=触发历史消息压缩 字段=total_tokens=%s threshold=%s",
+            total_tokens,
+            threshold,
+        )
 
         compressed = []
         chunk_size = 10
@@ -206,4 +213,10 @@ class MemoryCompressor:
         最近的消息 ，最后一次对话的到前15条消息，除了system角色的都包括 {"role":assitant, "context": .....}{"role":user, "context": .....}
         """
         # 系统的消息  对老的消息使用大模型压缩 (compressed = {"role":assitant, "context": .....})以及最近十几条的消息
+        logger.debug(
+            "事件=conversation_compress_detail 说明=压缩后消息统计 字段=system=%s compressed=%s recent=%s",
+            len(system_msgs),
+            len(compressed),
+            len(recent_msgs),
+        )
         return system_msgs + compressed + recent_msgs
