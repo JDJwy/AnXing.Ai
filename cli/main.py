@@ -7,6 +7,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -87,20 +88,33 @@ def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> Non
     if image_exists(client, Config.get("strix_image")):  # type: ignore[arg-type]
         return
 
-    print(dockerfile_path, context_dir)
+    logger.info(
+        "事件=image_build 说明=构建镜像参数 字段=dockerfile=%s,context=%s,tag=%s",
+        dockerfile_path,
+        context_dir,
+        image_tag,
+    )
     result = subprocess.run(  # noqa: S603
-        ["docker", "build", "-t", image_tag, "-f", str(dockerfile_path), str(context_dir)],
-        capture_output=True,
-        text=True,
+        [
+            "docker",
+            "build",
+            "--progress=auto",
+            "-t",
+            image_tag,
+            "-f",
+            str(dockerfile_path),
+            str(context_dir),
+        ],
     )
     if result.returncode != 0:
-        raise DockerException(f"构建镜像失败: {result.stderr.strip()}")
+        raise DockerException(f"构建镜像失败: code={result.returncode}")
 
 
 def warm_up_llm() -> None:
     if (Config.get("strix_mock_llm") or "false").lower() == "true":
         return
     try:
+        start_time = time.time()
         model_name = Config.get("strix_llm")
         api_key = Config.get("llm_api_key")
         api_base = (
@@ -109,13 +123,18 @@ def warm_up_llm() -> None:
             or Config.get("litellm_base_url")
             or Config.get("ollama_api_base")
         )
+        llm_timeout = int(Config.get("llm_timeout") or "300")
+        logger.info(
+            "事件=llm_warmup_prepare 说明=准备预热请求 字段=model=%s,api_base=%s,timeout=%s",
+            model_name,
+            api_base,
+            llm_timeout,
+        )
 
         test_messages = [
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": "Reply with just 'OK'."},
         ]
-
-        llm_timeout = int(Config.get("llm_timeout") or "300")
 
         completion_kwargs: dict[str, Any] = {
             "model": model_name,
@@ -127,9 +146,13 @@ def warm_up_llm() -> None:
         if api_base:
             completion_kwargs["api_base"] = api_base
 
+        logger.info("事件=llm_warmup_request 说明=预热请求已发送")
         response = litellm.completion(**completion_kwargs)
 
         validate_llm_response(response)
+        logger.info("事件=llm_warmup_validate 说明=校验响应格式通过")
+        elapsed_ms = int((time.time() - start_time) * 1000)
+        logger.info("事件=llm_warmup_ok 说明=预热成功 字段=elapsed_ms=%s", elapsed_ms)
 
     except Exception as e:  # noqa: BLE001
         logger.error("事件=llm_warmup 说明=LLM 连接预热失败 字段=error=%s", e)
@@ -257,7 +280,7 @@ def main() -> None:
     )
     logger.info("事件=docker_check 说明=检查 Docker 可用性")
     check_docker_installed()
-    logger.info("事件=image_prepare 说明=拉取/准备运行镜像")
+    logger.info("事件=image_prepare 说明=构建运行镜像")
     build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "strix-sandbox-ubuntu:latest")
 
     logger.info("事件=env_check 说明=校验环境变量")

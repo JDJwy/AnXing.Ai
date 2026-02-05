@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Iterable
@@ -21,6 +22,23 @@ class _PrefixFilter(logging.Filter):
             return False
         name = record.name
         return any(name.startswith(prefix) for prefix in self._prefixes)
+
+
+class _AnsiColorFormatter(logging.Formatter):
+    _RED = "\x1b[31m"
+    _RESET = "\x1b[0m"
+
+    def __init__(self, fmt: str, datefmt: str | None = None, enable_color: bool = False) -> None:
+        super().__init__(fmt=fmt, datefmt=datefmt)
+        self._enable_color = enable_color
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = super().format(record)
+        if not self._enable_color:
+            return msg
+        if record.levelno >= logging.ERROR:
+            return f"{self._RED}{msg}{self._RESET}"
+        return msg
 
 
 def _parse_level(value: str | None, default: int) -> int:
@@ -59,11 +77,16 @@ def setup_logging(
     if not _CONSOLE_HANDLER_CONFIGURED:
         console_level = console_level or Config.get("strix_log_level") or "INFO"
         console_handler = logging.StreamHandler()
-        console_handler.setLevel(_parse_level(console_level, logging.INFO))
+        parsed_console_level = _parse_level(console_level, logging.INFO)
+        if parsed_console_level < logging.INFO:
+            parsed_console_level = logging.INFO
+        console_handler.setLevel(parsed_console_level)
+        enable_color = hasattr(sys.stderr, "isatty") and sys.stderr.isatty()
         console_handler.setFormatter(
-            logging.Formatter(
+            _AnsiColorFormatter(
                 "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
                 datefmt="%Y-%m-%d %H:%M:%S",
+                enable_color=enable_color,
             )
         )
         setattr(console_handler, "_specter_console", True)
