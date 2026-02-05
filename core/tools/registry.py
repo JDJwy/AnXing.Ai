@@ -1,6 +1,5 @@
 import inspect
 import logging
-import os
 from collections.abc import Callable
 from functools import wraps
 from inspect import signature
@@ -9,6 +8,7 @@ from typing import Any
 
 import defusedxml.ElementTree as DefusedET
 
+from app.config import Config
 from core.utils.resource_paths import get_strix_resource_path
 
 
@@ -160,7 +160,7 @@ def register_tool(
             "sandbox_execution": sandbox_execution,
         }
 
-        sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
+        sandbox_mode = (Config.get("strix_sandbox_mode") or "false").lower() == "true"
         if not sandbox_mode:
             try:
                 schema_path = _get_schema_path(f)

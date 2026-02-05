@@ -4,7 +4,6 @@ Agent Interface
 """
 
 import argparse
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -104,7 +103,7 @@ def pull_docker_image() -> None:
 
 
 def warm_up_llm() -> None:
-    if os.getenv("STRIX_MOCK_LLM", "false").lower() == "true":
+    if (Config.get("strix_mock_llm") or "false").lower() == "true":
         return
     try:
         model_name = Config.get("strix_llm")
@@ -262,7 +261,7 @@ def main() -> None:
         "事件=parse_args 说明=解析参数完成 字段=targets=%d", len(args.targets_info)
     )
     # docker entrypoint.sh中设置
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
+    sandbox_mode = (Config.get("strix_sandbox_mode") or "false").lower() == "true"
     if sandbox_mode:
         logger.info("事件=docker_check 说明=检查 Docker 可用性")
         check_docker_installed()

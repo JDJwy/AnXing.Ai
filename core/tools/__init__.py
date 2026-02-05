@@ -1,5 +1,3 @@
-import os
-
 from app.config import Config
 
 from .executor import (
@@ -22,7 +20,7 @@ from .registry import (
 )
 
 
-SANDBOX_MODE = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
+SANDBOX_MODE = (Config.get("strix_sandbox_mode") or "false").lower() == "true"
 
 HAS_PERPLEXITY_API = bool(Config.get("perplexity_api_key"))
 

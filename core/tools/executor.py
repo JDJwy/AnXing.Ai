@@ -1,6 +1,5 @@
 import inspect
 import logging
-import os
 from typing import Any
 from core.telemetry.tracer import get_global_tracer
 import httpx
@@ -8,7 +7,7 @@ import httpx
 from app.config import Config
 
 
-if os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "false":
+if (Config.get("strix_sandbox_mode") or "false").lower() == "false":
     from core.sandbox import get_runtime
 
 from .argument_parser import convert_arguments
@@ -29,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _tool_io_debug_enabled() -> bool:
-    value = os.getenv("STRIX_DEBUG") or os.getenv("STRIX_LOG_DEBUG")
+    value = Config.get("strix_debug") or Config.get("strix_log_debug")
     if not value:
         return False
     return value.strip().lower() in {"1", "true", "yes", "on"}
@@ -56,8 +55,8 @@ def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
 
 def execute_tool(tool_name: str, agent_state: Any | None = None, **kwargs: Any) -> Any:
     execute_in_sandbox = should_execute_in_sandbox(tool_name)
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-    no_docker_mode = os.getenv("STRIX_NO_DOCKER", "false").lower() == "true"
+    sandbox_mode = (Config.get("strix_sandbox_mode") or "false").lower() == "true"
+    no_docker_mode = (Config.get("strix_no_docker") or "false").lower() == "true"
 
     if execute_in_sandbox and not sandbox_mode and not no_docker_mode:
         return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
