@@ -18,7 +18,6 @@ from core.llm.memory_compressor import _extract_message_text, _get_message_token
 from core.llm.utils import clean_content
 from core.sandbox import SandboxInitializationError
 from core.tools import process_tool_invocations
-from app.config import Config
 from core.utils.resource_paths import get_strix_resource_path
 
 from .state import AgentState
@@ -240,8 +239,7 @@ class BaseAgent(metaclass=AgentMeta):
             )
 
     def _initialize_sandbox_and_state(self, task: str) -> None:
-        sandbox_mode = (Config.get("strix_sandbox_mode") or "false").lower() == "true"
-        if not sandbox_mode and self.state.sandbox_id is None:
+        if self.state.sandbox_id is None:
             from core.sandbox import get_runtime
 
             try:

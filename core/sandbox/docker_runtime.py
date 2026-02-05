@@ -77,8 +77,9 @@ class DockerRuntime(AbstractRuntime):
 
     def _wait_for_tool_server(self, max_retries: int = 30, timeout: int = 5) -> None:
         host = self._resolve_docker_host()
+        print(454545)
         health_url = f"http://{host}:{self._tool_server_port}/health"
-
+        print(health_url)
         time.sleep(5)
 
         for attempt in range(max_retries):
@@ -89,7 +90,8 @@ class DockerRuntime(AbstractRuntime):
                         data = response.json()
                         if data.get("status") == "healthy":
                             return
-            except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError):
+            except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError) as e:
+                print(e)
                 pass
 
             time.sleep(min(2**attempt * 0.5, 5))
@@ -104,7 +106,7 @@ class DockerRuntime(AbstractRuntime):
         image_name = Config.get("strix_image")
         if not image_name:
             raise ValueError("STRIX_IMAGE must be configured")
-
+        print(8888888888888888888888)
         self._verify_image_available(image_name)
 
         last_error: Exception | None = None
@@ -120,7 +122,7 @@ class DockerRuntime(AbstractRuntime):
                 self._tool_server_port = self._find_available_port()
                 self._tool_server_token = secrets.token_urlsafe(32)
                 execution_timeout = Config.get("strix_sandbox_execution_timeout") or "120"
-
+                print(99999999999999999)
                 container = self.client.containers.run(
                     image_name,
                     command="sleep infinity",
@@ -140,10 +142,10 @@ class DockerRuntime(AbstractRuntime):
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
                     tty=True,
                 )
-
+                print(container.id)
                 self._scan_container = container
                 self._wait_for_tool_server()
-
+                print(1010101)
             except (DockerException, RequestsConnectionError, RequestsTimeout) as e:
                 last_error = e
                 if attempt < max_retries:
@@ -166,7 +168,8 @@ class DockerRuntime(AbstractRuntime):
                 self._scan_container.reload()
                 if self._scan_container.status == "running":
                     return self._scan_container
-            except NotFound:
+            except NotFound as e:
+                print(e)
                 self._scan_container = None
                 self._tool_server_port = None
                 self._tool_server_token = None
@@ -199,9 +202,10 @@ class DockerRuntime(AbstractRuntime):
                 self._scan_container = container
                 self._recover_container_state(container)
                 return container
-        except DockerException:
+        except DockerException as e:
+            print(e)
             pass
-
+        print(77777777777777777777777)
         return self._create_container(scan_id)
 
     def _copy_local_directory_to_container(
@@ -239,6 +243,7 @@ class DockerRuntime(AbstractRuntime):
         local_sources: list[dict[str, str]] | None = None,
     ) -> SandboxInfo:
         scan_id = self._get_scan_id(agent_id)
+        print(666666666666666666666666666)
         container = self._get_or_create_container(scan_id)
 
         source_copied_key = f"_source_copied_{scan_id}"
@@ -262,9 +267,7 @@ class DockerRuntime(AbstractRuntime):
 
         host = self._resolve_docker_host()
         api_url = f"http://{host}:{self._tool_server_port}"
-
-        self._register_agent(api_url, agent_id, token)
-
+        print(5555555555555555555555)
         return {
             "workspace_id": container.id,
             "api_url": api_url,
@@ -272,18 +275,6 @@ class DockerRuntime(AbstractRuntime):
             "tool_server_port": self._tool_server_port,
             "agent_id": agent_id,
         }
-
-    def _register_agent(self, api_url: str, agent_id: str, token: str) -> None:
-        try:
-            with httpx.Client(trust_env=False, timeout=30) as client:
-                response = client.post(
-                    f"{api_url}/register_agent",
-                    params={"agent_id": agent_id},
-                    headers={"Authorization": f"Bearer {token}"},
-                )
-                response.raise_for_status()
-        except httpx.RequestError:
-            pass
 
     def get_sandbox_url(self, container_id: str, port: int) -> str:
         try:

@@ -25,5 +25,4 @@ def get_strix_resource_path(*parts: str) -> Path:
 
     if head == "tools":
         return (root / "core" / "tools").joinpath(*tail)
-
     return root.joinpath(*parts)
