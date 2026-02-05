@@ -1,8 +1,6 @@
 import logging
 from typing import Any
-
 import litellm
-
 from app.config import Config
 
 
@@ -137,24 +135,6 @@ def _summarize_messages(
         return messages[0]
 
 
-def _handle_images(messages: list[dict[str, Any]], max_images: int) -> None:
-    image_count = 0
-    for msg in reversed(messages):
-        content = msg.get("content", [])
-        if isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "image_url":
-                    if image_count >= max_images:
-                        item.update(
-                            {
-                                "type": "text",
-                                "text": "[Previously attached image removed to preserve context]",
-                            }
-                        )
-                    else:
-                        image_count += 1
-
-
 class MemoryCompressor:
     def __init__(
         self,
@@ -176,22 +156,18 @@ class MemoryCompressor:
         """Compress conversation history to stay within token limits.
 
         Strategy:
-        1. Handle image limits first
-        2. Keep all system messages
-        3. Keep minimum recent messages
-        4. Summarize older messages when total tokens exceed limit
+        1. Keep all system messages
+        2. Keep minimum recent messages
+        3. Summarize older messages when total tokens exceed limit
 
         The compression preserves:
         - All system messages unchanged
         - Most recent messages intact
         - Critical security context in summaries
-        - Recent images for visual context
         - Technical details and findings
         """
         if not messages:
             return messages
-
-        _handle_images(messages, self.max_images)
 
         system_msgs = []
         regular_msgs = []
@@ -207,10 +183,12 @@ class MemoryCompressor:
         # Type assertion since we ensure model_name is not None in __init__
         model_name: str = self.model_name  # type: ignore[assignment]
 
+        # 先计算token
         total_tokens = sum(
             _get_message_tokens(msg, model_name) for msg in system_msgs + regular_msgs
         )
 
+        # 如果token没达到最大限制的0.9直接返回，不需要处理
         threshold = int(MAX_TOTAL_TOKENS * 0.9)
         if total_tokens <= threshold:
             return messages
@@ -229,6 +207,12 @@ class MemoryCompressor:
             if summary:
                 compressed.append(summary)
 
+        """
+        系统的消息，所有角色是system的消息 {"role":system, "context": .....}
+        老的消息，从第一次对话到最后前15条消息，每隔十条取一个老消息，使用大模型进行压缩汇总 {"role":assitant, "context": .....}
+        最近的消息 ，最后一次对话的到前15条消息，除了system角色的都包括 {"role":assitant, "context": .....}{"role":user, "context": .....}
+        """
+        # 系统的消息  对老的消息使用大模型压缩 (compressed = {"role":assitant, "context": .....})以及最近十几条的消息
         logger.debug(
             "事件=conversation_compress_detail 说明=压缩后消息统计 字段=system=%s compressed=%s recent=%s",
             len(system_msgs),

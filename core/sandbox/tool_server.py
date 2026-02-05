@@ -1,20 +1,14 @@
 from __future__ import annotations
 
 import argparse
-import os
 import signal
 import sys
 from typing import Any
-
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ValidationError
 
-
-SANDBOX_MODE = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-if not SANDBOX_MODE:
-    raise RuntimeError("Tool server should only run in sandbox mode (STRIX_SANDBOX_MODE=true)")
 
 parser = argparse.ArgumentParser(description="Start Strix tool server")
 parser.add_argument("--token", required=True, help="Authentication token")
@@ -36,6 +30,14 @@ security = HTTPBearer()
 security_dependency = Depends(security)
 
 active_agents: set[str] = set()
+
+# Import tools to ensure they are registered before handling requests.
+from core.tools.file_edit import file_edit_actions  # noqa: F401,E402
+from core.tools.finish import finish_actions  # noqa: F401,E402
+from core.tools.python import python_actions  # noqa: F401,E402
+from core.tools.reporting import reporting_actions  # noqa: F401,E402
+from core.tools.terminal import terminal_actions  # noqa: F401,E402
+from core.tools.thinking import thinking_actions  # noqa: F401,E402
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials) -> str:
@@ -122,8 +124,8 @@ def register_agent(
 def health_check() -> dict[str, Any]:
     return {
         "status": "healthy",
-        "sandbox_mode": str(SANDBOX_MODE),
-        "environment": "sandbox" if SANDBOX_MODE else "main",
+        "sandbox_mode": "True",
+        "environment": "sandbox",
         "auth_configured": "true" if EXPECTED_TOKEN else "false",
         "active_agents": len(active_agents),
         "agents": list(active_agents),

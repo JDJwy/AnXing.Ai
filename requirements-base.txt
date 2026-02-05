@@ -1,0 +1,14 @@
+# Generated from pyproject.toml [tool.poetry.dependencies] (base only).
+litellm[proxy]~=1.81.1
+tenacity>=9.0.0,<10.0.0
+pydantic[email]>=2.11.3,<3.0.0
+rich
+docker>=7.1.0,<8.0.0
+textual>=4.0.0,<5.0.0
+xmltodict>=0.13.0,<0.14.0
+requests>=2.32.0,<3.0.0
+cvss>=3.2,<4.0.0
+defusedxml>=0.7.1,<0.8.0
+
+# Optional LLM provider (formerly: --extras vertex)
+# google-cloud-aiplatform>=1.38

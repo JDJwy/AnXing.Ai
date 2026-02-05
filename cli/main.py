@@ -6,6 +6,7 @@ Agent Interface
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -82,25 +83,19 @@ def check_docker_installed() -> None:
         sys.exit(1)
 
 
-def pull_docker_image() -> None:
+def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> None:
     client = check_docker_connection()
-
     if image_exists(client, Config.get("strix_image")):  # type: ignore[arg-type]
         return
 
-    logger.info("事件=image_pull 说明=镜像拉取开始 字段=image=%s", Config.get("strix_image"))
-    try:
-        for _line in client.api.pull(Config.get("strix_image"), stream=True, decode=True):
-            pass
-    except DockerException as e:
-        logger.error(
-            "事件=image_pull 说明=镜像拉取失败 字段=image=%s,error=%s",
-            Config.get("strix_image"),
-            str(e),
-        )
-        sys.exit(1)
-
-    logger.info("事件=image_pull 说明=镜像拉取完成 字段=image=%s", Config.get("strix_image"))
+    print(dockerfile_path, context_dir)
+    result = subprocess.run(  # noqa: S603
+        ["docker", "build", "-t", image_tag, "-f", str(dockerfile_path), str(context_dir)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise DockerException(f"构建镜像失败: {result.stderr.strip()}")
 
 
 def warm_up_llm() -> None:
@@ -261,13 +256,10 @@ def main() -> None:
     logger.info(
         "事件=parse_args 说明=解析参数完成 字段=targets=%d", len(args.targets_info)
     )
-    # docker entrypoint.sh中设置
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-    if sandbox_mode:
-        logger.info("事件=docker_check 说明=检查 Docker 可用性")
-        check_docker_installed()
-        logger.info("事件=image_prepare 说明=拉取/准备运行镜像")
-        pull_docker_image()
+    logger.info("事件=docker_check 说明=检查 Docker 可用性")
+    check_docker_installed()
+    logger.info("事件=image_prepare 说明=拉取/准备运行镜像")
+    build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "strix-sandbox-ubuntu:latest")
 
     logger.info("事件=env_check 说明=校验环境变量")
     validate_environment()

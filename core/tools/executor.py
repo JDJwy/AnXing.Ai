@@ -4,13 +4,7 @@ import os
 from typing import Any
 from core.telemetry.tracer import get_global_tracer
 import httpx
-
 from app.config import Config
-
-
-if os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "false":
-    from core.sandbox import get_runtime
-
 from .argument_parser import convert_arguments
 from .registry import (
     get_tool_by_name,
@@ -19,21 +13,13 @@ from .registry import (
     needs_agent_state,
     should_execute_in_sandbox,
 )
-
+from ..sandbox import get_runtime
 
 _SERVER_TIMEOUT = float(Config.get("strix_sandbox_execution_timeout") or "120")
 SANDBOX_EXECUTION_TIMEOUT = _SERVER_TIMEOUT + 30
 SANDBOX_CONNECT_TIMEOUT = float(Config.get("strix_sandbox_connect_timeout") or "10")
 
 logger = logging.getLogger(__name__)
-
-
-def _tool_io_debug_enabled() -> bool:
-    value = os.getenv("STRIX_DEBUG") or os.getenv("STRIX_LOG_DEBUG")
-    if not value:
-        return False
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
 
 def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
     summary: dict[str, Any] = {}
@@ -55,15 +41,7 @@ def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def execute_tool(tool_name: str, agent_state: Any | None = None, **kwargs: Any) -> Any:
-    execute_in_sandbox = should_execute_in_sandbox(tool_name)
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-    no_docker_mode = os.getenv("STRIX_NO_DOCKER", "false").lower() == "true"
-
-    if execute_in_sandbox and not sandbox_mode and not no_docker_mode:
-        return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
-
-    return _execute_tool_locally(tool_name, agent_state, **kwargs)
-
+    return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
 
 def _execute_tool_in_sandbox(tool_name: str, agent_state: Any, **kwargs: Any) -> Any:
     if not hasattr(agent_state, "sandbox_id") or not agent_state.sandbox_id:
@@ -296,17 +274,7 @@ def _update_tracer_with_result(
 def _format_tool_result(tool_name: str, result: Any) -> tuple[str, list[dict[str, Any]]]:
     images: list[dict[str, Any]] = []
 
-    screenshot_data = extract_screenshot_from_result(result)
-    if screenshot_data:
-        images.append(
-            {
-                "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{screenshot_data}"},
-            }
-        )
-        result_str = remove_screenshot_from_result(result)
-    else:
-        result_str = result
+    result_str = result
 
     if result_str is None:
         final_result_str = f"Tool {tool_name} executed successfully"
@@ -447,8 +415,6 @@ def _execute_single_tool(
     observation_xml, images = _format_tool_result(tool_name, result)
     if tracer and hasattr(tracer, "record_tool_result"):
         tracer.record_tool_result(observation_xml)
-    if _tool_io_debug_enabled():
-        print("[tool-result]\n" + observation_xml, flush=True)
     return observation_xml, images, should_agent_finish
 
 
@@ -494,24 +460,3 @@ def process_tool_invocations(
 
     return should_agent_finish
 
-
-def extract_screenshot_from_result(result: Any) -> str | None:
-    if not isinstance(result, dict):
-        return None
-
-    screenshot = result.get("screenshot")
-    if isinstance(screenshot, str) and screenshot:
-        return screenshot
-
-    return None
-
-
-def remove_screenshot_from_result(result: Any) -> Any:
-    if not isinstance(result, dict):
-        return result
-
-    result_copy = result.copy()
-    if "screenshot" in result_copy:
-        result_copy["screenshot"] = "[Image data extracted - see attached image]"
-
-    return result_copy

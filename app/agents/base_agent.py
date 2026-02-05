@@ -239,10 +239,7 @@ class BaseAgent(metaclass=AgentMeta):
             )
 
     def _initialize_sandbox_and_state(self, task: str) -> None:
-        import os
-
-        sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-        if not sandbox_mode and self.state.sandbox_id is None:
+        if self.state.sandbox_id is None:
             from core.sandbox import get_runtime
 
             try:
