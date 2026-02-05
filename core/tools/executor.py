@@ -124,7 +124,6 @@ def validate_tool_availability(tool_name: str | None) -> tuple[bool, str]:
         available = ", ".join(sorted(get_tool_names()))
         return False, f"Tool name is missing. Available tools: {available}"
 
-    print(get_tool_names(),'AAAAAAAAAa')
     if tool_name not in get_tool_names():
         available = ", ".join(sorted(get_tool_names()))
         return False, f"Tool '{tool_name}' is not available. Available tools: {available}"
