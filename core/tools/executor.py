@@ -1,6 +1,5 @@
 import inspect
 import logging
-import os
 from typing import Any
 from core.telemetry.tracer import get_global_tracer
 import httpx

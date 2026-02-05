@@ -1,5 +1,4 @@
 import contextlib
-import os
 import secrets
 import socket
 import time
@@ -285,7 +284,7 @@ class DockerRuntime(AbstractRuntime):
             raise ValueError(f"Container {container_id} not found.") from None
 
     def _resolve_docker_host(self) -> str:
-        docker_host = os.getenv("DOCKER_HOST", "")
+        docker_host = Config.get("docker_host") or ""
         if docker_host:
             from urllib.parse import urlparse
 

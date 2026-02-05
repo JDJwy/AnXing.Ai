@@ -1,4 +1,3 @@
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -299,7 +298,7 @@ class LLM:
         return args
 
     def _debug_tool_io_enabled(self) -> bool:
-        value = os.getenv("STRIX_DEBUG") or os.getenv("STRIX_LOG_DEBUG")
+        value = Config.get("strix_debug") or Config.get("strix_log_debug")
         if not value:
             return False
         return value.strip().lower() in {"1", "true", "yes", "on"}

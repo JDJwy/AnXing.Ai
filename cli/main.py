@@ -4,7 +4,6 @@ Agent Interface
 """
 
 import argparse
-import os
 import shutil
 import subprocess
 import sys
@@ -99,7 +98,7 @@ def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> Non
 
 
 def warm_up_llm() -> None:
-    if os.getenv("STRIX_MOCK_LLM", "false").lower() == "true":
+    if (Config.get("strix_mock_llm") or "false").lower() == "true":
         return
     try:
         model_name = Config.get("strix_llm")
