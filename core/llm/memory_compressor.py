@@ -211,8 +211,15 @@ class MemoryCompressor:
             _get_message_tokens(msg, model_name) for msg in system_msgs + regular_msgs
         )
 
-        if total_tokens <= MAX_TOTAL_TOKENS * 0.9:
+        threshold = int(MAX_TOTAL_TOKENS * 0.9)
+        if total_tokens <= threshold:
             return messages
+
+        logger.info(
+            "事件=conversation_compress 说明=触发历史消息压缩 字段=total_tokens=%s threshold=%s",
+            total_tokens,
+            threshold,
+        )
 
         compressed = []
         chunk_size = 10
@@ -222,4 +229,10 @@ class MemoryCompressor:
             if summary:
                 compressed.append(summary)
 
+        logger.debug(
+            "事件=conversation_compress_detail 说明=压缩后消息统计 字段=system=%s compressed=%s recent=%s",
+            len(system_msgs),
+            len(compressed),
+            len(recent_msgs),
+        )
         return system_msgs + compressed + recent_msgs
