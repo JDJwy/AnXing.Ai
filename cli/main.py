@@ -59,8 +59,8 @@ atexit.register(_close_litellm_clients)
 def validate_environment() -> None:  # noqa: PLR0912, PLR0915
     missing_required_vars = []
     missing_optional_vars = []
-    if not Config.get("strix_llm"):
-        missing_required_vars.append("STRIX_LLM")
+    if not Config.get("specter_llm"):
+        missing_required_vars.append("SPECTER_LLM")
 
     has_base_url = any(
         [
@@ -77,8 +77,8 @@ def validate_environment() -> None:  # noqa: PLR0912, PLR0915
     if not has_base_url:
         missing_optional_vars.append("LLM_API_BASE")
 
-    if not Config.get("strix_reasoning_effort"):
-        missing_optional_vars.append("STRIX_REASONING_EFFORT")
+    if not Config.get("specter_reasoning_effort"):
+        missing_optional_vars.append("SPECTER_REASONING_EFFORT")
 
     if missing_required_vars:
         required_text = ", ".join(missing_required_vars)
@@ -105,7 +105,7 @@ def check_docker_installed() -> None:
 
 def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> None:
     client = check_docker_connection()
-    if image_exists(client, Config.get("strix_image")):  # type: ignore[arg-type]
+    if image_exists(client, Config.get("specter_image")):  # type: ignore[arg-type]
         return
 
     logger.info(
@@ -131,11 +131,11 @@ def build_image(context_dir: Path, dockerfile_path: Path, image_tag: str) -> Non
 
 
 def warm_up_llm() -> None:
-    if (Config.get("strix_mock_llm") or "false").lower() == "true":
+    if (Config.get("specter_mock_llm") or "false").lower() == "true":
         return
     try:
         start_time = time.time()
-        model_name = Config.get("strix_llm")
+        model_name = Config.get("specter_llm")
         api_key = Config.get("llm_api_key")
         api_base = (
             Config.get("llm_api_base")
@@ -301,7 +301,7 @@ def main() -> None:
     logger.info("事件=docker_check 说明=检查 Docker 可用性")
     check_docker_installed()
     logger.info("事件=image_prepare 说明=构建运行镜像")
-    build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "strix-sandbox-ubuntu:latest")
+    build_image(ROOT_DIR, ROOT_DIR/"docker"/"Dockerfile", "specter-sandbox-ubuntu:latest")
 
     logger.info("事件=env_check 说明=校验环境变量")
     validate_environment()

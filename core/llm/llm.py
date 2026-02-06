@@ -24,7 +24,7 @@ from core.llm.utils import (
 )
 from core.skills import load_skills
 from core.tools import get_tools_prompt
-from core.utils.resource_paths import get_strix_resource_path
+from core.utils.resource_paths import get_specter_resource_path
 
 
 litellm.drop_params = True
@@ -86,7 +86,7 @@ class LLM:
         self._current_iteration: int | None = None
         self._log_delta_messages: list[dict[str, Any]] | None = None
 
-        reasoning = Config.get("strix_reasoning_effort")
+        reasoning = Config.get("specter_reasoning_effort")
         if reasoning:
             self._reasoning_effort = reasoning
         elif config.scan_mode == "quick":
@@ -101,11 +101,11 @@ class LLM:
 
         try:
             """
-            /home/swift/workstation/github/strix/strix/agents/StrixAgent prompt_dir
-            /home/swift/workstation/github/strix/strix/skills skills_dir
+            /home/swift/workstation/github/specter/specter/agents/SpecterAgent prompt_dir
+            /home/swift/workstation/github/specter/specter/skills skills_dir
             """
-            prompt_dir = get_strix_resource_path("agents", agent_name)
-            skills_dir = get_strix_resource_path("skills")
+            prompt_dir = get_specter_resource_path("agents", agent_name)
+            skills_dir = get_specter_resource_path("skills")
             logger.debug(
                 "事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=%s,skills_dir=%s",
                 prompt_dir,
@@ -293,7 +293,7 @@ class LLM:
         {"role": "user", "content": self.user_prompt}]
         """
         messages = self._prepare_messages(conversation_history)
-        max_retries = int(Config.get("strix_llm_max_retries") or "5")
+        max_retries = int(Config.get("specter_llm_max_retries") or "5")
         for attempt in range(max_retries + 1):
             try:
                 self._total_stats.requests += 1

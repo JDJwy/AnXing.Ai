@@ -154,7 +154,7 @@ echo "✅ CA added to browser trust store"
 echo "Starting tool server..."
 cd /specter
 export PYTHONPATH=/specter
-export TOOL_SERVER_TIMEOUT="${STRIX_SANDBOX_EXECUTION_TIMEOUT:-120}"
+export TOOL_SERVER_TIMEOUT="${SPECTER_SANDBOX_EXECUTION_TIMEOUT:-120}"
 TOOL_SERVER_LOG="/tmp/tool_server.log"
 
 sudo -E -u pentester \

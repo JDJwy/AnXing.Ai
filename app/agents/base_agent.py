@@ -18,7 +18,7 @@ from core.llm.memory_compressor import _extract_message_text, _get_message_token
 from core.llm.utils import clean_content
 from core.sandbox import SandboxInitializationError
 from core.tools import process_tool_invocations
-from core.utils.resource_paths import get_strix_resource_path
+from core.utils.resource_paths import get_specter_resource_path
 
 from .state import AgentState
 
@@ -36,7 +36,7 @@ class AgentMeta(type):
         if name == "BaseAgent":
             return new_cls
 
-        prompt_dir = get_strix_resource_path("agents", name)
+        prompt_dir = get_specter_resource_path("agents", name)
 
         new_cls.agent_name = name
         new_cls.jinja_env = Environment(

@@ -155,7 +155,7 @@ def check_duplicate(
 
         comparison_data = {"candidate": candidate_cleaned, "existing_reports": existing_cleaned}
 
-        model_name = Config.get("strix_llm")
+        model_name = Config.get("specter_llm")
         api_key = Config.get("llm_api_key")
         api_base = (
             Config.get("llm_api_base")

@@ -7,7 +7,7 @@ from typing import Any
 
 from core.telemetry import get_global_tracer
 
-from app.agents import StrixAgent
+from app.agents import SpecterAgent
 from core.llm.config import LLMConfig
 from core.telemetry.tracer import Tracer, set_global_tracer
 
@@ -59,7 +59,7 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     def cleanup_on_exit() -> None:
         from core.sandbox import cleanup_runtime
         """
-        • 这是一个“把扫描结果落盘”的函数，负责把最终报告和漏洞详情写到 strix_runs/<run_id>/ 目录里。
+        • 这是一个“把扫描结果落盘”的函数，负责把最终报告和漏洞详情写到 specter_runs/<run_id>/ 目录里。
             一句话：把扫描的最终报告 + 每个漏洞的 markdown + CSV 索引持久化到本地 run 目录。
 
           - 计算/创建运行目录：run_dir = self.get_run_dir()，必要时更新结束时间。
@@ -99,7 +99,7 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     if args.instruction:
         logger.info("事件=instructions 说明=收到用户自定义指令")
     try:
-        agent = StrixAgent(agent_config)
+        agent = SpecterAgent(agent_config)
         result = agent.execute_scan(scan_config)
         if isinstance(result, dict) and not result.get("success", True):
             error_msg = result.get("error", "Unknown error")
