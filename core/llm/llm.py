@@ -74,6 +74,7 @@ class LLM:
         self._current_iteration: int | None = None
         self._log_delta_messages: list[dict[str, Any]] | None = None
 
+        # ????
         reasoning = Config.get("strix_reasoning_effort")
         if reasoning:
             self._reasoning_effort = reasoning
@@ -297,19 +298,6 @@ class LLM:
             args["reasoning_effort"] = self._reasoning_effort
 
         return args
-
-    def _debug_tool_io_enabled(self) -> bool:
-        value = os.getenv("STRIX_DEBUG") or os.getenv("STRIX_LOG_DEBUG")
-        if not value:
-            return False
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-
-    def _debug_print_tool_calls(self, content: str) -> None:
-        if not self._debug_tool_io_enabled():
-            return
-        tool_blocks = re.findall(r"<function=[^>]+>.*?</function>", content, flags=re.DOTALL)
-        for block in tool_blocks:
-            print("[tool-call]\n" + block.strip(), flush=True)
 
     def _update_usage_stats(self, response: Any) -> None:
         try:

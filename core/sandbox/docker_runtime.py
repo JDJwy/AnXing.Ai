@@ -78,9 +78,7 @@ class DockerRuntime(AbstractRuntime):
 
     def _wait_for_tool_server(self, max_retries: int = 30, timeout: int = 5) -> None:
         host = self._resolve_docker_host()
-        print(454545)
         health_url = f"http://{host}:{self._tool_server_port}/health"
-        print(health_url)
         time.sleep(5)
 
         for attempt in range(max_retries):
@@ -107,7 +105,6 @@ class DockerRuntime(AbstractRuntime):
         image_name = Config.get("strix_image")
         if not image_name:
             raise ValueError("STRIX_IMAGE must be configured")
-        print(8888888888888888888888)
         self._verify_image_available(image_name)
 
         last_error: Exception | None = None
@@ -123,7 +120,6 @@ class DockerRuntime(AbstractRuntime):
                 self._tool_server_port = self._find_available_port()
                 self._tool_server_token = secrets.token_urlsafe(32)
                 execution_timeout = Config.get("strix_sandbox_execution_timeout") or "120"
-                print(99999999999999999)
                 container = self.client.containers.run(
                     image_name,
                     command="sleep infinity",
@@ -143,10 +139,8 @@ class DockerRuntime(AbstractRuntime):
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
                     tty=True,
                 )
-                print(container.id)
                 self._scan_container = container
                 self._wait_for_tool_server()
-                print(1010101)
             except (DockerException, RequestsConnectionError, RequestsTimeout) as e:
                 last_error = e
                 if attempt < max_retries:
@@ -206,7 +200,6 @@ class DockerRuntime(AbstractRuntime):
         except DockerException as e:
             print(e)
             pass
-        print(77777777777777777777777)
         return self._create_container(scan_id)
 
     def _copy_local_directory_to_container(
@@ -244,9 +237,7 @@ class DockerRuntime(AbstractRuntime):
         local_sources: list[dict[str, str]] | None = None,
     ) -> SandboxInfo:
         scan_id = self._get_scan_id(agent_id)
-        print(666666666666666666666666666)
         container = self._get_or_create_container(scan_id)
-
         source_copied_key = f"_source_copied_{scan_id}"
         if local_sources and not hasattr(self, source_copied_key):
             for index, source in enumerate(local_sources, start=1):
@@ -268,7 +259,6 @@ class DockerRuntime(AbstractRuntime):
 
         host = self._resolve_docker_host()
         api_url = f"http://{host}:{self._tool_server_port}"
-        print(5555555555555555555555)
         return {
             "workspace_id": container.id,
             "api_url": api_url,

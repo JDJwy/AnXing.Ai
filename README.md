@@ -51,9 +51,6 @@ Specter 是一个基于 LLM 的渗透测试/代码审计 CLI 工具。入口脚�
    # 扫描仓库
    python3 cli/main.py --target https://github.com/user/repo
 
-   # 扫描 Web 应用
-   python3 cli/main.py --target https://example.com
-
    # 多目标 + 指定扫描模式 + 指令
    python3 cli/main.py \
      --target ./my-project \

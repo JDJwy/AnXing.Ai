@@ -272,7 +272,7 @@ class BaseAgent(metaclass=AgentMeta):
         if prev_count < 0 or prev_count > len(history):
             prev_count = 0
         self.llm.set_log_delta_messages(list(history[prev_count:]))
-        response = self.llm.generate(self.state.get_conversation_history())
+        response = self.llm.generate(history)
         final_response = response
         if tracer and response.content:
             tracer.update_streaming_content(self.state.agent_id, response.content)

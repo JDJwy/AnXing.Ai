@@ -1,0 +1,18 @@
+2026-02-05 17:31:31 | INFO | __main__ | 事件=scan_start 说明=启动扫描执行 字段=run_name=ffmpeg_6f66,targets=1
+2026-02-05 17:31:31 | INFO | cli.cli | 事件=scan_config 说明=初始化扫描配置
+2026-02-05 17:31:31 | INFO | cli.cli | 事件=scan_mode 说明=扫描模式 字段=mode=deep
+2026-02-05 17:31:31 | DEBUG | core.llm.llm | 事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=/home/swift/workstation/github/agent_st_demo/app/prompts,skills_dir=/home/swift/workstation/github/agent_st_demo/app/skills
+2026-02-05 17:31:31 | DEBUG | docker.utils.config | Trying paths: ['/home/swift/.docker/config.json', '/home/swift/.dockercfg']
+2026-02-05 17:31:31 | DEBUG | docker.utils.config | Found file at path: /home/swift/.docker/config.json
+2026-02-05 17:31:31 | DEBUG | docker.auth | Found 'auths' section
+2026-02-05 17:31:31 | DEBUG | docker.auth | Found entry (registry='https://index.docker.io/v1/', username='xiaozheng.ding399@gmail.com')
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /version HTTP/1.1" 200 821
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /v1.52/containers/strix-scan-ffmpeg_6f66/json HTTP/1.1" 404 56
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /v1.52/containers/json?limit=-1&all=1&size=0&trunc_cmd=0&filters=%7B%22label%22%3A+%5B%22strix-scan-id%3Dffmpeg_6f66%22%5D%7D HTTP/1.1" 200 3
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /v1.52/images/strix-sandbox-ubuntu:latest/json HTTP/1.1" 200 None
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /v1.52/containers/strix-scan-ffmpeg_6f66/json HTTP/1.1" 404 56
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "POST /v1.52/containers/create?name=strix-scan-ffmpeg_6f66 HTTP/1.1" 201 88
+2026-02-05 17:31:31 | DEBUG | urllib3.connectionpool | http://localhost:None "GET /v1.52/containers/c47578af73a8915ba0b7e43b97f2c506ec466e17773fe2d2e167b2e22628b51b/json HTTP/1.1" 200 None
+2026-02-05 17:31:32 | DEBUG | urllib3.connectionpool | http://localhost:None "POST /v1.52/containers/c47578af73a8915ba0b7e43b97f2c506ec466e17773fe2d2e167b2e22628b51b/start HTTP/1.1" 204 0
+2026-02-05 17:31:35 | INFO | core.telemetry.tracer | 📊 Essential scan data saved to: /home/swift/workstation/github/agent_st_demo/cli/reports/ffmpeg_6f66
+2026-02-05 17:31:35 | INFO | core.telemetry.tracer | 📊 Essential scan data saved to: /home/swift/workstation/github/agent_st_demo/cli/reports/ffmpeg_6f66
