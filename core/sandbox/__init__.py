@@ -18,7 +18,7 @@ _RUNTIME: AbstractRuntime | None = None
 def get_runtime() -> AbstractRuntime:
     global _RUNTIME
     if _RUNTIME is None:
-        backend = (Config.get("strix_runtime_backend") or "docker").lower()
+        backend = (Config.get("specter_runtime_backend") or "docker").lower()
         if backend == "docker":
             from .docker_runtime import DockerRuntime
 
@@ -26,7 +26,7 @@ def get_runtime() -> AbstractRuntime:
         else:
             raise SandboxInitializationError(
                 f"Unsupported runtime backend: {backend}",
-                "Set STRIX_RUNTIME_BACKEND to 'docker' or install a supported runtime.",
+                "Set SPECTER_RUNTIME_BACKEND to 'docker' or install a supported runtime.",
             )
     return _RUNTIME
 

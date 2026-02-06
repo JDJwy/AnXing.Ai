@@ -8,6 +8,10 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+from core.utils.logging import get_logger
+
+logger = get_logger(__name__)
 from urllib.parse import urlparse
 
 import docker
@@ -346,8 +350,11 @@ def generate_run_name(targets_info: list[dict[str, Any]] | None = None) -> str:
     """
     FFmpeg ffmpeg [{'type': 'local_code', 'details': {'target_path': '/home/swift/workstation/github/FFmpeg', 'workspace_subdir': 'FFmpeg'}, 'original': '/home/swift/workstation/github/FFmpeg'}]
     """
-    print(base_label, 'base_label')
-    print(slug,'slug')
+    logger.debug(
+        "事件=run_name 说明=生成运行名称 字段=base_label=%s,slug=%s",
+        base_label,
+        slug,
+    )
     random_suffix = secrets.token_hex(2)
 
     return f"{slug}_{random_suffix}"
@@ -479,7 +486,11 @@ def assign_workspace_subdirs(targets_info: list[dict[str, Any]]) -> None:
         name_counts[base_name] = count
 
         workspace_subdir = base_name if count == 1 else f"{base_name}-{count}"
-        print(workspace_subdir,base_name,'workspace_subdir')
+        logger.debug(
+            "事件=workspace_subdir 说明=分配工作目录 字段=target_base=%s,workspace_subdir=%s",
+            base_name,
+            workspace_subdir,
+        )
         details["workspace_subdir"] = workspace_subdir
 
 
@@ -533,7 +544,7 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
     if git_executable is None:
         raise FileNotFoundError("Git executable not found in PATH")
 
-    temp_dir = Path(tempfile.gettempdir()) / "strix_repos" / run_name
+    temp_dir = Path(tempfile.gettempdir()) / "specter_repos" / run_name
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     if dest_name:
@@ -581,7 +592,7 @@ def check_docker_connection() -> Any:
         print("DOCKER NOT AVAILABLE")
         print("Cannot connect to Docker daemon.")
         print(
-            "Please ensure Docker Desktop is installed and running, and try running strix again."
+            "Please ensure Docker Desktop is installed and running, and try running specter again."
         )
         raise RuntimeError("Docker not available") from None
 

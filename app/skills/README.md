@@ -1,8 +1,8 @@
-# 📚 Strix Skills
+# 📚 Specter Skills
 
 ## 🎯 Overview
 
-Skills are focused knowledge packages that enhance Strix agents with deep expertise in vulnerability analysis and source-code review methodology. Each skill provides techniques, practical examples, and validation methods for static and dynamic code analysis.
+Skills are focused knowledge packages that enhance Specter agents with deep expertise in vulnerability analysis and source-code review methodology. Each skill provides techniques, practical examples, and validation methods for static and dynamic code analysis.
 
 ---
 
@@ -53,7 +53,7 @@ Skills focus on deep, specialized knowledge to significantly enhance agent capab
 
 ## 🤝 Contributing
 
-Community contributions are more than welcome — contribute new skills via [pull requests](https://github.com/usestrix/strix/pulls) or [GitHub issues](https://github.com/usestrix/strix/issues) to help expand the collection and improve extensibility for Strix agents.
+Community contributions are more than welcome — contribute new skills via [pull requests](https://github.com/usespecter/specter/pulls) or [GitHub issues](https://github.com/usespecter/specter/issues) to help expand the collection and improve extensibility for Specter agents.
 
 ---
 

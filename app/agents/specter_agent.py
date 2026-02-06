@@ -4,7 +4,7 @@ from app.agents.base_agent import BaseAgent
 from core.llm.config import LLMConfig
 
 
-class StrixAgent(BaseAgent):
+class SpecterAgent(BaseAgent):
     max_iterations = 300
 
     def __init__(self, config: dict[str, Any]):

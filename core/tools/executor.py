@@ -1,16 +1,9 @@
 import inspect
 import logging
-import os
 from typing import Any
-
+from core.telemetry.tracer import get_global_tracer
 import httpx
-
 from app.config import Config
-
-
-if os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "false":
-    from core.sandbox import get_runtime
-
 from .argument_parser import convert_arguments
 from .registry import (
     get_tool_by_name,
@@ -19,21 +12,13 @@ from .registry import (
     needs_agent_state,
     should_execute_in_sandbox,
 )
+from ..sandbox import get_runtime
 
-
-_SERVER_TIMEOUT = float(Config.get("strix_sandbox_execution_timeout") or "120")
+_SERVER_TIMEOUT = float(Config.get("specter_sandbox_execution_timeout") or "120")
 SANDBOX_EXECUTION_TIMEOUT = _SERVER_TIMEOUT + 30
-SANDBOX_CONNECT_TIMEOUT = float(Config.get("strix_sandbox_connect_timeout") or "10")
+SANDBOX_CONNECT_TIMEOUT = float(Config.get("specter_sandbox_connect_timeout") or "10")
 
 logger = logging.getLogger(__name__)
-
-
-def _tool_io_debug_enabled() -> bool:
-    value = os.getenv("STRIX_DEBUG") or os.getenv("STRIX_LOG_DEBUG")
-    if not value:
-        return False
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
 
 def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
     summary: dict[str, Any] = {}
@@ -56,14 +41,11 @@ def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
 
 def execute_tool(tool_name: str, agent_state: Any | None = None, **kwargs: Any) -> Any:
     execute_in_sandbox = should_execute_in_sandbox(tool_name)
-    sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-    no_docker_mode = os.getenv("STRIX_NO_DOCKER", "false").lower() == "true"
 
-    if execute_in_sandbox and not sandbox_mode and not no_docker_mode:
+    if execute_in_sandbox:
         return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
 
     return _execute_tool_locally(tool_name, agent_state, **kwargs)
-
 
 def _execute_tool_in_sandbox(tool_name: str, agent_state: Any, **kwargs: Any) -> Any:
     if not hasattr(agent_state, "sandbox_id") or not agent_state.sandbox_id:
@@ -223,13 +205,56 @@ def _check_error_result(result: Any) -> tuple[bool, Any]:
     is_error = False
     error_payload: Any = None
 
-    if (isinstance(result, dict) and "error" in result) or (
-        isinstance(result, str) and result.strip().lower().startswith("error:")
-    ):
-        is_error = True
-        error_payload = result
+    if isinstance(result, dict):
+        if "error" in result:
+            is_error = True
+            error_payload = result.get("error") or result
+        elif result.get("success") is False:
+            is_error = True
+            error_payload = result.get("error") or result.get("message") or result
+    elif isinstance(result, str):
+        normalized = result.strip().lower()
+        if normalized.startswith("error"):
+            is_error = True
+            error_payload = result
 
     return is_error, error_payload
+
+
+def _summarize_error_payload(error_payload: Any) -> str:
+    if error_payload is None:
+        return "unknown"
+
+    if isinstance(error_payload, dict):
+        value = (
+            error_payload.get("error")
+            or error_payload.get("message")
+            or error_payload.get("detail")
+            or error_payload
+        )
+    else:
+        value = error_payload
+
+    text = str(value)
+    text = " ".join(text.split())
+    if len(text) > 500:
+        text = text[:500] + "... [truncated]"
+    return text
+
+
+def _log_tool_result(tool_name: str, is_error: bool, error_payload: Any) -> None:
+    if is_error:
+        reason = _summarize_error_payload(error_payload)
+        logger.info(
+            "事件=tool_result 说明=工具调用结果 字段=tool=%s status=failed reason=%s",
+            tool_name,
+            reason,
+        )
+    else:
+        logger.info(
+            "事件=tool_result 说明=工具调用结果 字段=tool=%s status=success",
+            tool_name,
+        )
 
 
 def _update_tracer_with_result(
@@ -253,17 +278,7 @@ def _update_tracer_with_result(
 def _format_tool_result(tool_name: str, result: Any) -> tuple[str, list[dict[str, Any]]]:
     images: list[dict[str, Any]] = []
 
-    screenshot_data = extract_screenshot_from_result(result)
-    if screenshot_data:
-        images.append(
-            {
-                "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{screenshot_data}"},
-            }
-        )
-        result_str = remove_screenshot_from_result(result)
-    else:
-        result_str = result
+    result_str = result
 
     if result_str is None:
         final_result_str = f"Tool {tool_name} executed successfully"
@@ -369,6 +384,7 @@ def _execute_single_tool(
         result = execute_tool_invocation(tool_inv, agent_state)
 
         is_error, error_payload = _check_error_result(result)
+        _log_tool_result(tool_name, is_error, error_payload)
 
         if (
             tool_name in ("finish_scan", "agent_finish")
@@ -394,6 +410,7 @@ def _execute_single_tool(
 
     except (ConnectionError, RuntimeError, ValueError, TypeError, OSError) as e:
         error_msg = str(e)
+        _log_tool_result(tool_name, True, error_msg)
         if tracer and execution_id:
             tracer.update_tool_execution(execution_id, "error", error_msg)
         logger.exception("Tool execution failed: %s agent=%s", tool_name, agent_id)
@@ -402,15 +419,11 @@ def _execute_single_tool(
     observation_xml, images = _format_tool_result(tool_name, result)
     if tracer and hasattr(tracer, "record_tool_result"):
         tracer.record_tool_result(observation_xml)
-    if _tool_io_debug_enabled():
-        print("[tool-result]\n" + observation_xml, flush=True)
     return observation_xml, images, should_agent_finish
 
 
 def _get_tracer_and_agent_id(agent_state: Any | None) -> tuple[Any | None, str]:
     try:
-        from core.telemetry.tracer import get_global_tracer
-
         tracer = get_global_tracer()
         agent_id = agent_state.agent_id if agent_state else "unknown_agent"
     except (ImportError, AttributeError):
@@ -441,15 +454,6 @@ def process_tool_invocations(
         if tool_should_finish:
             should_agent_finish = True
 
-    import xml.dom.minidom as minidom
-
-    def pretty_xml(xml_str: str) -> str:
-        dom = minidom.parseString(xml_str)
-        return dom.toprettyxml(indent=" ")
-    for observation_xml in observation_parts:
-        print(pretty_xml(observation_xml))
-
-
     if all_images:
         content = [{"type": "text", "text": "Tool Results:\n\n" + "\n\n".join(observation_parts)}]
         content.extend(all_images)
@@ -460,24 +464,3 @@ def process_tool_invocations(
 
     return should_agent_finish
 
-
-def extract_screenshot_from_result(result: Any) -> str | None:
-    if not isinstance(result, dict):
-        return None
-
-    screenshot = result.get("screenshot")
-    if isinstance(screenshot, str) and screenshot:
-        return screenshot
-
-    return None
-
-
-def remove_screenshot_from_result(result: Any) -> Any:
-    if not isinstance(result, dict):
-        return result
-
-    result_copy = result.copy()
-    if "screenshot" in result_copy:
-        result_copy["screenshot"] = "[Image data extracted - see attached image]"
-
-    return result_copy

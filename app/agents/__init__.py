@@ -1,5 +1,5 @@
 from .base_agent import BaseAgent
 from .state import AgentState
-from .strix_agent import StrixAgent
+from .specter_agent import SpecterAgent
 
-__all__ = ["BaseAgent", "AgentState", "StrixAgent"]
+__all__ = ["BaseAgent", "AgentState", "SpecterAgent"]

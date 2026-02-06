@@ -17,10 +17,10 @@ RUN mkdir -p /home/pentester/configs \
              /home/pentester/output \
              /home/pentester/scripts \
              /home/pentester/tools \
-             /app/sandbox \
-             /app/tools \
-             /app/certs && \
-    chown -R pentester:pentester /app/certs /home/pentester/tools
+             /specter/sandbox \
+             /specter/tools \
+             /specter/certs && \
+    chown -R pentester:pentester /specter/certs /home/pentester/tools
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -49,32 +49,29 @@ RUN apt-get update && \
 RUN setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip $(which nmap)
 
 USER pentester
-RUN openssl ecparam -name prime256v1 -genkey -noout -out /app/certs/ca.key && \
-    openssl req -x509 -new -key /app/certs/ca.key \
-    -out /app/certs/ca.crt \
+RUN openssl ecparam -name prime256v1 -genkey -noout -out /specter/certs/ca.key && \
+    openssl req -x509 -new -key /specter/certs/ca.key \
+    -out /specter/certs/ca.crt \
     -days 3650 \
     -subj "/C=US/ST=CA/O=Security Testing/CN=Testing Root CA" \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" && \
     openssl pkcs12 -export \
-    -out /app/certs/ca.p12 \
-    -inkey /app/certs/ca.key \
-    -in /app/certs/ca.crt \
+    -out /specter/certs/ca.p12 \
+    -inkey /specter/certs/ca.key \
+    -in /specter/certs/ca.crt \
     -passout pass:"" \
     -name "Testing Root CA" && \
-    chmod 644 /app/certs/ca.crt && \
-    chmod 600 /app/certs/ca.key && \
-    chmod 600 /app/certs/ca.p12
+    chmod 644 /specter/certs/ca.crt && \
+    chmod 600 /specter/certs/ca.key && \
+    chmod 600 /specter/certs/ca.p12
 
 USER root
-RUN cp /app/certs/ca.crt /usr/local/share/ca-certificates/ca.crt && \
+RUN cp /specter/certs/ca.crt /usr/local/share/ca-certificates/ca.crt && \
     update-ca-certificates
 
-RUN curl -sSL https://install.python-poetry.org | POETRY_HOME=/opt/poetry python3 - && \
-    ln -s /opt/poetry/bin/poetry /usr/local/bin/poetry && \
-    chmod +x /usr/local/bin/poetry && \
-    python3 -m venv /app/venv && \
-    chown -R pentester:pentester /app/venv /opt/poetry
+RUN python3 -m venv /specter/venv && \
+    chown -R pentester:pentester /specter/venv
 
 USER pentester
 WORKDIR /tmp
@@ -130,11 +127,10 @@ RUN apt-get autoremove -y && \
     apt-get autoclean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-ENV PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/app/venv/bin:$PATH"
-ENV VIRTUAL_ENV="/app/venv"
-ENV POETRY_HOME="/opt/poetry"
+ENV PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:/specter/venv/bin:$PATH"
+ENV VIRTUAL_ENV="/specter/venv"
 
-WORKDIR /app
+WORKDIR /specter
 
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "x86_64" ]; then \
@@ -150,44 +146,40 @@ RUN ARCH=$(uname -m) && \
     rm caido-cli.tar.gz && \
     mv caido-cli /usr/local/bin/
 
-ENV STRIX_SANDBOX_MODE=true
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/specter
 ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /app
+RUN mkdir -p /workspace && chown -R pentester:pentester /workspace /specter
 
-COPY pyproject.toml poetry.lock ./
+COPY requirements-base.txt requirements-sandbox.txt ./
 
 USER pentester
-RUN poetry install --no-root --without dev --extras sandbox
-RUN poetry run playwright install chromium
+RUN /specter/venv/bin/pip install --no-cache-dir -r requirements-base.txt -r requirements-sandbox.txt
+RUN /specter/venv/bin/python -m playwright install chromium
 
-RUN /app/venv/bin/pip install -r /home/pentester/tools/jwt_tool/requirements.txt && \
+RUN /specter/venv/bin/pip install -r /home/pentester/tools/jwt_tool/requirements.txt && \
     ln -s /home/pentester/tools/jwt_tool/jwt_tool.py /home/pentester/.local/bin/jwt_tool
 
 RUN echo "# Sandbox Environment" > README.md
-
-COPY strix/__init__.py strix/
-COPY strix/config/ /app/strix/config/
-COPY strix/utils/ /app/strix/utils/
-COPY strix/telemetry/ /app/strix/telemetry/
-COPY strix/runtime/tool_server.py strix/runtime/__init__.py strix/runtime/runtime.py /app/strix/runtime/
-
-COPY strix/tools/__init__.py strix/tools/registry.py strix/tools/executor.py strix/tools/argument_parser.py strix/tools/context.py /app/strix/tools/
-
-COPY strix/tools/browser/ /app/strix/tools/browser/
-COPY strix/tools/file_edit/ /app/strix/tools/file_edit/
-COPY strix/tools/notes/ /app/strix/tools/notes/
-COPY strix/tools/python/ /app/strix/tools/python/
-COPY strix/tools/terminal/ /app/strix/tools/terminal/
-COPY strix/tools/proxy/ /app/strix/tools/proxy/
+COPY app/config/ /specter/app/config/
+COPY core/__init__.py /specter/core/
+COPY core/config/ /specter/core/config/
+COPY core/utils/ /specter/core/utils/
+COPY core/telemetry/ /specter/core/telemetry/
+COPY core/sandbox/tool_server.py core/sandbox/__init__.py core/sandbox/runtime.py /specter/core/sandbox/
+COPY core/tools/ /specter/core/tools/
+#COPY core/tools/__init__.py core/tools/registry.py core/tools/executor.py core/tools/argument_parser.py core/tools/context.py /specter/core/tools/
+#
+#COPY core/tools/file_edit/ /specter/core/tools/file_edit/
+#COPY core/tools/python/ /specter/core/tools/python/
+#COPY core/tools/terminal/ /specter/core/tools/terminal/
 
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:$PATH"' >> /home/pentester/.profile
 
 USER root
-COPY containers/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 USER pentester

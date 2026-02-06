@@ -3,7 +3,7 @@
     <description>Complete the security scan by providing the final assessment fields as full penetration test report.
 
 IMPORTANT: This tool can ONLY be used by the root/main agent.
-Subagents must use agent_finish from agents_graph tool instead.
+Subagents must use agent_finish instead.
 
 IMPORTANT: This tool will NOT allow finishing if any agents are still running or stopping.
 You must wait for all agents to complete before using this tool.
@@ -149,4 +149,27 @@ Follow-up validation
 </function>
     </examples>
   </tool>
+
+
+  <tool name="wait_for_message">
+    <description>Set the current agent to waiting state. Use this when no further immediate action is required and you need to wait for new messages.</description>
+    <parameters>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Response indicating the agent has entered waiting state.</description>
+    </returns>
+  </tool>
+
+  <tool name="agent_finish">
+    <description>Mark the current sub-agent as completed and provide a final result summary.</description>
+    <parameters>
+      <parameter name="result" required="true" type="string">
+        <description>The final result or summary produced by this agent.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Response containing completion status for the current agent.</description>
+    </returns>
+  </tool>
+
 </tools>

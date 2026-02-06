@@ -1,5 +1,3 @@
-import os
-
 from app.config import Config
 
 
@@ -12,10 +10,10 @@ class LLMConfig:
         timeout: int | None = None,
         scan_mode: str = "deep",
     ):
-        self.model_name = model_name or Config.get("strix_llm")
+        self.model_name = model_name or Config.get("specter_llm")
 
         if not self.model_name:
-            raise ValueError("STRIX_LLM environment variable must be set and not empty")
+            raise ValueError("SPECTER_LLM environment variable must be set and not empty")
 
         self.enable_prompt_caching = enable_prompt_caching
         self.skills = skills or []

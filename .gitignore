@@ -4,5 +4,21 @@ sctest.py
 demo.py
 *test.py
 venv
-__pycache__
+__pycache__/
+*.py[cod]
 .vscode
+
+
+# Runs
+cli/specter_runs/
+cli/strix_runs/
+
+# Python bytecode / caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/cli/reports/

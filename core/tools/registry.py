@@ -1,6 +1,5 @@
 import inspect
 import logging
-import os
 from collections.abc import Callable
 from functools import wraps
 from inspect import signature
@@ -9,7 +8,8 @@ from typing import Any
 
 import defusedxml.ElementTree as DefusedET
 
-from core.utils.resource_paths import get_strix_resource_path
+from app.config import Config
+from core.utils.resource_paths import get_specter_resource_path
 
 
 tools: list[dict[str, Any]] = []
@@ -146,7 +146,7 @@ def _get_schema_path(func: Callable[..., Any]) -> Path | None:
     file_stem = parts[1]
     schema_file = f"{file_stem}_schema.xml"
 
-    return get_strix_resource_path("tools", folder, schema_file)
+    return get_specter_resource_path("tools", folder, schema_file)
 
 
 def register_tool(
@@ -159,34 +159,14 @@ def register_tool(
             "module": _get_module_name(f),
             "sandbox_execution": sandbox_execution,
         }
-
-        sandbox_mode = os.getenv("STRIX_SANDBOX_MODE", "false").lower() == "true"
-        if not sandbox_mode:
-            try:
-                schema_path = _get_schema_path(f)
-                xml_tools = _load_xml_schema(schema_path) if schema_path else None
-
-                if xml_tools is not None and f.__name__ in xml_tools:
-                    func_dict["xml_schema"] = xml_tools[f.__name__]
-                else:
-                    func_dict["xml_schema"] = (
-                        f'<tool name="{f.__name__}">'
-                        "<description>Schema not found for tool.</description>"
-                        "</tool>"
-                    )
-            except (TypeError, FileNotFoundError) as e:
-                logger.warning(f"Error loading schema for {f.__name__}: {e}")
-                func_dict["xml_schema"] = (
-                    f'<tool name="{f.__name__}">'
-                    "<description>Error loading schema.</description>"
-                    "</tool>"
-                )
-
-        if not sandbox_mode:
-            xml_schema = func_dict.get("xml_schema")
-            param_schema = _parse_param_schema(xml_schema if isinstance(xml_schema, str) else "")
-            _tool_param_schemas[str(func_dict["name"])] = param_schema
-
+        schema_path = _get_schema_path(f)
+        if schema_path:
+            tools_dict = _load_xml_schema(schema_path)
+            if tools_dict:
+                tool_xml = tools_dict.get(f.__name__)
+                if tool_xml:
+                    func_dict["xml_schema"] = tool_xml
+                    _tool_param_schemas[f.__name__] = _parse_param_schema(tool_xml)
         tools.append(func_dict)
         _tools_by_name[str(func_dict["name"])] = f
 
