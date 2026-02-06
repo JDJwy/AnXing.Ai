@@ -151,7 +151,7 @@ class TerminalSession:
         )
 
     def _matches_ps1_metadata(self, content: str) -> list[re.Match[str]]:
-        return list(re.finditer(self.PS1_PATTERN + r"\]\$ ", content))
+        return list(re.finditer(self.PS1_PATTERN + r"\$ ", content))
 
     def _get_command_output(
         self,
