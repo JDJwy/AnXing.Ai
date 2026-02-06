@@ -14,12 +14,7 @@ Specter 是一个基于 LLM 的安全测试 / 代码审计 CLI 工具，支持�
 - Git（目标为仓库时需要）
 
 ## 安装
-使用 Poetry：
-```bash
-poetry install
-```
-
-或使用虚拟环境：
+使用虚拟环境：
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -92,15 +87,7 @@ LLM 相关：
 cd cli
 ```
 
-Poetry 方式（在 `cli` 目录执行）：
-```bash
-poetry -C .. run python3 cli/main.py --target ./my-project
-poetry -C .. run python3 cli/main.py --target https://github.com/user/repo
-poetry -C .. run python3 cli/main.py --target https://example.com
-poetry -C .. run python3 cli/main.py --target example.com
-```
-
-普通方式（虚拟环境已激活）：
+虚拟环境已激活后：
 ```bash
 python3 main.py --target ./my-project
 python3 main.py --target https://github.com/user/repo
@@ -109,7 +96,6 @@ python3 main.py --target example.com
 ```
 
 多目标与扫描模式：
-Poetry 方式同理，在命令前加 `poetry -C .. run`。
 ```bash
 python3 main.py \
   --target ./my-project \
