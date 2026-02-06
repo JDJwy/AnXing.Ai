@@ -1,0 +1,14 @@
+<tool name="wait_for_message">
+  <description>Set the current agent to waiting state. Use this when no further immediate action is required and you need to wait for new messages.</description>
+  <parameters>
+  </parameters>
+</tool>
+
+<tool name="agent_finish">
+  <description>Mark the current sub-agent as completed and provide a final result summary.</description>
+  <parameters>
+    <parameter name="result" required="true" type="string">
+      <description>The final result or summary produced by this agent.</description>
+    </parameter>
+  </parameters>
+</tool>
