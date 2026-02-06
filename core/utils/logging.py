@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import ast
+import json
 import logging
+import re
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 from app.config import Config
 _CONFIGURED = False
@@ -164,3 +167,63 @@ def setup_logging(
 
 def get_logger(name: str | None = None) -> logging.Logger:
     return logging.getLogger(name)
+
+
+# LLM debug log formatting helpers (log-only; do not affect runtime behavior).
+_RESULT_BLOCK_RE = re.compile(r"<result>(.*?)</result>", re.DOTALL)
+_UNESCAPE_SEQ_RE = re.compile(r"(?<!\\)\\([nt])")
+
+
+def _parse_result_payload(result_text: str) -> Any | None:
+    text = result_text.strip()
+    if not text or text.lower() in {"none", "null"}:
+        return None
+
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            return parser(text)
+        except (ValueError, SyntaxError, json.JSONDecodeError):
+            continue
+
+    return None
+
+
+def _expand_multiline_strings(value: Any) -> Any:
+    if isinstance(value, str):
+        if "\n" in value or "\t" in value:
+            normalized = value.replace("\t", "    ")
+            return normalized.split("\n")
+        return value
+    if isinstance(value, list):
+        return [_expand_multiline_strings(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _expand_multiline_strings(val) for key, val in value.items()}
+    return value
+
+
+def _unescape_result_text(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        return "\n" if match.group(1) == "n" else "\t"
+
+    return _UNESCAPE_SEQ_RE.sub(_replace, text)
+
+
+def format_tool_results_for_log(text: str) -> str:
+    """Format <result> blocks for readability in LLM debug logs only."""
+    if "<tool_result>" not in text or "<result>" not in text:
+        return text
+
+    def _replace_block(match: re.Match[str]) -> str:
+        raw = match.group(1).strip()
+        payload = _parse_result_payload(raw)
+        if payload is None:
+            formatted = _unescape_result_text(raw)
+        else:
+            expanded = _expand_multiline_strings(payload)
+            try:
+                formatted = json.dumps(expanded, ensure_ascii=False, indent=2)
+            except (TypeError, ValueError):
+                formatted = _unescape_result_text(raw)
+        return f"<result>{formatted}</result>"
+
+    return _RESULT_BLOCK_RE.sub(_replace_block, text)

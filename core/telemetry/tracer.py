@@ -420,7 +420,7 @@ class Tracer:
         )
 
     def get_total_llm_stats(self) -> dict[str, Any]:
-        from strix.tools.agents_graph.agents_graph_actions import _agent_instances
+        from core.llm.llm import get_llm_instances
 
         total_stats = {
             "input_tokens": 0,
@@ -430,9 +430,9 @@ class Tracer:
             "requests": 0,
         }
 
-        for agent_instance in _agent_instances.values():
-            if hasattr(agent_instance, "llm") and hasattr(agent_instance.llm, "_total_stats"):
-                agent_stats = agent_instance.llm._total_stats
+        for llm in get_llm_instances():
+            if hasattr(llm, "_total_stats"):
+                agent_stats = llm._total_stats
                 total_stats["input_tokens"] += agent_stats.input_tokens
                 total_stats["output_tokens"] += agent_stats.output_tokens
                 total_stats["cached_tokens"] += agent_stats.cached_tokens

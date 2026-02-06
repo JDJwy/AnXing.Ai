@@ -12,3 +12,12 @@ __pycache__/
 # Runs
 cli/specter_runs/
 cli/strix_runs/
+
+# Python bytecode / caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
