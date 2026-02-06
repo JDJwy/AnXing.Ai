@@ -1,13 +1,14 @@
 import hashlib
 import re
 import time
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
 import litellm
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from core.utils.logging import get_logger
+from core.utils.logging import format_tool_results_for_log, get_logger
 
 logger = get_logger(__name__)
 from litellm import completion, completion_cost, supports_reasoning
@@ -29,9 +30,17 @@ from core.utils.resource_paths import get_strix_resource_path
 litellm.drop_params = True
 litellm.modify_params = True
 
+_LLM_INSTANCES: "weakref.WeakSet[LLM]" = weakref.WeakSet()
+
+
+def get_llm_instances() -> list["LLM"]:
+    """获取当前存活的 LLM 实例列表。"""
+    return list(_LLM_INSTANCES)
+
 
 class LLMRequestFailedError(Exception):
     def __init__(self, message: str, details: str | None = None):
+        """初始化 LLM 请求失败异常，可附带详情信息。"""
         super().__init__(message)
         self.message = message
         self.details = details
@@ -53,6 +62,7 @@ class RequestStats:
     requests: int = 0
 
     def to_dict(self) -> dict[str, int | float]:
+        """序列化统计数据，用于日志或上报。"""
         return {
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
@@ -64,10 +74,12 @@ class RequestStats:
 
 class LLM:
     def __init__(self, config: LLMConfig, agent_name: str | None = None):
+        """初始化 LLM 客户端状态并加载系统提示词。"""
         self.config = config
         self.agent_name = agent_name
         self.agent_id: str | None = None
         self._total_stats = RequestStats()
+        _LLM_INSTANCES.add(self)
         self.memory_compressor = MemoryCompressor(model_name=config.model_name)
         self.system_prompt = self._load_system_prompt(agent_name)
         self._request_seq = 0
@@ -83,6 +95,7 @@ class LLM:
             self._reasoning_effort = "high"
 
     def _load_system_prompt(self, agent_name: str | None) -> str:
+        """渲染系统提示词模板，注入工具与技能内容。"""
         if not agent_name:
             return ""
 
@@ -125,6 +138,7 @@ class LLM:
                     missing.append(key)
 
             def _first_line(text: str) -> str:
+                """返回首个非空行，截断用于日志展示。"""
                 for line in text.splitlines():
                     stripped = line.strip()
                     if stripped:
@@ -133,14 +147,14 @@ class LLM:
 
             # 日志辅助函数：生成文本短哈希，便于对比提示词变更。
             def _short_hash(text: str) -> str:
-                """Return a short hash string for log correlation."""
+                """返回短哈希字符串，便于日志关联。"""
                 if not text:
                     return ""
                 return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
             # 日志辅助函数：提取锚点附近片段，快速定位关键段落是否存在。
             def _anchor_preview(text: str, anchor: str, span: int = 80) -> str:
-                """Return a compact preview around a given anchor for logging."""
+                """返回锚点附近的简短预览文本，用于日志。"""
                 idx = text.find(anchor)
                 if idx == -1:
                     return ""
@@ -150,7 +164,7 @@ class LLM:
 
             # 日志辅助函数：抽样提示词的开头/中间/结尾，观察整体结构。
             def _sample_sections(text: str, width: int = 120) -> tuple[str, str, str]:
-                """Return begin/middle/end samples for logging."""
+                """返回开头/中间/结尾样本，用于日志观察结构。"""
                 if not text:
                     return ("", "", "")
                 if len(text) <= width * 3:
@@ -258,15 +272,18 @@ class LLM:
             return ""
 
     def set_agent_identity(self, agent_name: str | None, agent_id: str | None) -> None:
+        """设置提示词中使用的 agent 标识信息。"""
         if agent_name:
             self.agent_name = agent_name
         if agent_id:
             self.agent_id = agent_id
 
     def set_iteration(self, iteration: int | None) -> None:
+        """设置当前迭代编号，用于日志显示。"""
         self._current_iteration = iteration
 
     def set_log_delta_messages(self, messages: list[dict[str, Any]] | None) -> None:
+        """设置用于日志输出的增量消息列表。"""
         self._log_delta_messages = messages
 
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
@@ -306,6 +323,7 @@ class LLM:
         raise LLMRequestFailedError("LLM request failed: retries exhausted")
 
     def _prepare_messages(self, conversation_history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """基于历史消息与系统提示词构建模型消息列表。"""
         messages = [{"role": "system", "content": self.system_prompt}]
         if self.agent_name:
             messages.append(
@@ -333,6 +351,7 @@ class LLM:
         return messages
 
     def _log_request_message_summary(self, messages: list[dict[str, Any]]) -> None:
+        """输出请求消息摘要与详细日志。"""
         model_name = self.config.model_name
         if not messages:
             lines = [
@@ -348,7 +367,7 @@ class LLM:
         else:
             self._request_seq += 1
             round_id = self._request_seq
-        label = self._format_round_label(round_id)
+        label = f"第{round_id - 1}"
         log_messages = self._log_delta_messages if self._log_delta_messages is not None else messages
         detail_lines = [f"================== {label}轮迭代 =================="]
         for msg in log_messages:
@@ -361,6 +380,8 @@ class LLM:
                 detail_lines.append("----------------------------------------")
                 continue
             text = _extract_message_text(msg)
+            if text:
+                text = format_tool_results_for_log(text)
             detail_lines.append(f"[{role}]")
             if text:
                 for line in text.splitlines():
@@ -385,24 +406,8 @@ class LLM:
         lines.append(f"    total_tokens: {total_tokens}")
         logger.info("\n".join(lines))
 
-    def _format_round_label(self, round_id: int) -> str:
-        mapping = {
-            1: "第一",
-            2: "第二",
-            3: "第三",
-            4: "第四",
-            5: "第五",
-            6: "第六",
-            7: "第七",
-            8: "第八",
-            9: "第九",
-            10: "第十",
-        }
-        if round_id in mapping:
-            return mapping[round_id]
-        return f"第{round_id}"
-
     def _build_completion_args(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        """根据模型能力组装 completion 参数。"""
         if not self._supports_vision():
             messages = self._strip_images(messages)
 
@@ -427,12 +432,14 @@ class LLM:
         return args
 
     def _debug_tool_io_enabled(self) -> bool:
+        """判断是否启用工具 I/O 调试日志。"""
         value = Config.get("strix_debug") or Config.get("strix_log_debug")
         if not value:
             return False
         return value.strip().lower() in {"1", "true", "yes", "on"}
 
     def _debug_print_tool_calls(self, content: str) -> None:
+        """在开启调试时输出工具调用块到 stdout。"""
         if not self._debug_tool_io_enabled():
             return
         tool_blocks = re.findall(r"<function=[^>]+>.*?</function>", content, flags=re.DOTALL)
@@ -440,6 +447,7 @@ class LLM:
             print("[tool-call]\n" + block.strip(), flush=True)
 
     def _update_usage_stats(self, response: Any) -> None:
+        """累加 completion 响应中的 token 与费用统计。"""
         try:
             if hasattr(response, "usage") and response.usage:
                 input_tokens = getattr(response.usage, "prompt_tokens", 0)
@@ -470,32 +478,38 @@ class LLM:
             pass
 
     def _should_retry(self, e: Exception) -> bool:
+        """根据错误状态码判断是否重试。"""
         code = getattr(e, "status_code", None) or getattr(
             getattr(e, "response", None), "status_code", None
         )
         return code is None or litellm._should_retry(code)
 
     def _raise_error(self, e: Exception) -> None:
+        """封装并抛出 LLMRequestFailedError。"""
         raise LLMRequestFailedError(f"LLM request failed: {type(e).__name__}", str(e)) from e
 
     def _is_anthropic(self) -> bool:
+        """判断模型是否为 Anthropic/Claude。"""
         if not self.config.model_name:
             return False
         return any(p in self.config.model_name.lower() for p in ["anthropic/", "claude"])
 
     def _supports_vision(self) -> bool:
+        """判断模型是否支持视觉输入。"""
         try:
             return bool(supports_vision(model=self.config.model_name))
         except Exception:  # noqa: BLE001
             return False
 
     def _supports_reasoning(self) -> bool:
+        """判断模型是否支持 reasoning_effort。"""
         try:
             return bool(supports_reasoning(model=self.config.model_name))
         except Exception:  # noqa: BLE001
             return False
 
     def _strip_images(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """对不支持视觉的模型移除图片内容。"""
         result = []
         for msg in messages:
             content = msg.get("content")
@@ -512,6 +526,7 @@ class LLM:
         return result
 
     def _add_cache_control(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """在支持时为 system 消息添加缓存控制提示。"""
         if not messages or not supports_prompt_caching(self.config.model_name):
             return messages
 

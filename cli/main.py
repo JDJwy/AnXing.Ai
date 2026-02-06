@@ -4,6 +4,7 @@ Agent Interface
 """
 
 import argparse
+import atexit
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,25 @@ from core.utils.logging import get_logger, setup_logging  # noqa: E402
 from core.telemetry.tracer import get_global_tracer  # noqa: E402
 
 logger = get_logger(__name__)
+
+
+def _close_litellm_clients() -> None:
+    cache = getattr(litellm, "in_memory_llm_clients_cache", None)
+    if cache is None:
+        return
+    cache_dict = getattr(cache, "cache_dict", None)
+    if not isinstance(cache_dict, dict):
+        return
+    for client in list(cache_dict.values()):
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                logger.debug("litellm httpx client close failed", exc_info=True)
+
+
+atexit.register(_close_litellm_clients)
 
 def validate_environment() -> None:  # noqa: PLR0912, PLR0915
     missing_required_vars = []
