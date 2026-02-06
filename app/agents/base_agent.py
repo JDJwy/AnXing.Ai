@@ -286,9 +286,9 @@ class BaseAgent(metaclass=AgentMeta):
             corrective_message = (
                 "You MUST NOT respond with empty messages. "
                 "If you currently have nothing to do or say, use an appropriate tool instead:\n"
-                "- Use agents_graph_actions.wait_for_message to wait for messages "
+                "- Use wait_for_message to wait for messages "
                 "from user or other agents\n"
-                "- Use agents_graph_actions.agent_finish if you are a sub-agent "
+                "- Use agent_finish if you are a sub-agent "
                 "and your task is complete\n"
                 "- Use finish_actions.finish_scan if you are the root/main agent "
                 "and the scan is complete"

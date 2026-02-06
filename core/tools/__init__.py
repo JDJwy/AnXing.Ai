@@ -18,7 +18,6 @@ from .registry import (
 )
 
 # Ensure tool modules are imported so @register_tool runs.
-from core.tools.agents_graph import agents_graph_actions  # noqa: F401,E402
 from core.tools.file_edit import file_edit_actions  # noqa: F401,E402
 from core.tools.finish import finish_actions  # noqa: F401,E402
 from core.tools.python import python_actions  # noqa: F401,E402
