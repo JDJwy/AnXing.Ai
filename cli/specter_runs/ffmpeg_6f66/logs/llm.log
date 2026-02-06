@@ -1,1 +1,0 @@
-2026-02-05 17:31:31 | DEBUG | core.llm.llm | 事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=/home/swift/workstation/github/agent_st_demo/app/prompts,skills_dir=/home/swift/workstation/github/agent_st_demo/app/skills
