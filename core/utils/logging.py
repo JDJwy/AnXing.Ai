@@ -78,7 +78,7 @@ def setup_logging(
         _CONFIGURED = True
 
     if not _CONSOLE_HANDLER_CONFIGURED:
-        console_level = console_level or Config.get("strix_log_level") or "INFO"
+        console_level = console_level or Config.get("specter_log_level") or "INFO"
         console_handler = logging.StreamHandler()
         parsed_console_level = _parse_level(console_level, logging.INFO)
         if parsed_console_level < logging.INFO:
@@ -116,17 +116,17 @@ def setup_logging(
                 handler.close()
         _FILE_HANDLERS_CONFIGURED = False
 
-    file_level = Config.get("strix_log_file_level") or "DEBUG"
-    llm_level = Config.get("strix_llm_log_level") or "DEBUG"
+    file_level = Config.get("specter_log_file_level") or "DEBUG"
+    llm_level = Config.get("specter_llm_log_level") or "DEBUG"
 
-    log_dir = Path(log_dir or Config.get("strix_log_dir") or "specter_runs/logs").expanduser()
+    log_dir = Path(log_dir or Config.get("specter_log_dir") or "specter_runs/logs").expanduser()
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    log_file = log_file or Config.get("strix_log_file") or "specter.log"
-    llm_log_file = llm_log_file or Config.get("strix_llm_log_file") or "llm.log"
+    log_file = log_file or Config.get("specter_log_file") or "specter.log"
+    llm_log_file = llm_log_file or Config.get("specter_llm_log_file") or "llm.log"
 
-    max_bytes = _parse_int(Config.get("strix_log_max_bytes"), 10 * 1024 * 1024)
-    backup_count = _parse_int(Config.get("strix_log_backup_count"), 5)
+    max_bytes = _parse_int(Config.get("specter_log_max_bytes"), 10 * 1024 * 1024)
+    backup_count = _parse_int(Config.get("specter_log_backup_count"), 5)
 
     file_handler = RotatingFileHandler(
         log_dir / log_file,
@@ -156,7 +156,7 @@ def setup_logging(
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )
-    prefixes = Config.get("strix_llm_logger_prefixes") or "core.llm"
+    prefixes = Config.get("specter_llm_logger_prefixes") or "core.llm"
     llm_handler.addFilter(_PrefixFilter(prefixes.split(",")))
     setattr(llm_handler, "_specter_file", True)
 

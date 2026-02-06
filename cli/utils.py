@@ -544,7 +544,7 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
     if git_executable is None:
         raise FileNotFoundError("Git executable not found in PATH")
 
-    temp_dir = Path(tempfile.gettempdir()) / "strix_repos" / run_name
+    temp_dir = Path(tempfile.gettempdir()) / "specter_repos" / run_name
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     if dest_name:
@@ -592,7 +592,7 @@ def check_docker_connection() -> Any:
         print("DOCKER NOT AVAILABLE")
         print("Cannot connect to Docker daemon.")
         print(
-            "Please ensure Docker Desktop is installed and running, and try running strix again."
+            "Please ensure Docker Desktop is installed and running, and try running specter again."
         )
         raise RuntimeError("Docker not available") from None
 

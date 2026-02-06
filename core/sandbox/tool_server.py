@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.config import Config
 
-parser = argparse.ArgumentParser(description="Start Strix tool server")
+parser = argparse.ArgumentParser(description="Start Specter tool server")
 parser.add_argument("--token", required=True, help="Authentication token")
 parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")  # nosec
 parser.add_argument("--port", type=int, required=True, help="Port to bind to")

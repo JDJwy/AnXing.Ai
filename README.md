@@ -27,7 +27,7 @@ pip install -r requirements-base.txt
 ## 配置
  LLM 配置：
 ```bash
-export STRIX_LLM="openai/gpt-5"
+export SPECTER_LLM="openai/gpt-5"
 export LLM_API_KEY="your-api-key"
 export LLM_API_BASE="http://localhost:11434"
 ```
@@ -37,49 +37,49 @@ export LLM_API_BASE="http://localhost:11434"
 LLM 相关：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `STRIX_LLM` | 无 | 必填，LLM 模型名称 |
+| `SPECTER_LLM` | 无 | 必填，LLM 模型名称 |
 | `LLM_API_KEY` | 无 | 可选，云端模型 API Key |
 | `LLM_API_BASE` | 无 | 可选，统一 Base URL 覆盖 |
 | `OPENAI_API_BASE` | 无 | 可选，OpenAI Base URL 覆盖 |
 | `LITELLM_BASE_URL` | 无 | 可选，LiteLLM Base URL 覆盖 |
 | `OLLAMA_API_BASE` | 无 | 可选，Ollama Base URL 覆盖 |
-| `STRIX_REASONING_EFFORT` | `high` | 推理强度：`none|minimal|low|medium|high|xhigh` |
-| `STRIX_LLM_MAX_RETRIES` | `5` | LLM 调用最大重试次数 |
-| `STRIX_MEMORY_COMPRESSOR_TIMEOUT` | `30` | 记忆压缩超时（秒） |
+| `SPECTER_REASONING_EFFORT` | `high` | 推理强度：`none|minimal|low|medium|high|xhigh` |
+| `SPECTER_LLM_MAX_RETRIES` | `5` | LLM 调用最大重试次数 |
+| `SPECTER_MEMORY_COMPRESSOR_TIMEOUT` | `30` | 记忆压缩超时（秒） |
 | `LLM_TIMEOUT` | `300` | LLM 请求超时（秒） |
-| `STRIX_MOCK_LLM` | `false` | 设为 `true` 跳过 LLM 预热 |
+| `SPECTER_MOCK_LLM` | `false` | 设为 `true` 跳过 LLM 预热 |
 
 日志相关：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `STRIX_LOG_LEVEL` | `INFO` | 控制台日志级别 |
-| `STRIX_LOG_FILE_LEVEL` | `DEBUG` | 文件日志级别 |
-| `STRIX_LLM_LOG_LEVEL` | `DEBUG` | LLM 日志级别 |
-| `STRIX_LOG_DIR` | `specter_runs/logs` | 日志目录 |
-| `STRIX_LOG_FILE` | `specter.log` | 主日志文件名 |
-| `STRIX_LLM_LOG_FILE` | `llm.log` | LLM 日志文件名 |
-| `STRIX_LOG_MAX_BYTES` | `10485760` | 单个日志最大字节数 |
-| `STRIX_LOG_BACKUP_COUNT` | `5` | 日志轮转备份数量 |
-| `STRIX_LLM_LOGGER_PREFIXES` | `core.llm` | LLM 日志前缀过滤 |
-| `STRIX_DEBUG` | 无 | 工具 I/O 调试输出 |
-| `STRIX_LOG_DEBUG` | 无 | `STRIX_DEBUG` 别名 |
+| `SPECTER_LOG_LEVEL` | `INFO` | 控制台日志级别 |
+| `SPECTER_LOG_FILE_LEVEL` | `DEBUG` | 文件日志级别 |
+| `SPECTER_LLM_LOG_LEVEL` | `DEBUG` | LLM 日志级别 |
+| `SPECTER_LOG_DIR` | `specter_runs/logs` | 日志目录 |
+| `SPECTER_LOG_FILE` | `specter.log` | 主日志文件名 |
+| `SPECTER_LLM_LOG_FILE` | `llm.log` | LLM 日志文件名 |
+| `SPECTER_LOG_MAX_BYTES` | `10485760` | 单个日志最大字节数 |
+| `SPECTER_LOG_BACKUP_COUNT` | `5` | 日志轮转备份数量 |
+| `SPECTER_LLM_LOGGER_PREFIXES` | `core.llm` | LLM 日志前缀过滤 |
+| `SPECTER_DEBUG` | 无 | 工具 I/O 调试输出 |
+| `SPECTER_LOG_DEBUG` | 无 | `SPECTER_DEBUG` 别名 |
 
 沙箱与运行时：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `STRIX_IMAGE` | `strix-sandbox-ubuntu:latest` | 沙箱镜像名 |
-| `STRIX_RUNTIME_BACKEND` | `docker` | 沙箱后端（当前仅支持 `docker`） |
-| `STRIX_SANDBOX_EXECUTION_TIMEOUT` | `120` | 沙箱内工具执行超时（秒） |
-| `STRIX_SANDBOX_CONNECT_TIMEOUT` | `10` | 沙箱连接超时（秒） |
-| `STRIX_SANDBOX_MODE` | `false` | 预留字段，当前未使用 |
-| `STRIX_NO_DOCKER` | `false` | 预留字段，当前未使用 |
+| `SPECTER_IMAGE` | `specter-sandbox-ubuntu:latest` | 沙箱镜像名 |
+| `SPECTER_RUNTIME_BACKEND` | `docker` | 沙箱后端（当前仅支持 `docker`） |
+| `SPECTER_SANDBOX_EXECUTION_TIMEOUT` | `120` | 沙箱内工具执行超时（秒） |
+| `SPECTER_SANDBOX_CONNECT_TIMEOUT` | `10` | 沙箱连接超时（秒） |
+| `SPECTER_SANDBOX_MODE` | `false` | 预留字段，当前未使用 |
+| `SPECTER_NO_DOCKER` | `false` | 预留字段，当前未使用 |
 
 其他：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `STRIX_DISABLE_BROWSER` | `false` | 预留字段，当前未使用 |
+| `SPECTER_DISABLE_BROWSER` | `false` | 预留字段，当前未使用 |
 | `PERPLEXITY_API_KEY` | 无 | 可选，Perplexity API Key |
-| `STRIX_TELEMETRY` | `1` | 预留字段，当前未使用 |
+| `SPECTER_TELEMETRY` | `1` | 预留字段，当前未使用 |
 
 ## 运行
 运行前先进入 `cli` 目录：
@@ -104,7 +104,7 @@ python3 main.py \
   --instruction "Focus on authentication vulnerabilities"
 ```
 
-说明：首次运行会构建 Docker 镜像 `strix-sandbox-ubuntu:latest`，包含大量安全工具，耗时较长属正常现象。
+说明：首次运行会构建 Docker 镜像 `specter-sandbox-ubuntu:latest`，包含大量安全工具，耗时较长属正常现象。
 
 ## 输出与目录
 - 日志：`specter_runs/<run_name>/logs/`

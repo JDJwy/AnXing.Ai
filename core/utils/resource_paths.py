@@ -1,7 +1,7 @@
 from pathlib import Path
 
 
-def get_strix_resource_path(*parts: str) -> Path:
+def get_specter_resource_path(*parts: str) -> Path:
     root = Path(__file__).resolve().parents[2]
     if not parts:
         return root

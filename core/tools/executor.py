@@ -14,9 +14,9 @@ from .registry import (
 )
 from ..sandbox import get_runtime
 
-_SERVER_TIMEOUT = float(Config.get("strix_sandbox_execution_timeout") or "120")
+_SERVER_TIMEOUT = float(Config.get("specter_sandbox_execution_timeout") or "120")
 SANDBOX_EXECUTION_TIMEOUT = _SERVER_TIMEOUT + 30
-SANDBOX_CONNECT_TIMEOUT = float(Config.get("strix_sandbox_connect_timeout") or "10")
+SANDBOX_CONNECT_TIMEOUT = float(Config.get("specter_sandbox_connect_timeout") or "10")
 
 logger = logging.getLogger(__name__)
 

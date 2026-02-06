@@ -124,10 +124,10 @@ class DockerRuntime(AbstractRuntime):
         )
 
     def _create_container(self, scan_id: str, max_retries: int = 2) -> Container:
-        container_name = f"strix-scan-{scan_id}"
-        image_name = Config.get("strix_image")
+        container_name = f"specter-scan-{scan_id}"
+        image_name = Config.get("specter_image")
         if not image_name:
-            raise ValueError("STRIX_IMAGE must be configured")
+            raise ValueError("SPECTER_IMAGE must be configured")
         logger.debug(
             "事件=container_prepare 说明=校验镜像存在 字段=image=%s,container_name=%s",
             image_name,
@@ -147,7 +147,7 @@ class DockerRuntime(AbstractRuntime):
 
                 self._tool_server_port = self._find_available_port()
                 self._tool_server_token = secrets.token_urlsafe(32)
-                execution_timeout = Config.get("strix_sandbox_execution_timeout") or "120"
+                execution_timeout = Config.get("specter_sandbox_execution_timeout") or "120"
                 logger.debug(
                     "事件=container_create 说明=启动容器 字段=container_name=%s,image=%s,port=%s,timeout=%s,attempt=%s",
                     container_name,
@@ -164,12 +164,12 @@ class DockerRuntime(AbstractRuntime):
                     hostname=container_name,
                     ports={f"{CONTAINER_TOOL_SERVER_PORT}/tcp": self._tool_server_port},
                     cap_add=["NET_ADMIN", "NET_RAW"],
-                    labels={"strix-scan-id": scan_id},
+                    labels={"specter-scan-id": scan_id},
                     environment={
                         "PYTHONUNBUFFERED": "1",
                         "TOOL_SERVER_PORT": str(CONTAINER_TOOL_SERVER_PORT),
                         "TOOL_SERVER_TOKEN": self._tool_server_token,
-                        "STRIX_SANDBOX_EXECUTION_TIMEOUT": str(execution_timeout),
+                        "SPECTER_SANDBOX_EXECUTION_TIMEOUT": str(execution_timeout),
                         "HOST_GATEWAY": HOST_GATEWAY_HOSTNAME,
                     },
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
@@ -197,7 +197,7 @@ class DockerRuntime(AbstractRuntime):
         ) from last_error
 
     def _get_or_create_container(self, scan_id: str) -> Container:
-        container_name = f"strix-scan-{scan_id}"
+        container_name = f"specter-scan-{scan_id}"
 
         if self._scan_container:
             try:
@@ -230,7 +230,7 @@ class DockerRuntime(AbstractRuntime):
 
         try:
             containers = self.client.containers.list(
-                all=True, filters={"label": f"strix-scan-id={scan_id}"}
+                all=True, filters={"label": f"specter-scan-id={scan_id}"}
             )
             if containers:
                 container = containers[0]

@@ -143,11 +143,11 @@ class MemoryCompressor:
         timeout: int | None = None,
     ):
         self.max_images = max_images
-        self.model_name = model_name or Config.get("strix_llm")
-        self.timeout = timeout or int(Config.get("strix_memory_compressor_timeout") or "30")
+        self.model_name = model_name or Config.get("specter_llm")
+        self.timeout = timeout or int(Config.get("specter_memory_compressor_timeout") or "30")
 
         if not self.model_name:
-            raise ValueError("STRIX_LLM environment variable must be set and not empty")
+            raise ValueError("SPECTER_LLM environment variable must be set and not empty")
 
     def compress_history(
         self,

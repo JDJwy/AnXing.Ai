@@ -9,7 +9,7 @@ from typing import Any
 import defusedxml.ElementTree as DefusedET
 
 from app.config import Config
-from core.utils.resource_paths import get_strix_resource_path
+from core.utils.resource_paths import get_specter_resource_path
 
 
 tools: list[dict[str, Any]] = []
@@ -146,7 +146,7 @@ def _get_schema_path(func: Callable[..., Any]) -> Path | None:
     file_stem = parts[1]
     schema_file = f"{file_stem}_schema.xml"
 
-    return get_strix_resource_path("tools", folder, schema_file)
+    return get_specter_resource_path("tools", folder, schema_file)
 
 
 def register_tool(
