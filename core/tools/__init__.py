@@ -1,3 +1,5 @@
+from app.config import Config
+
 from .executor import (
     execute_tool,
     execute_tool_invocation,

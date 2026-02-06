@@ -1,6 +1,5 @@
 import inspect
 import logging
-import os
 from collections.abc import Callable
 from functools import wraps
 from inspect import signature
@@ -9,6 +8,7 @@ from typing import Any
 
 import defusedxml.ElementTree as DefusedET
 
+from app.config import Config
 from core.utils.resource_paths import get_strix_resource_path
 
 
@@ -145,7 +145,7 @@ def _get_schema_path(func: Callable[..., Any]) -> Path | None:
     folder = parts[0]
     file_stem = parts[1]
     schema_file = f"{file_stem}_schema.xml"
-    print(get_strix_resource_path("tools", folder, schema_file))
+
     return get_strix_resource_path("tools", folder, schema_file)
 
 

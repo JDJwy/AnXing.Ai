@@ -1,5 +1,4 @@
 import contextlib
-import os
 import secrets
 import socket
 import time
@@ -14,6 +13,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
 from app.config import Config
+from core.utils.logging import get_logger
 
 from . import SandboxInitializationError
 from .runtime import AbstractRuntime, SandboxInfo
@@ -22,6 +22,7 @@ from .runtime import AbstractRuntime, SandboxInfo
 HOST_GATEWAY_HOSTNAME = "host.docker.internal"
 DOCKER_TIMEOUT = 60
 CONTAINER_TOOL_SERVER_PORT = 48081
+logger = get_logger(__name__)
 
 
 class DockerRuntime(AbstractRuntime):
@@ -78,9 +79,17 @@ class DockerRuntime(AbstractRuntime):
 
     def _wait_for_tool_server(self, max_retries: int = 30, timeout: int = 5) -> None:
         host = self._resolve_docker_host()
+        start_time = time.time()
         health_url = f"http://{host}:{self._tool_server_port}/health"
+        logger.info(
+            "事件=tool_server_wait 说明=等待工具服务健康检查 字段=health_url=%s,retries=%s,timeout=%s",
+            health_url,
+            max_retries,
+            timeout,
+        )
         time.sleep(5)
 
+        last_error: Exception | None = None
         for attempt in range(max_retries):
             try:
                 with httpx.Client(trust_env=False, timeout=timeout) as client:
@@ -88,10 +97,24 @@ class DockerRuntime(AbstractRuntime):
                     if response.status_code == 200:
                         data = response.json()
                         if data.get("status") == "healthy":
+                            elapsed_s = int(time.time() - start_time)
+                            logger.info(
+                                "事件=tool_server_ready 说明=工具服务健康检查通过 字段=elapsed_s=%s",
+                                elapsed_s,
+                            )
                             return
             except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError) as e:
-                print(e)
-                pass
+                last_error = e
+
+            if (attempt + 1) % 4 == 0:
+                elapsed_s = int(time.time() - start_time)
+                logger.info(
+                    "事件=tool_server_wait_progress 说明=健康检查中 字段=attempt=%s/%s,elapsed_s=%s,last_error=%s",
+                    attempt + 1,
+                    max_retries,
+                    elapsed_s,
+                    type(last_error).__name__ if last_error else "",
+                )
 
             time.sleep(min(2**attempt * 0.5, 5))
 
@@ -105,6 +128,11 @@ class DockerRuntime(AbstractRuntime):
         image_name = Config.get("strix_image")
         if not image_name:
             raise ValueError("STRIX_IMAGE must be configured")
+        logger.debug(
+            "事件=container_prepare 说明=校验镜像存在 字段=image=%s,container_name=%s",
+            image_name,
+            container_name,
+        )
         self._verify_image_available(image_name)
 
         last_error: Exception | None = None
@@ -120,6 +148,14 @@ class DockerRuntime(AbstractRuntime):
                 self._tool_server_port = self._find_available_port()
                 self._tool_server_token = secrets.token_urlsafe(32)
                 execution_timeout = Config.get("strix_sandbox_execution_timeout") or "120"
+                logger.debug(
+                    "事件=container_create 说明=启动容器 字段=container_name=%s,image=%s,port=%s,timeout=%s,attempt=%s",
+                    container_name,
+                    image_name,
+                    self._tool_server_port,
+                    execution_timeout,
+                    attempt + 1,
+                )
                 container = self.client.containers.run(
                     image_name,
                     command="sleep infinity",
@@ -138,6 +174,11 @@ class DockerRuntime(AbstractRuntime):
                     },
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
                     tty=True,
+                )
+                logger.info(
+                    "事件=container_created 说明=容器创建成功 字段=container_id=%s,container_name=%s",
+                    container.id,
+                    container_name,
                 )
                 self._scan_container = container
                 self._wait_for_tool_server()
@@ -164,7 +205,10 @@ class DockerRuntime(AbstractRuntime):
                 if self._scan_container.status == "running":
                     return self._scan_container
             except NotFound as e:
-                print(e)
+                logger.debug(
+                    "事件=container_reload 说明=容器不存在，准备重建 字段=error=%s",
+                    e,
+                )
                 self._scan_container = None
                 self._tool_server_port = None
                 self._tool_server_token = None
@@ -198,8 +242,15 @@ class DockerRuntime(AbstractRuntime):
                 self._recover_container_state(container)
                 return container
         except DockerException as e:
-            print(e)
+            logger.debug(
+                "事件=container_lookup 说明=容器列表失败 字段=error=%s",
+                e,
+            )
             pass
+        logger.info(
+            "事件=container_create_needed 说明=未发现可用容器，准备创建 字段=container_name=%s",
+            container_name,
+        )
         return self._create_container(scan_id)
 
     def _copy_local_directory_to_container(
@@ -237,6 +288,11 @@ class DockerRuntime(AbstractRuntime):
         local_sources: list[dict[str, str]] | None = None,
     ) -> SandboxInfo:
         scan_id = self._get_scan_id(agent_id)
+        logger.info(
+            "事件=sandbox_create 说明=准备创建沙箱 字段=scan_id=%s,agent_id=%s",
+            scan_id,
+            agent_id,
+        )
         container = self._get_or_create_container(scan_id)
         source_copied_key = f"_source_copied_{scan_id}"
         if local_sources and not hasattr(self, source_copied_key):
@@ -259,6 +315,12 @@ class DockerRuntime(AbstractRuntime):
 
         host = self._resolve_docker_host()
         api_url = f"http://{host}:{self._tool_server_port}"
+        logger.info(
+            "事件=sandbox_ready 说明=沙箱就绪 字段=workspace_id=%s,api_url=%s,tool_server_port=%s",
+            container.id,
+            api_url,
+            self._tool_server_port,
+        )
         return {
             "workspace_id": container.id,
             "api_url": api_url,
@@ -275,7 +337,7 @@ class DockerRuntime(AbstractRuntime):
             raise ValueError(f"Container {container_id} not found.") from None
 
     def _resolve_docker_host(self) -> str:
-        docker_host = os.getenv("DOCKER_HOST", "")
+        docker_host = Config.get("docker_host") or ""
         if docker_host:
             from urllib.parse import urlparse
 
