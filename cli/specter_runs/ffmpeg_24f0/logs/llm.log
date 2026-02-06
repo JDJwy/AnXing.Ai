@@ -1,0 +1,11 @@
+2026-02-05 17:15:26 | DEBUG | core.llm.llm | 事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=/home/swift/workstation/github/agent_st_demo/app/prompts,skills_dir=/home/swift/workstation/github/agent_st_demo/app/skills
+2026-02-05 17:15:37 | DEBUG | core.llm.llm | ================== 第一轮迭代 ==================
+[user]
+  
+  
+  Local Codebases: - /home/swift/workstation/github/FFmpeg (available at: /workspace/FFmpeg)
+----------------------------------------
+==================
+2026-02-05 17:15:37 | INFO | core.llm.llm | 事件=conversation_request 说明=本次请求消息摘要
+    total_chars: 75757
+    total_tokens: 16078

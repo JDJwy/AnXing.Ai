@@ -294,7 +294,6 @@ class DockerRuntime(AbstractRuntime):
             agent_id,
         )
         container = self._get_or_create_container(scan_id)
-
         source_copied_key = f"_source_copied_{scan_id}"
         if local_sources and not hasattr(self, source_copied_key):
             for index, source in enumerate(local_sources, start=1):

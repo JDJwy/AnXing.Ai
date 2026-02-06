@@ -40,7 +40,12 @@ def _summarize_tool_args(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def execute_tool(tool_name: str, agent_state: Any | None = None, **kwargs: Any) -> Any:
-    return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
+    execute_in_sandbox = should_execute_in_sandbox(tool_name)
+
+    if execute_in_sandbox:
+        return _execute_tool_in_sandbox(tool_name, agent_state, **kwargs)
+
+    return _execute_tool_locally(tool_name, agent_state, **kwargs)
 
 def _execute_tool_in_sandbox(tool_name: str, agent_state: Any, **kwargs: Any) -> Any:
     if not hasattr(agent_state, "sandbox_id") or not agent_state.sandbox_id:

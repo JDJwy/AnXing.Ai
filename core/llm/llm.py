@@ -431,21 +431,6 @@ class LLM:
 
         return args
 
-    def _debug_tool_io_enabled(self) -> bool:
-        """判断是否启用工具 I/O 调试日志。"""
-        value = Config.get("strix_debug") or Config.get("strix_log_debug")
-        if not value:
-            return False
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-
-    def _debug_print_tool_calls(self, content: str) -> None:
-        """在开启调试时输出工具调用块到 stdout。"""
-        if not self._debug_tool_io_enabled():
-            return
-        tool_blocks = re.findall(r"<function=[^>]+>.*?</function>", content, flags=re.DOTALL)
-        for block in tool_blocks:
-            print("[tool-call]\n" + block.strip(), flush=True)
-
     def _update_usage_stats(self, response: Any) -> None:
         """累加 completion 响应中的 token 与费用统计。"""
         try:
