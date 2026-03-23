@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass(frozen=True)
+class SpecterControlPlaneBridgeConfig:
+    """控制面对接桥接层配置。"""
+
+    rabbitmq_url: str
+    task_exchange: str
+    task_queue: str
+    task_routing_key: str
+    task_cancel_queue: str
+    task_cancel_routing_key: str
+    event_exchange: str
+    workdir: Path
+    poll_interval_sec: float
+    config_path: Path | None = None
+
+
+def load_engine_config(
+    *,
+    config_path: str | Path | None = None,
+) -> SpecterControlPlaneBridgeConfig:
+    """从环境变量和 YAML 配置读取 bridge 配置。"""
+    resolved_config_path = _resolve_engine_config_path(config_path=config_path)
+    file_config = _load_config_file(config_path=resolved_config_path)
+    workdir = Path(
+        _read_config_value(
+            file_config,
+            env_name="SPECTER_CP_WORKDIR",
+            fallback=".specter_cp_bridge",
+            dotted_key="workdir",
+        )
+    ).expanduser().resolve()
+    return SpecterControlPlaneBridgeConfig(
+        rabbitmq_url=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_RABBITMQ_URL",
+                fallback="amqp://guest:guest@127.0.0.1:5672/%2F",
+                dotted_key="rabbitmq.url",
+            )
+        ),
+        task_exchange=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_EXCHANGE",
+                fallback="engine.task.exchange",
+                dotted_key="task.exchange",
+            )
+        ),
+        task_queue=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_QUEUE",
+                fallback="engine.task.specter_sourcecode",
+                dotted_key="task.queue",
+            )
+        ),
+        task_routing_key=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_ROUTING_KEY",
+                fallback="task.scan.specter_sourcecode",
+                dotted_key="task.routing_key",
+            )
+        ),
+        task_cancel_queue=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_CANCEL_QUEUE",
+                fallback="engine.task.cancel.specter_sourcecode",
+                dotted_key="task.cancel_queue",
+            )
+        ),
+        task_cancel_routing_key=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_CANCEL_ROUTING_KEY",
+                fallback="task.cancel.specter_sourcecode",
+                dotted_key="task.cancel_routing_key",
+            )
+        ),
+        event_exchange=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_EVENT_EXCHANGE",
+                fallback="engine.event.exchange",
+                dotted_key="event.exchange",
+            )
+        ),
+        workdir=workdir,
+        poll_interval_sec=float(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_POLL_INTERVAL_SEC",
+                fallback=1.0,
+                dotted_key="poll_interval_sec",
+            )
+        ),
+        config_path=resolved_config_path,
+    )
+
+
+def _resolve_engine_config_path(*, config_path: str | Path | None) -> Path | None:
+    """解析 bridge YAML 配置文件路径。"""
+    explicit_path = config_path or os.getenv("SPECTER_CP_CONFIG_PATH")
+    if explicit_path:
+        resolved_path = Path(explicit_path).expanduser().resolve()
+        if not resolved_path.exists():
+            raise FileNotFoundError(f"找不到 bridge 配置文件: {resolved_path}")
+        return resolved_path
+
+    for candidate in _default_config_candidates():
+        if candidate.exists():
+            return candidate.resolve()
+    return None
+
+
+def _default_config_candidates() -> list[Path]:
+    """返回默认的 bridge 配置候选路径。"""
+    current_dir = Path.cwd()
+    return [
+        current_dir / ".specter_cp_bridge" / "config.yaml",
+        current_dir / ".specter_cp_bridge" / "config.yml",
+    ]
+
+
+def _load_config_file(*, config_path: Path | None) -> dict[str, Any]:
+    """读取 YAML 配置文件。"""
+    if config_path is None:
+        return {}
+
+    with config_path.open("r", encoding="utf-8") as file:
+        raw_payload = yaml.safe_load(file) or {}
+
+    if not isinstance(raw_payload, dict):
+        raise ValueError(f"bridge 配置文件根节点必须是对象: {config_path}")
+    return raw_payload
+
+
+def _read_config_value(
+    config_data: dict[str, Any],
+    *,
+    env_name: str,
+    fallback: str | float,
+    dotted_key: str,
+) -> Any:
+    """优先读取环境变量，其次读取 YAML，最后回退默认值。"""
+    env_value = os.getenv(env_name)
+    if env_value is not None:
+        return env_value
+
+    yaml_value = _read_nested_value(config_data, dotted_key=dotted_key)
+    if yaml_value is not None:
+        return yaml_value
+
+    return fallback
+
+
+def _read_nested_value(config_data: dict[str, Any], *, dotted_key: str) -> Any:
+    """按点路径从 YAML 中读取配置值。"""
+    current: Any = config_data
+    for segment in dotted_key.split("."):
+        if not isinstance(current, dict) or segment not in current:
+            return None
+        current = current[segment]
+    return current

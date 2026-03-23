@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True)
+class EventCallbackConfig:
+    """事件回传配置。"""
+
+    exchange: str
+    routing_key: str = "event"
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "EventCallbackConfig":
+        exchange = str(raw.get("exchange", "")).strip()
+        if not exchange:
+            raise ValueError("任务消息缺少 callback.exchange。")
+        routing_key = str(raw.get("routing_key", raw.get("routing_key_prefix", "event"))).strip()
+        return cls(
+            exchange=exchange,
+            routing_key=routing_key or "event",
+        )
+
+    def routing_key_for(self, event_type: str) -> str:
+        return f"{self.routing_key}.{event_type}"
+
+
+@dataclass(frozen=True)
+class ArtifactUploadTarget:
+    """结果对象上传目标。"""
+
+    artifact_type: str
+    bucket: str
+    object_key: str
+    content_type: str
+    upload_url: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "ArtifactUploadTarget":
+        upload_url = str(raw.get("upload_url", "")).strip()
+        if not upload_url:
+            raise ValueError("结果对象缺少 upload_url。")
+        return cls(
+            artifact_type=str(raw.get("artifact_type", "report")).strip() or "report",
+            bucket=str(raw.get("bucket", "")).strip(),
+            object_key=str(raw.get("object_key", "")).strip(),
+            content_type=str(raw.get("content_type", "application/octet-stream")).strip(),
+            upload_url=upload_url,
+            metadata=raw.get("metadata", {}) if isinstance(raw.get("metadata"), dict) else {},
+        )
+
+
+@dataclass(frozen=True)
+class TaskInputSpec:
+    """源码输入规格。"""
+
+    bucket: str
+    object_key: str
+    sha256: str
+    size: int | None
+    content_type: str
+    download_url: str
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "TaskInputSpec":
+        download_url = str(raw.get("download_url", "")).strip()
+        if not download_url:
+            raise ValueError("任务消息缺少 input.download_url。")
+        size = raw.get("size")
+        return cls(
+            bucket=str(raw.get("bucket", "")).strip(),
+            object_key=str(raw.get("object_key", "")).strip(),
+            sha256=str(raw.get("sha256", "")).strip(),
+            size=size if isinstance(size, int) else None,
+            content_type=str(raw.get("content_type", "application/octet-stream")).strip(),
+            download_url=download_url,
+        )
+
+
+@dataclass(frozen=True)
+class TaskScanMessage:
+    """引擎扫描任务消息。"""
+
+    message_id: str
+    task_id: str
+    session_id: str
+    execution_id: str
+    engine_type: str
+    input_spec: TaskInputSpec
+    engine_config: dict[str, Any]
+    callback: EventCallbackConfig
+    artifacts: list[ArtifactUploadTarget]
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "TaskScanMessage":
+        engine_config = raw.get("engine_config", raw.get("config", {}))
+        if not isinstance(engine_config, dict):
+            raise ValueError("任务消息字段 engine_config 必须为对象。")
+
+        raw_artifacts = raw.get("artifacts", [])
+        if raw_artifacts is None:
+            raw_artifacts = []
+        if not isinstance(raw_artifacts, list):
+            raise ValueError("任务消息字段 artifacts 必须为数组。")
+
+        execution_id = str(raw.get("execution_id", "")).strip()
+        if not execution_id:
+            raise ValueError("任务消息缺少 execution_id。")
+
+        return cls(
+            message_id=str(raw.get("message_id", "")).strip(),
+            task_id=str(raw.get("task_id", "")).strip(),
+            session_id=str(raw.get("session_id", "")).strip(),
+            execution_id=execution_id,
+            engine_type=str(raw.get("engine_type", "")).strip(),
+            input_spec=TaskInputSpec.from_raw(raw.get("input", {})),
+            engine_config=engine_config,
+            callback=EventCallbackConfig.from_raw(raw.get("callback", {})),
+            artifacts=[ArtifactUploadTarget.from_raw(item) for item in raw_artifacts],
+        )
+
+
+@dataclass(frozen=True)
+class TaskCancelMessage:
+    """引擎取消任务消息。"""
+
+    message_id: str
+    task_id: str
+    session_id: str
+    execution_id: str
+    engine_type: str
+    command: str = "cancel"
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "TaskCancelMessage":
+        command = str(raw.get("command", "")).strip().lower()
+        if command != "cancel":
+            raise ValueError("取消消息字段 command 必须为 cancel。")
+        execution_id = str(raw.get("execution_id", "")).strip()
+        if not execution_id:
+            raise ValueError("取消消息缺少 execution_id。")
+        return cls(
+            message_id=str(raw.get("message_id", "")).strip(),
+            task_id=str(raw.get("task_id", "")).strip(),
+            session_id=str(raw.get("session_id", "")).strip(),
+            execution_id=execution_id,
+            engine_type=str(raw.get("engine_type", "")).strip(),
+            command=command,
+        )

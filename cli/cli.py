@@ -18,6 +18,23 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn
 logger = logging.getLogger(__name__)
 
 
+class NullRagBuildProgress:
+    def __enter__(self) -> "NullRagBuildProgress":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+    def on_file_progress(self, progress_update: Any) -> None:
+        return None
+
+    def on_embedding_progress(self, processed: int, total: int) -> None:
+        return None
+
+    def on_storage_progress(self, processed: int, total: int) -> None:
+        return None
+
+
 class RagBuildProgress:
     def __init__(self) -> None:
         self.console = Console()
@@ -66,15 +83,28 @@ class RagBuildProgress:
         self.progress.update(self._storage_task, total=total, completed=processed)
 
 
-def run_cli(args: Any) -> None:  # noqa: PLR0915
+def _notify_tracer_stage(tracer: Tracer, stage: str, **payload: Any) -> None:
+    notifier = getattr(tracer, "notify_stage", None)
+    if callable(notifier):
+        notifier(stage, payload)
+
+
+def run_cli(
+    args: Any,
+    *,
+    tracer: Tracer | None = None,
+    install_signal_handlers: bool = True,
+) -> None:  # noqa: PLR0915
     logger.info("事件=scan_config 说明=初始化扫描配置")
 
     scan_mode = getattr(args, "scan_mode", "deep")
+    max_iterations = int(getattr(args, "max_iterations", 300) or 300)
     scan_config = {
         "scan_id": args.run_name,
         "targets": args.targets_info,
         "user_instructions": args.instruction or "",
         "run_name": args.run_name,
+        "max_iterations": max_iterations,
     }
     preserve_sandbox = (
         (Config.get("specter_preserve_sandbox_container") or "true").lower()
@@ -88,14 +118,14 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     llm_config = LLMConfig(scan_mode=scan_mode)
     agent_config = {
         "llm_config": llm_config,
-        "max_iterations": 300,
+        "max_iterations": max_iterations,
         "non_interactive": True,
     }
 
     if getattr(args, "local_sources", None):
         agent_config["local_sources"] = args.local_sources
 
-    tracer = Tracer(args.run_name)
+    tracer = tracer or Tracer(args.run_name)
     tracer.set_scan_config(scan_config)
 
     def display_vulnerability(report: dict[str, Any]) -> None:
@@ -109,7 +139,15 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
             title,
         )
 
-    tracer.vulnerability_found_callback = display_vulnerability
+    existing_vulnerability_callback = tracer.vulnerability_found_callback
+    if existing_vulnerability_callback is None:
+        tracer.vulnerability_found_callback = display_vulnerability
+    else:
+        def chain_vulnerability_callbacks(report: dict[str, Any]) -> None:
+            display_vulnerability(report)
+            existing_vulnerability_callback(report)
+
+        tracer.vulnerability_found_callback = chain_vulnerability_callbacks
 
     def cleanup_on_exit() -> None:
         from core.sandbox import cleanup_runtime
@@ -122,10 +160,11 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
         sys.exit(1)
 
     atexit.register(cleanup_on_exit)
-    signal.signal(signal.SIGINT, signal_handler)
-    signal.signal(signal.SIGTERM, signal_handler)
-    if hasattr(signal, "SIGHUP"):
-        signal.signal(signal.SIGHUP, signal_handler)
+    if install_signal_handlers:
+        signal.signal(signal.SIGINT, signal_handler)
+        signal.signal(signal.SIGTERM, signal_handler)
+        if hasattr(signal, "SIGHUP"):
+            signal.signal(signal.SIGHUP, signal_handler)
 
     set_global_tracer(tracer)
 
@@ -150,7 +189,17 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
             rag_build_mode,
         )
         try:
-            with RagBuildProgress() as rag_progress:
+            _notify_tracer_stage(
+                tracer,
+                "building_rag",
+                message="开始构建 AST RAG 知识库",
+                source_count=len(args.local_sources),
+                build_mode=rag_build_mode,
+            )
+            rag_progress_cls = (
+                NullRagBuildProgress if getattr(args, "disable_rag_progress", False) else RagBuildProgress
+            )
+            with rag_progress_cls() as rag_progress:
                 rag_summary = asyncio.run(
                     build_scan_rag(
                         scan_id=args.run_name,
@@ -212,6 +261,7 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
         tracer.set_scan_config(scan_config)
 
     try:
+        _notify_tracer_stage(tracer, "running_scan", message="开始执行扫描任务")
         agent = SpecterAgent(agent_config)
         result = asyncio.run(agent.execute_scan(scan_config))
 
