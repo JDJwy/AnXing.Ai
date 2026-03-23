@@ -1,0 +1,12 @@
+2026-03-23 20:00:35 | INFO | __main__ | 事件=scan_start 说明=启动扫描执行 字段=run_name=dealii_866f,targets=1
+2026-03-23 20:00:35 | INFO | cli.cli | 事件=scan_config 说明=初始化扫描配置
+2026-03-23 20:00:35 | INFO | cli.cli | 事件=sandbox_retention 说明=沙箱容器保留策略 字段=preserve_container=True
+2026-03-23 20:00:35 | INFO | cli.cli | 事件=scan_mode 说明=扫描模式 字段=mode=deep
+2026-03-23 20:00:35 | INFO | cli.cli | 事件=rag_index_prepare 说明=为白盒目标构建AST RAG知识库 字段=scan_id=dealii_866f,sources=1,build_mode=auto
+2026-03-23 20:00:35 | INFO | core.rag.manager | RAG embedding 配置: provider=openai model=text-embedding-3-small base_url=https://api.xiaocaseai.com/v1 build_mode=auto project_key=311ca7a2a49a91420fb2d1ec
+2026-03-23 20:00:35 | INFO | core.rag.embeddings | Embedding 主配置已生效: provider=openai model=text-embedding-3-small base_url=https://api.xiaocaseai.com/v1 mode=remote_api
+2026-03-23 20:00:36 | DEBUG | chromadb.config | Starting component System
+2026-03-23 20:00:36 | DEBUG | chromadb.config | Starting component Posthog
+2026-03-23 20:00:36 | INFO | core.rag.indexer | RAG index mode=auto, incremental update.
+2026-03-23 20:00:44 | INFO | core.observability.telemetry.tracer | 📊 Essential scan data saved to: /home/swift/project/specter-sourcecode-audit/cli/reports/dealii_866f
+2026-03-23 20:00:44 | INFO | core.observability.telemetry.tracer | 📊 Essential scan data saved to: /home/swift/project/specter-sourcecode-audit/cli/reports/dealii_866f

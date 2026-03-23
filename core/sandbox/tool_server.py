@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
 import signal
 import sys
 from typing import Any
+
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ValidationError
 
-from app.config import Config
+
+SANDBOX_MODE = os.getenv("SPECTER_SANDBOX_MODE", "false").lower() == "true"
+if not SANDBOX_MODE:
+    raise RuntimeError("Tool server should only run in sandbox mode (SPECTER_SANDBOX_MODE=true)")
 
 parser = argparse.ArgumentParser(description="Start Specter tool server")
 parser.add_argument("--token", required=True, help="Authentication token")
@@ -30,15 +36,7 @@ app = FastAPI()
 security = HTTPBearer()
 security_dependency = Depends(security)
 
-active_agents: set[str] = set()
-
-# Import tools to ensure they are registered before handling requests.
-from core.tools.file_edit import file_edit_actions  # noqa: F401,E402
-from core.tools.finish import finish_actions  # noqa: F401,E402
-from core.tools.python import python_actions  # noqa: F401,E402
-from core.tools.reporting import reporting_actions  # noqa: F401,E402
-from core.tools.terminal import terminal_actions  # noqa: F401,E402
-from core.tools.thinking import thinking_actions  # noqa: F401,E402
+agent_tasks: dict[str, asyncio.Task[Any]] = {}
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials) -> str:
@@ -70,10 +68,10 @@ class ToolExecutionResponse(BaseModel):
     error: str | None = None
 
 
-def _run_tool(agent_id: str, tool_name: str, kwargs: dict[str, Any]) -> Any:
-    from core.tools.argument_parser import convert_arguments
-    from core.tools.context import set_current_agent_id
-    from core.tools.registry import get_tool_by_name
+async def _run_tool(agent_id: str, tool_name: str, kwargs: dict[str, Any]) -> Any:
+    from core.tools.arg_transformer import convert_arguments
+    from core.tools.runtime_context import set_current_agent_id
+    from core.tools.tool_catalog import get_tool_by_name
 
     set_current_agent_id(agent_id)
 
@@ -82,24 +80,38 @@ def _run_tool(agent_id: str, tool_name: str, kwargs: dict[str, Any]) -> Any:
         raise ValueError(f"Tool '{tool_name}' not found")
 
     converted_kwargs = convert_arguments(tool_func, kwargs)
-    result = tool_func(**converted_kwargs)
-    if hasattr(result, "__await__"):
-        raise RuntimeError(f"Tool '{tool_name}' returned awaitable in sync mode")
-    return result
+    return await asyncio.to_thread(tool_func, **converted_kwargs)
 
 
 @app.post("/execute", response_model=ToolExecutionResponse)
-def execute_tool(
+async def execute_tool(
     request: ToolExecutionRequest, credentials: HTTPAuthorizationCredentials = security_dependency
 ) -> ToolExecutionResponse:
     verify_token(credentials)
 
     agent_id = request.agent_id
 
+    if agent_id in agent_tasks:
+        old_task = agent_tasks[agent_id]
+        if not old_task.done():
+            old_task.cancel()
+
+    task = asyncio.create_task(
+        asyncio.wait_for(
+            _run_tool(agent_id, request.tool_name, request.kwargs), timeout=REQUEST_TIMEOUT
+        )
+    )
+    agent_tasks[agent_id] = task
+
     try:
-        active_agents.add(agent_id)
-        result = _run_tool(agent_id, request.tool_name, request.kwargs)
+        result = await task
         return ToolExecutionResponse(result=result)
+
+    except asyncio.CancelledError:
+        return ToolExecutionResponse(error="Cancelled by newer request")
+
+    except TimeoutError:
+        return ToolExecutionResponse(error=f"Tool timed out after {REQUEST_TIMEOUT}s")
 
     except ValidationError as e:
         return ToolExecutionResponse(error=f"Invalid arguments: {e}")
@@ -109,12 +121,14 @@ def execute_tool(
 
     except Exception as e:  # noqa: BLE001
         return ToolExecutionResponse(error=f"Unexpected error: {e}")
+
     finally:
-        active_agents.discard(agent_id)
+        if agent_tasks.get(agent_id) is task:
+            del agent_tasks[agent_id]
 
 
 @app.post("/register_agent")
-def register_agent(
+async def register_agent(
     agent_id: str, credentials: HTTPAuthorizationCredentials = security_dependency
 ) -> dict[str, str]:
     verify_token(credentials)
@@ -122,20 +136,22 @@ def register_agent(
 
 
 @app.get("/health")
-def health_check() -> dict[str, Any]:
+async def health_check() -> dict[str, Any]:
     return {
         "status": "healthy",
-        "sandbox_mode": "True",
-        "environment": "sandbox",
+        "sandbox_mode": str(SANDBOX_MODE),
+        "environment": "sandbox" if SANDBOX_MODE else "main",
         "auth_configured": "true" if EXPECTED_TOKEN else "false",
-        "active_agents": len(active_agents),
-        "agents": list(active_agents),
+        "active_agents": len(agent_tasks),
+        "agents": list(agent_tasks.keys()),
     }
 
 
 def signal_handler(_signum: int, _frame: Any) -> None:
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    for task in agent_tasks.values():
+        task.cancel()
     sys.exit(0)
 
 

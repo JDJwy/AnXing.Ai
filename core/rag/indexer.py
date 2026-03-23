@@ -1,0 +1,693 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from app.config import Config
+
+from .embeddings import EmbeddingService
+from .splitter import CodeChunk, CodeSplitter
+
+
+logger = logging.getLogger(__name__)
+
+INDEX_VERSION = "1.1"
+
+TEXT_EXTENSIONS = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".java",
+    ".go",
+    ".rs",
+    ".cpp",
+    ".cxx",
+    ".cc",
+    ".c",
+    ".h",
+    ".hpp",
+    ".hh",
+    ".cs",
+    ".php",
+    ".rb",
+    ".kt",
+    ".swift",
+    ".sql",
+    ".sh",
+    ".bash",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".xml",
+    ".html",
+    ".css",
+    ".vue",
+    ".svelte",
+    ".md",
+}
+
+EXCLUDE_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "vendor",
+    "dist",
+    "build",
+    "target",
+    "out",
+    "bin",
+    "obj",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".idea",
+    ".vscode",
+    "venv",
+    ".venv",
+}
+
+EXCLUDE_FILES = {
+    ".DS_Store",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "Cargo.lock",
+}
+
+
+@dataclass
+class SourceMapping:
+    source_path: str
+    workspace_root: str
+
+
+@dataclass
+class IndexingProgress:
+    total_files: int = 0
+    processed_files: int = 0
+    total_chunks: int = 0
+    indexed_chunks: int = 0
+    current_file: str = ""
+    errors: list[str] = field(default_factory=list)
+    status_message: str = ""
+
+    @property
+    def progress_percentage(self) -> float:
+        if self.total_files <= 0:
+            return 0.0
+        return (self.processed_files / self.total_files) * 100.0
+
+
+class VectorStore:
+    async def initialize(self, force_recreate: bool = False) -> None:
+        raise NotImplementedError
+
+    async def add_documents(
+        self,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]],
+        progress_callback: Any | None = None,
+    ) -> None:
+        raise NotImplementedError
+
+    async def query(
+        self,
+        query_embedding: list[float],
+        n_results: int = 10,
+        where: dict[str, Any] | None = None,
+    ) -> dict[str, list[Any]]:
+        raise NotImplementedError
+
+    async def get_count(self) -> int:
+        raise NotImplementedError
+
+    def get_embedding_config(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def get_collection_metadata(self) -> dict[str, Any]:
+        raise NotImplementedError
+
+    async def update_collection_metadata(self, updates: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+    async def delete_by_file_path(self, file_path: str) -> int:
+        raise NotImplementedError
+
+    async def get_file_hashes(self) -> dict[str, str]:
+        raise NotImplementedError
+
+
+class ChromaVectorStore(VectorStore):
+    def __init__(
+        self,
+        collection_name: str,
+        persist_directory: str | None = None,
+        embedding_config: dict[str, Any] | None = None,
+    ) -> None:
+        self.collection_name = collection_name
+        self.persist_directory = persist_directory
+        self.embedding_config = embedding_config or {}
+        self._client: Any | None = None
+        self._collection: Any | None = None
+
+    async def initialize(self, force_recreate: bool = False) -> None:
+        import chromadb
+        from chromadb.config import Settings
+
+        if self.persist_directory:
+            self._client = chromadb.PersistentClient(
+                path=self.persist_directory,
+                settings=Settings(anonymized_telemetry=False),
+            )
+        else:
+            self._client = chromadb.Client(settings=Settings(anonymized_telemetry=False))
+
+        existing = {collection.name for collection in self._client.list_collections()}
+        if force_recreate and self.collection_name in existing:
+            self._client.delete_collection(name=self.collection_name)
+            existing.remove(self.collection_name)
+
+        metadata = self._clean_collection_metadata(
+            {
+                "hnsw:space": "cosine",
+                "index_version": INDEX_VERSION,
+                "embedding_provider": self.embedding_config.get("provider"),
+                "embedding_model": self.embedding_config.get("model"),
+                "embedding_dimension": self.embedding_config.get("dimension"),
+                "embedding_base_url": self.embedding_config.get("base_url"),
+            }
+        )
+        if self.collection_name in existing:
+            self._collection = self._client.get_collection(self.collection_name)
+        else:
+            metadata["created_at"] = time.time()
+            metadata["updated_at"] = time.time()
+            self._collection = self._client.create_collection(
+                name=self.collection_name,
+                metadata=metadata,
+            )
+
+    async def add_documents(
+        self,
+        ids: list[str],
+        embeddings: list[list[float]],
+        documents: list[str],
+        metadatas: list[dict[str, Any]],
+        progress_callback: Any | None = None,
+    ) -> None:
+        if self._collection is None or not ids:
+            return
+        cleaned = self._clean_metadatas(metadatas)
+        batch_size = 500
+        for offset in range(0, len(ids), batch_size):
+            await asyncio.to_thread(
+                self._collection.upsert,
+                ids=ids[offset : offset + batch_size],
+                embeddings=embeddings[offset : offset + batch_size],
+                documents=documents[offset : offset + batch_size],
+                metadatas=cleaned[offset : offset + batch_size],
+            )
+            if progress_callback:
+                progress_callback(min(offset + batch_size, len(ids)), len(ids))
+
+    async def query(
+        self,
+        query_embedding: list[float],
+        n_results: int = 10,
+        where: dict[str, Any] | None = None,
+    ) -> dict[str, list[Any]]:
+        if self._collection is None:
+            return {"ids": [], "documents": [], "metadatas": [], "distances": []}
+        result = await asyncio.to_thread(
+            self._collection.query,
+            query_embeddings=[query_embedding],
+            n_results=n_results,
+            where=where,
+            include=["documents", "metadatas", "distances"],
+        )
+        return {
+            "ids": result["ids"][0] if result["ids"] else [],
+            "documents": result["documents"][0] if result["documents"] else [],
+            "metadatas": result["metadatas"][0] if result["metadatas"] else [],
+            "distances": result["distances"][0] if result["distances"] else [],
+        }
+
+    async def get_count(self) -> int:
+        if self._collection is None:
+            return 0
+        return int(await asyncio.to_thread(self._collection.count))
+
+    def get_embedding_config(self) -> dict[str, Any]:
+        if self._collection is None:
+            return {}
+        metadata = self._collection.metadata or {}
+        return {
+            "provider": metadata.get("embedding_provider"),
+            "model": metadata.get("embedding_model"),
+            "dimension": metadata.get("embedding_dimension"),
+            "base_url": metadata.get("embedding_base_url"),
+        }
+
+    def get_collection_metadata(self) -> dict[str, Any]:
+        if self._collection is None:
+            return {}
+        return dict(self._collection.metadata or {})
+
+    async def update_collection_metadata(self, updates: dict[str, Any]) -> None:
+        if self._collection is None:
+            return
+        metadata = self._mutable_collection_metadata(self._collection.metadata or {})
+        metadata.update(updates)
+        metadata["updated_at"] = time.time()
+        await asyncio.to_thread(self._collection.modify, metadata=metadata)
+
+    async def delete_by_file_path(self, file_path: str) -> int:
+        if self._collection is None:
+            return 0
+        result = await asyncio.to_thread(
+            self._collection.get,
+            where={"file_path": file_path},
+            include=["metadatas"],
+        )
+        ids = result.get("ids", []) or []
+        if not ids:
+            return 0
+        await asyncio.to_thread(self._collection.delete, ids=ids)
+        return len(ids)
+
+    async def get_file_hashes(self) -> dict[str, str]:
+        if self._collection is None:
+            return {}
+        result = await asyncio.to_thread(self._collection.get, include=["metadatas"])
+        metadatas = result.get("metadatas", []) or []
+        file_hashes: dict[str, str] = {}
+        for metadata in metadatas:
+            if not isinstance(metadata, dict):
+                continue
+            file_path = metadata.get("file_path")
+            file_hash = metadata.get("file_hash")
+            if isinstance(file_path, str) and isinstance(file_hash, str):
+                file_hashes[file_path] = file_hash
+        return file_hashes
+
+    @staticmethod
+    def _clean_metadatas(metadatas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        cleaned: list[dict[str, Any]] = []
+        for metadata in metadatas:
+            current: dict[str, Any] = {}
+            for key, value in metadata.items():
+                if isinstance(value, (str, int, float, bool)):
+                    current[key] = value
+                elif isinstance(value, list):
+                    current[key] = json.dumps(value)
+                elif value is not None:
+                    current[key] = str(value)
+            cleaned.append(current)
+        return cleaned
+
+    @staticmethod
+    def _clean_collection_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in metadata.items() if value is not None}
+
+    @staticmethod
+    def _mutable_collection_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+        immutable_prefixes = ("hnsw:", "chroma:")
+        return {
+            key: value
+            for key, value in metadata.items()
+            if value is not None and not key.startswith(immutable_prefixes)
+        }
+
+
+class CodeIndexer:
+    def __init__(
+        self,
+        collection_name: str,
+        embedding_service: EmbeddingService | None = None,
+        vector_store: VectorStore | None = None,
+        splitter: CodeSplitter | None = None,
+        persist_directory: str | None = None,
+    ) -> None:
+        self.collection_name = collection_name
+        self.embedding_service = embedding_service or EmbeddingService()
+        self.splitter = splitter or CodeSplitter()
+        self.embedding_config = {
+            "provider": self.embedding_service.provider,
+            "model": self.embedding_service.model,
+            "dimension": self.embedding_service.dimension,
+            "base_url": self.embedding_service.base_url,
+        }
+        if vector_store is not None:
+            self.vector_store = vector_store
+        else:
+            self.vector_store = ChromaVectorStore(
+                collection_name=collection_name,
+                persist_directory=persist_directory,
+                embedding_config=self.embedding_config,
+            )
+        self.max_file_chars = 750000
+        self._initialized = False
+        self._needs_rebuild = False
+        self._rebuild_reason = ""
+
+    async def initialize(self, force_rebuild: bool = False) -> tuple[bool, str]:
+        if self._initialized and not force_rebuild:
+            return self._needs_rebuild, self._rebuild_reason
+
+        await self.vector_store.initialize(force_recreate=False)
+        self._needs_rebuild, self._rebuild_reason = await self._check_rebuild_needed()
+        if force_rebuild:
+            self._needs_rebuild = True
+            self._rebuild_reason = "forced_rebuild"
+        if self._needs_rebuild:
+            await self.vector_store.initialize(force_recreate=True)
+        self._initialized = True
+        return self._needs_rebuild, self._rebuild_reason
+
+    async def _check_rebuild_needed(self) -> tuple[bool, str]:
+        metadata = self.vector_store.get_collection_metadata()
+        if not metadata:
+            return False, ""
+        indexed_count = await self.vector_store.get_count()
+        if indexed_count > 0 and not metadata.get("index_version"):
+            return True, "missing_index_version"
+
+        stored_version = str(metadata.get("index_version") or "")
+        if stored_version != INDEX_VERSION:
+            return True, f"index_version_mismatch:{stored_version}->{INDEX_VERSION}"
+
+        stored_config = self.vector_store.get_embedding_config()
+        expected_config = {
+            "provider": self.embedding_config.get("provider"),
+            "model": self.embedding_config.get("model"),
+            "dimension": self.embedding_config.get("dimension"),
+            "base_url": self.embedding_config.get("base_url"),
+        }
+        for key in ("provider", "model"):
+            stored_value = stored_config.get(key)
+            expected_value = expected_config.get(key)
+            if stored_value != expected_value:
+                return True, f"embedding_{key}_mismatch:{stored_value}->{expected_value}"
+        stored_base_url = stored_config.get("base_url")
+        expected_base_url = expected_config.get("base_url")
+        if isinstance(stored_base_url, str):
+            stored_base_url = stored_base_url.strip()
+        if isinstance(expected_base_url, str):
+            expected_base_url = expected_base_url.strip()
+        if (stored_base_url or "") != (expected_base_url or ""):
+            return True, f"embedding_base_url_mismatch:{stored_base_url}->{expected_base_url}"
+        stored_dimension = stored_config.get("dimension")
+        expected_dimension = expected_config.get("dimension")
+        if expected_dimension is not None and stored_dimension != expected_dimension:
+            return True, f"embedding_dimension_mismatch:{stored_dimension}->{expected_dimension}"
+
+        stored_splitter = metadata.get("splitter_name")
+        current_splitter = self.splitter.__class__.__name__
+        if indexed_count > 0 and not stored_splitter:
+            return True, "missing_splitter_name"
+        if stored_splitter and stored_splitter != current_splitter:
+            return True, f"splitter_mismatch:{stored_splitter}->{current_splitter}"
+
+        stored_max_chars = metadata.get("max_file_chars")
+        if indexed_count > 0 and stored_max_chars is None:
+            return True, "missing_max_file_chars"
+        if stored_max_chars is not None:
+            try:
+                if int(stored_max_chars) != self.max_file_chars:
+                    return True, f"max_file_chars_mismatch:{stored_max_chars}->{self.max_file_chars}"
+            except (TypeError, ValueError):
+                return True, f"invalid_max_file_chars:{stored_max_chars}"
+
+        return False, ""
+
+    async def index_source_mappings(
+        self,
+        mappings: list[SourceMapping],
+        build_mode: str = "auto",
+        force_rebuild: bool = False,
+        progress_callback: Any | None = None,
+        embedding_progress_callback: Any | None = None,
+        storage_progress_callback: Any | None = None,
+        cancel_check: Any | None = None,
+    ) -> IndexingProgress:
+        normalized_mode = (build_mode or "auto").strip().lower()
+        if normalized_mode not in {"auto", "force"}:
+            normalized_mode = "auto"
+        if normalized_mode == "force":
+            force_rebuild = True
+
+        needs_rebuild, rebuild_reason = await self.initialize(force_rebuild=force_rebuild)
+        if normalized_mode == "force":
+            logger.info("RAG index mode=force, full rebuild.")
+            return await self._full_index(
+                mappings=mappings,
+                progress_callback=progress_callback,
+                embedding_progress_callback=embedding_progress_callback,
+                storage_progress_callback=storage_progress_callback,
+                cancel_check=cancel_check,
+            )
+        if needs_rebuild:
+            logger.info("RAG index mode=auto, full rebuild due to: %s", rebuild_reason)
+            return await self._full_index(
+                mappings=mappings,
+                progress_callback=progress_callback,
+                embedding_progress_callback=embedding_progress_callback,
+                storage_progress_callback=storage_progress_callback,
+                cancel_check=cancel_check,
+            )
+        logger.info("RAG index mode=auto, incremental update.")
+        return await self._incremental_index(
+            mappings=mappings,
+            progress_callback=progress_callback,
+            embedding_progress_callback=embedding_progress_callback,
+            storage_progress_callback=storage_progress_callback,
+            cancel_check=cancel_check,
+        )
+
+    async def _full_index(
+        self,
+        mappings: list[SourceMapping],
+        progress_callback: Any | None = None,
+        embedding_progress_callback: Any | None = None,
+        storage_progress_callback: Any | None = None,
+        cancel_check: Any | None = None,
+    ) -> IndexingProgress:
+        progress = IndexingProgress()
+        file_entries = self._collect_mapped_files(mappings)
+        progress.total_files = len(file_entries)
+
+        chunks: list[CodeChunk] = []
+        file_hashes: dict[str, str] = {}
+
+        for source_path, display_path in file_entries:
+            if cancel_check and cancel_check():
+                raise asyncio.CancelledError("RAG indexing cancelled")
+            progress.current_file = display_path
+            try:
+                content = await asyncio.to_thread(self._read_file_sync, source_path)
+                if not content.strip():
+                    file_hashes[display_path] = hashlib.md5(content.encode("utf-8")).hexdigest()
+                    progress.processed_files += 1
+                    if progress_callback:
+                        progress_callback(progress)
+                    continue
+                file_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
+                file_hashes[display_path] = file_hash
+                if len(content) > self.max_file_chars:
+                    content = content[: self.max_file_chars]
+                file_chunks = await self.splitter.split_file_async(content, display_path)
+                for chunk in file_chunks:
+                    chunk.metadata["file_hash"] = file_hash
+                chunks.extend(file_chunks)
+                progress.processed_files += 1
+                progress.total_chunks = len(chunks)
+                if progress_callback:
+                    progress_callback(progress)
+            except Exception as exc:  # noqa: BLE001
+                progress.errors.append(f"{display_path}: {exc}")
+                progress.processed_files += 1
+
+        if chunks:
+            progress.status_message = f"Generating embeddings for {len(chunks)} code chunks"
+            await self._index_chunks(
+                chunks,
+                embedding_progress_callback=embedding_progress_callback,
+                storage_progress_callback=storage_progress_callback,
+                cancel_check=cancel_check,
+            )
+
+        project_hash = hashlib.md5(
+            json.dumps(sorted(file_hashes.items())).encode("utf-8")
+        ).hexdigest()
+        await self.vector_store.update_collection_metadata(
+            {
+                "project_hash": project_hash,
+                "file_count": len(file_hashes),
+                "splitter_name": self.splitter.__class__.__name__,
+                "max_file_chars": self.max_file_chars,
+            }
+        )
+        progress.indexed_chunks = len(chunks)
+        return progress
+
+    async def _incremental_index(
+        self,
+        mappings: list[SourceMapping],
+        progress_callback: Any | None = None,
+        embedding_progress_callback: Any | None = None,
+        storage_progress_callback: Any | None = None,
+        cancel_check: Any | None = None,
+    ) -> IndexingProgress:
+        progress = IndexingProgress()
+        file_entries = self._collect_mapped_files(mappings)
+        progress.total_files = len(file_entries)
+
+        indexed_file_hashes = await self.vector_store.get_file_hashes()
+        current_file_hashes: dict[str, str] = {}
+        changed_entries: list[tuple[str, str, str, str, bool]] = []
+
+        for source_path, display_path in file_entries:
+            if cancel_check and cancel_check():
+                raise asyncio.CancelledError("RAG indexing cancelled")
+            progress.current_file = display_path
+            try:
+                content = await asyncio.to_thread(self._read_file_sync, source_path)
+                file_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
+                current_file_hashes[display_path] = file_hash
+                previous_hash = indexed_file_hashes.get(display_path)
+                if previous_hash != file_hash:
+                    changed_entries.append(
+                        (source_path, display_path, content, file_hash, display_path in indexed_file_hashes)
+                    )
+            except Exception as exc:  # noqa: BLE001
+                progress.errors.append(f"{display_path}: {exc}")
+            finally:
+                progress.processed_files += 1
+                if progress_callback:
+                    progress_callback(progress)
+
+        removed_paths = sorted(set(indexed_file_hashes) - set(current_file_hashes))
+        updated_paths = sorted({entry[1] for entry in changed_entries if entry[4]})
+        for file_path in removed_paths + updated_paths:
+            try:
+                await self.vector_store.delete_by_file_path(file_path)
+            except Exception as exc:  # noqa: BLE001
+                progress.errors.append(f"delete {file_path}: {exc}")
+
+        changed_chunks: list[CodeChunk] = []
+        for _, display_path, content, file_hash, _ in changed_entries:
+            if cancel_check and cancel_check():
+                raise asyncio.CancelledError("RAG indexing cancelled")
+            if not content.strip():
+                continue
+            chunk_content = content[: self.max_file_chars] if len(content) > self.max_file_chars else content
+            try:
+                file_chunks = await self.splitter.split_file_async(chunk_content, display_path)
+                for chunk in file_chunks:
+                    chunk.metadata["file_hash"] = file_hash
+                changed_chunks.extend(file_chunks)
+            except Exception as exc:  # noqa: BLE001
+                progress.errors.append(f"{display_path}: {exc}")
+
+        if changed_chunks:
+            progress.status_message = f"Generating embeddings for {len(changed_chunks)} changed code chunks"
+            await self._index_chunks(
+                changed_chunks,
+                embedding_progress_callback=embedding_progress_callback,
+                storage_progress_callback=storage_progress_callback,
+                cancel_check=cancel_check,
+            )
+        else:
+            progress.status_message = "No code chunk updates required; reused existing RAG index."
+
+        project_hash = hashlib.md5(
+            json.dumps(sorted(current_file_hashes.items())).encode("utf-8")
+        ).hexdigest()
+        await self.vector_store.update_collection_metadata(
+            {
+                "project_hash": project_hash,
+                "file_count": len(current_file_hashes),
+                "splitter_name": self.splitter.__class__.__name__,
+                "max_file_chars": self.max_file_chars,
+            }
+        )
+        progress.indexed_chunks = len(changed_chunks)
+        return progress
+
+    async def _index_chunks(
+        self,
+        chunks: list[CodeChunk],
+        embedding_progress_callback: Any | None = None,
+        storage_progress_callback: Any | None = None,
+        cancel_check: Any | None = None,
+    ) -> None:
+        unique_chunks: list[CodeChunk] = []
+        seen_ids: set[str] = set()
+        for chunk in chunks:
+            if chunk.id in seen_ids:
+                continue
+            seen_ids.add(chunk.id)
+            unique_chunks.append(chunk)
+
+        texts = [chunk.to_embedding_text() for chunk in unique_chunks]
+        configured_batch_size = Config.get("embedding_batch_size")
+        if configured_batch_size:
+            try:
+                batch_size = max(1, int(configured_batch_size))
+            except ValueError:
+                batch_size = 10 if self.embedding_service.provider.lower() == "ollama" else 50
+        else:
+            batch_size = 10 if self.embedding_service.provider.lower() == "ollama" else 50
+        embeddings = await self.embedding_service.embed_batch(
+            texts,
+            batch_size=batch_size,
+            progress_callback=embedding_progress_callback,
+            cancel_check=cancel_check,
+        )
+        await self.vector_store.add_documents(
+            ids=[chunk.id for chunk in unique_chunks],
+            embeddings=embeddings,
+            documents=[chunk.content for chunk in unique_chunks],
+            metadatas=[chunk.to_dict() for chunk in unique_chunks],
+            progress_callback=storage_progress_callback,
+        )
+
+    def _collect_mapped_files(self, mappings: list[SourceMapping]) -> list[tuple[str, str]]:
+        files: list[tuple[str, str]] = []
+        for mapping in mappings:
+            source_root = Path(mapping.source_path).resolve()
+            if not source_root.exists():
+                continue
+            for root, dirs, filenames in os.walk(source_root):
+                dirs[:] = [directory for directory in dirs if directory not in EXCLUDE_DIRS]
+                root_path = Path(root)
+                for filename in filenames:
+                    if filename in EXCLUDE_FILES:
+                        continue
+                    file_path = root_path / filename
+                    if file_path.suffix.lower() not in TEXT_EXTENSIONS:
+                        continue
+                    relative = file_path.relative_to(source_root).as_posix()
+                    display_path = f"{mapping.workspace_root.rstrip('/')}/{relative}"
+                    files.append((str(file_path), display_path))
+        files.sort(key=lambda item: item[1])
+        return files
+
+    @staticmethod
+    def _read_file_sync(file_path: str) -> str:
+        with open(file_path, encoding="utf-8", errors="ignore") as handle:
+            return handle.read()

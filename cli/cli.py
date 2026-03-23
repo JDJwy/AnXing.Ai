@@ -1,3 +1,4 @@
+import asyncio
 import atexit
 import json
 import logging
@@ -5,31 +6,90 @@ import signal
 import sys
 from typing import Any
 
-from core.telemetry import get_global_tracer
-
 from app.agents import SpecterAgent
-from core.llm.config import LLMConfig
-from core.telemetry.tracer import Tracer, set_global_tracer
+from app.config import Config
+from core.runtime.llm.config import LLMConfig
+from core.rag import build_scan_rag
+from core.observability.telemetry.tracer import Tracer, get_global_tracer, set_global_tracer
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
-from .utils import format_vulnerability_report
+
+logger = logging.getLogger(__name__)
+
+
+class RagBuildProgress:
+    def __init__(self) -> None:
+        self.console = Console()
+        self.progress = Progress(
+            SpinnerColumn(),
+            TextColumn("{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            console=self.console,
+            transient=True,
+        )
+        self._file_task: int | None = None
+        self._embedding_task: int | None = None
+        self._storage_task: int | None = None
+
+    def __enter__(self) -> "RagBuildProgress":
+        self.progress.start()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.progress.stop()
+
+    def on_file_progress(self, progress_update: Any) -> None:
+        total = max(int(getattr(progress_update, "total_files", 0) or 0), 1)
+        current_file = getattr(progress_update, "current_file", "") or "Scanning files"
+        description = f"RAG scan files: {current_file[-60:]}"
+        if self._file_task is None:
+            self._file_task = self.progress.add_task(description, total=total)
+        self.progress.update(
+            self._file_task,
+            total=total,
+            completed=int(getattr(progress_update, "processed_files", 0) or 0),
+            description=description,
+        )
+
+    def on_embedding_progress(self, processed: int, total: int) -> None:
+        total = max(total, 1)
+        if self._embedding_task is None:
+            self._embedding_task = self.progress.add_task("RAG embed chunks", total=total)
+        self.progress.update(self._embedding_task, total=total, completed=processed)
+
+    def on_storage_progress(self, processed: int, total: int) -> None:
+        total = max(total, 1)
+        if self._storage_task is None:
+            self._storage_task = self.progress.add_task("RAG store vectors", total=total)
+        self.progress.update(self._storage_task, total=total, completed=processed)
 
 
 def run_cli(args: Any) -> None:  # noqa: PLR0915
-    logger = logging.getLogger(__name__)
     logger.info("事件=scan_config 说明=初始化扫描配置")
-    scan_mode = getattr(args, "scan_mode", "deep")
 
+    scan_mode = getattr(args, "scan_mode", "deep")
     scan_config = {
         "scan_id": args.run_name,
         "targets": args.targets_info,
         "user_instructions": args.instruction or "",
         "run_name": args.run_name,
     }
+    preserve_sandbox = (
+        (Config.get("specter_preserve_sandbox_container") or "true").lower()
+        in {"1", "true", "yes", "on"}
+    )
+    logger.info(
+        "事件=sandbox_retention 说明=沙箱容器保留策略 字段=preserve_container=%s",
+        preserve_sandbox,
+    )
 
     llm_config = LLMConfig(scan_mode=scan_mode)
     agent_config = {
         "llm_config": llm_config,
         "max_iterations": 300,
+        "non_interactive": True,
     }
 
     if getattr(args, "local_sources", None):
@@ -39,51 +99,25 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     tracer.set_scan_config(scan_config)
 
     def display_vulnerability(report: dict[str, Any]) -> None:
-        """
-        一句话：把漏洞报告内容渲染成 CLI 里带颜色、有层次的文本输出。
-
-          - 入参 report 是一个漏洞报告（title/severity/cvss/description 等字段）。
-          - 逐字段检查是否存在，存在就按固定顺序追加到 Text。
-          - 使用不同颜色/样式强调：
-              - 标题用 bold #ea580c
-              - 字段名用 bold #4ade80
-              - 严重性、CVSS 用颜色映射（get_severity_color / get_cvss_color）。
-          - 对 “CVSS 向量” 用字段拼成 AV/AC/PR/... 的形式。
-          - 描述/影响/技术分析/PoC 等多段落展示。
-          - code_* 和 poc_script_code 走 dim 样式，类似“代码块”。
-        """
-        vuln_text = format_vulnerability_report(report)
+        report_id = report.get("id", "unknown")
+        title = report.get("title", "")
+        severity = str(report.get("severity", "")).upper()
+        logger.info(
+            "事件=vulnerability_found 说明=发现漏洞 字段=id=%s,severity=%s,title=%s",
+            report_id,
+            severity,
+            title,
+        )
 
     tracer.vulnerability_found_callback = display_vulnerability
 
     def cleanup_on_exit() -> None:
         from core.sandbox import cleanup_runtime
-        """
-        • 这是一个“把扫描结果落盘”的函数，负责把最终报告和漏洞详情写到 specter_runs/<run_id>/ 目录里。
-            一句话：把扫描的最终报告 + 每个漏洞的 markdown + CSV 索引持久化到本地 run 目录。
 
-          - 计算/创建运行目录：run_dir = self.get_run_dir()，必要时更新结束时间。
-          - 如果有 final_scan_result，写成 penetration_test_report.md（带生成时间）。
-          - 如果有 vulnerability_reports：
-              - 创建 vulnerabilities/ 子目录。
-              - 只把新的报告写成单独的 vuln-xxxx.md 文件（避免重复写入）。
-              - 按严重性 + 时间排序，生成 vulnerabilities.csv 索引。
-          - 全程写日志，异常会 catch 并记录。
-        """
         tracer.cleanup()
         cleanup_runtime()
 
     def signal_handler(_signum: int, _frame: Any) -> None:
-        """
-        • 这段是“进程退出时的清理和信号处理”：
-        一句话：保证无论正常退出还是被信号打断，都能清理运行时并保存 tracer 数据。
-
-          - cleanup_on_exit()：正常退出时执行，调用 tracer.cleanup()（落盘/收尾）和 cleanup_runtime()（清理运行时/沙箱等）。
-          - signal_handler()：收到中断/终止信号时执行，同样先 tracer.cleanup()，再 sys.exit(1) 退出。
-          - atexit.register(cleanup_on_exit)：确保程序正常退出时会跑清理。
-          - signal.signal(SIGINT/SIGTERM[/SIGHUP])：拦截 Ctrl+C、终止、挂起信号，走统一的清理逻辑。
-
-        """
         tracer.cleanup()
         sys.exit(1)
 
@@ -98,9 +132,89 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
     logger.info("事件=scan_mode 说明=扫描模式 字段=mode=%s", scan_mode)
     if args.instruction:
         logger.info("事件=instructions 说明=收到用户自定义指令")
+
+    rag_auto_index = (Config.get("rag_auto_index") or "true").lower() != "false"
+    rag_build_mode = (Config.get("rag_build_mode") or "auto").strip().lower()
+    if rag_build_mode not in {"auto", "force", "off"}:
+        logger.warning(
+            "事件=rag_build_mode_invalid 说明=RAG构建模式无效，回退auto 字段=rag_build_mode=%s",
+            rag_build_mode,
+        )
+        rag_build_mode = "auto"
+    rag_summary: dict[str, Any] | None = None
+    if rag_auto_index and rag_build_mode != "off" and getattr(args, "local_sources", None):
+        logger.info(
+            "事件=rag_index_prepare 说明=为白盒目标构建AST RAG知识库 字段=scan_id=%s,sources=%s,build_mode=%s",
+            args.run_name,
+            len(args.local_sources),
+            rag_build_mode,
+        )
+        try:
+            with RagBuildProgress() as rag_progress:
+                rag_summary = asyncio.run(
+                    build_scan_rag(
+                        scan_id=args.run_name,
+                        local_sources=args.local_sources,
+                        build_mode=rag_build_mode,
+                        progress_callback=rag_progress.on_file_progress,
+                        embedding_progress_callback=rag_progress.on_embedding_progress,
+                        storage_progress_callback=rag_progress.on_storage_progress,
+                    )
+                )
+            logger.info(
+                "事件=rag_index_ready 说明=AST RAG知识库构建完成 字段=enabled=%s,files=%s,chunks=%s,provider=%s,model=%s,mode=%s,health=%s,policy=%s",
+                rag_summary.get("enabled"),
+                rag_summary.get("indexed_files"),
+                rag_summary.get("indexed_chunks"),
+                rag_summary.get("embedding_provider"),
+                rag_summary.get("embedding_model"),
+                rag_summary.get("embedding_mode"),
+                rag_summary.get("rag_health_status"),
+                rag_summary.get("rag_policy"),
+            )
+            if rag_summary.get("rag_health_status") == "degraded":
+                logger.warning(
+                    "事件=rag_degraded 说明=RAG质量降级需交叉验证 字段=health=%s,policy=%s",
+                    rag_summary.get("rag_health_status"),
+                    rag_summary.get("rag_policy"),
+                )
+            if rag_summary.get("rag_health_status") == "disabled":
+                logger.warning(
+                    "事件=rag_disabled 说明=RAG被禁用 字段=health=%s,policy=%s",
+                    rag_summary.get("rag_health_status"),
+                    rag_summary.get("rag_policy"),
+                )
+        except Exception:
+            logger.exception("事件=rag_index_failed 说明=AST RAG知识库构建失败")
+            rag_summary = {
+                "enabled": False,
+                "reason": "index_build_failed",
+                "message": (
+                    "AST RAG indexing failed. Continue the scan with terminal and "
+                    "keyword search tools."
+                ),
+            }
+    elif getattr(args, "local_sources", None):
+        reason = "disabled" if not rag_auto_index else "build_mode_off"
+        message = (
+            "AST RAG auto indexing is disabled by RAG_AUTO_INDEX."
+            if not rag_auto_index
+            else "AST RAG auto indexing is disabled by RAG_BUILD_MODE=off."
+        )
+        rag_summary = {
+            "enabled": False,
+            "reason": reason,
+            "message": message,
+        }
+
+    if rag_summary is not None:
+        scan_config["rag_summary"] = rag_summary
+        tracer.set_scan_config(scan_config)
+
     try:
         agent = SpecterAgent(agent_config)
-        result = agent.execute_scan(scan_config)
+        result = asyncio.run(agent.execute_scan(scan_config))
+
         if isinstance(result, dict) and not result.get("success", True):
             error_msg = result.get("error", "Unknown error")
             error_details = result.get("details")
@@ -111,31 +225,34 @@ def run_cli(args: Any) -> None:  # noqa: PLR0915
                     error_details,
                 )
             sys.exit(1)
+
     except Exception as e:
         logger.exception("事件=scan_exception 说明=扫描异常")
         logger.info("事件=scan_exception 说明=扫描异常 字段=error=%s", e)
-        tracer = get_global_tracer()
-        if tracer and getattr(tracer, "scan_config", None):
+
+        tracer_instance = get_global_tracer()
+        if tracer_instance and getattr(tracer_instance, "scan_config", None):
             logger.info("事件=scan_config_dump 说明=输入参数")
             logger.info(
                 "事件=scan_config_dump 说明=输入参数 字段=config=%s",
-                json.dumps(tracer.scan_config, ensure_ascii=False, indent=2),
+                json.dumps(tracer_instance.scan_config, ensure_ascii=False, indent=2),
             )
-        if tracer and getattr(tracer, "last_llm_tool_calls", None):
+
+        if tracer_instance and getattr(tracer_instance, "last_llm_tool_calls", None):
             logger.info("事件=llm_tool_calls 说明=模型工具调用")
             logger.info(
                 "事件=llm_tool_calls 说明=模型工具调用 字段=calls=%s",
-                tracer.last_llm_tool_calls,
+                tracer_instance.last_llm_tool_calls,
             )
-        if tracer and getattr(tracer, "last_tool_results", None):
+
+        if tracer_instance and getattr(tracer_instance, "last_tool_results", None):
             logger.info("事件=tool_results 说明=工具执行结果")
-            for item in tracer.last_tool_results:
+            for item in tracer_instance.last_tool_results:
                 logger.info("事件=tool_result 说明=工具执行结果 字段=result=%s", item)
+
         raise
 
     if tracer.final_scan_result:
-        logger.info(
-            "事件=scan_result 说明=扫描最终结果 字段=result=%s",
-            tracer.final_scan_result,
-        )
+        logger.info("事件=scan_result 说明=扫描最终结果 字段=result=%s", tracer.final_scan_result)
+
     logger.info("事件=scan_complete 说明=扫描执行完成")

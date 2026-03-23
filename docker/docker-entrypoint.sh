@@ -4,16 +4,16 @@ set -e
 CAIDO_PORT=48080
 CAIDO_LOG="/tmp/caido_startup.log"
 
-if [ ! -f /specter/certs/ca.p12 ]; then
-  echo "ERROR: CA certificate file /specter/certs/ca.p12 not found."
+if [ ! -f /app/certs/ca.p12 ]; then
+  echo "ERROR: CA certificate file /app/certs/ca.p12 not found."
   exit 1
 fi
 
-caido-cli --listen 127.0.0.1:${CAIDO_PORT} \
+caido-cli --listen 0.0.0.0:${CAIDO_PORT} \
           --allow-guests \
           --no-logging \
           --no-open \
-          --import-ca-cert /specter/certs/ca.p12 \
+          --import-ca-cert /app/certs/ca.p12 \
           --import-ca-cert-pass "" > "$CAIDO_LOG" 2>&1 &
 
 CAIDO_PID=$!
@@ -148,17 +148,19 @@ echo "✅ System-wide proxy configuration complete"
 echo "Adding CA to browser trust store..."
 sudo -u pentester mkdir -p /home/pentester/.pki/nssdb
 sudo -u pentester certutil -N -d sql:/home/pentester/.pki/nssdb --empty-password
-sudo -u pentester certutil -A -n "Testing Root CA" -t "C,," -i /specter/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
+sudo -u pentester certutil -A -n "Testing Root CA" -t "C,," -i /app/certs/ca.crt -d sql:/home/pentester/.pki/nssdb
 echo "✅ CA added to browser trust store"
 
 echo "Starting tool server..."
-cd /specter
-export PYTHONPATH=/specter
+cd /app
+export PYTHONPATH=/app
+export SPECTER_SANDBOX_MODE=true
+export POETRY_VIRTUALENVS_CREATE=false
 export TOOL_SERVER_TIMEOUT="${SPECTER_SANDBOX_EXECUTION_TIMEOUT:-120}"
 TOOL_SERVER_LOG="/tmp/tool_server.log"
 
 sudo -E -u pentester \
-  /specter/venv/bin/python -m core.sandbox.tool_server \
+  poetry run python -m core.sandbox.tool_server \
   --token="$TOOL_SERVER_TOKEN" \
   --host=0.0.0.0 \
   --port="$TOOL_SERVER_PORT" \

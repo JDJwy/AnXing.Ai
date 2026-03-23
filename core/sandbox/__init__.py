@@ -1,45 +1,43 @@
-from __future__ import annotations
-
 from app.config import Config
 
 from .runtime import AbstractRuntime
 
 
-class SandboxInitializationError(RuntimeError):
-    def __init__(self, message: str, details: str | None = None) -> None:
+class SandboxInitializationError(Exception):
+    """Raised when sandbox initialization fails (e.g., Docker issues)."""
+
+    def __init__(self, message: str, details: str | None = None):
         super().__init__(message)
         self.message = message
         self.details = details
 
 
-_RUNTIME: AbstractRuntime | None = None
+_global_runtime: AbstractRuntime | None = None
 
 
 def get_runtime() -> AbstractRuntime:
-    global _RUNTIME
-    if _RUNTIME is None:
-        backend = (Config.get("specter_runtime_backend") or "docker").lower()
-        if backend == "docker":
-            from .docker_runtime import DockerRuntime
+    global _global_runtime  # noqa: PLW0603
 
-            _RUNTIME = DockerRuntime()
-        else:
-            raise SandboxInitializationError(
-                f"Unsupported runtime backend: {backend}",
-                "Set SPECTER_RUNTIME_BACKEND to 'docker' or install a supported runtime.",
-            )
-    return _RUNTIME
+    runtime_backend = Config.get("specter_runtime_backend")
+
+    if runtime_backend == "docker":
+        from .docker_runtime import DockerRuntime
+
+        if _global_runtime is None:
+            _global_runtime = DockerRuntime()
+        return _global_runtime
+
+    raise ValueError(
+        f"Unsupported runtime backend: {runtime_backend}. Only 'docker' is supported for now."
+    )
 
 
 def cleanup_runtime() -> None:
-    global _RUNTIME
-    if _RUNTIME is None:
-        return
-    try:
-        _RUNTIME.cleanup()
-    except Exception:
-        pass
-    _RUNTIME = None
+    global _global_runtime  # noqa: PLW0603
+
+    if _global_runtime is not None:
+        _global_runtime.cleanup()
+        _global_runtime = None
 
 
-__all__ = ["SandboxInitializationError", "get_runtime", "cleanup_runtime"]
+__all__ = ["AbstractRuntime", "SandboxInitializationError", "cleanup_runtime", "get_runtime"]

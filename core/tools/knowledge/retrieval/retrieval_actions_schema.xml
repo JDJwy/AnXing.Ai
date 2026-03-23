@@ -1,0 +1,113 @@
+<tools>
+  <tool name="rag_query">
+    <description>Semantic code search over the AST-aware RAG index. Use this before grep-style searching when source code is available.</description>
+    <parameters>
+      <parameter name="query" type="string" required="true">
+        <description>Natural-language description of the code you want to find.</description>
+      </parameter>
+      <parameter name="top_k" type="integer" required="false">
+        <description>Maximum number of results to return. Default: 10.</description>
+      </parameter>
+      <parameter name="file_path" type="string" required="false">
+        <description>Optional exact file path filter, typically under /workspace/...</description>
+      </parameter>
+      <parameter name="language" type="string" required="false">
+        <description>Optional language filter such as python, cpp, rust, go, php, java, javascript.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Semantic matches with file path, line range, similarity score, signature, and security indicators.</description>
+    </returns>
+    <examples>
+  <function=rag_query>
+  <parameter=query>authentication middleware and JWT verification logic</parameter>
+  <parameter=top_k>8</parameter>
+  </function>
+    </examples>
+  </tool>
+
+  <tool name="security_search">
+    <description>Security-focused semantic code search. Prefer this for vulnerability classes and dangerous sinks instead of generic keyword grep.</description>
+    <parameters>
+      <parameter name="vulnerability_type" type="string" required="true">
+        <description>Supported values include sql_injection, xss, command_injection, path_traversal, ssrf, deserialization, auth_bypass, hardcoded_secret, buffer_overflow, format_string, integer_overflow, use_after_free.</description>
+      </parameter>
+      <parameter name="top_k" type="integer" required="false">
+        <description>Maximum number of results to return. Default: 20.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Security-ranked semantic matches with line ranges and indicators.</description>
+    </returns>
+    <examples>
+  <function=security_search>
+  <parameter=vulnerability_type>buffer_overflow</parameter>
+  <parameter=top_k>12</parameter>
+  </function>
+    </examples>
+  </tool>
+
+  <tool name="function_context">
+    <description>Find a function definition together with likely callers and callees using the code index.</description>
+    <parameters>
+      <parameter name="function_name" type="string" required="true">
+        <description>The function or method name to inspect.</description>
+      </parameter>
+      <parameter name="file_path" type="string" required="false">
+        <description>Optional exact file path filter for the definition search.</description>
+      </parameter>
+      <parameter name="include_callers" type="boolean" required="false">
+        <description>Whether to include likely callers. Default: true.</description>
+      </parameter>
+      <parameter name="include_callees" type="boolean" required="false">
+        <description>Whether to include likely callees. Default: true.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Definition, caller, and callee code references.</description>
+    </returns>
+  </tool>
+
+  <tool name="route_to_handler_search">
+    <description>Search for framework routes, handlers, controller actions, and endpoint implementations.</description>
+    <parameters>
+      <parameter name="route_hint" type="string" required="true">
+        <description>Route path, endpoint name, or handler clue such as /api/login or upload endpoint.</description>
+      </parameter>
+      <parameter name="top_k" type="integer" required="false">
+        <description>Maximum number of results to return. Default: 10.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Candidate route and handler code references.</description>
+    </returns>
+  </tool>
+
+  <tool name="sink_reachability_search">
+    <description>Search for user-controlled data flow into dangerous sinks such as exec, SQL, file IO, template rendering, or memory-unsafe functions.</description>
+    <parameters>
+      <parameter name="sink_hint" type="string" required="true">
+        <description>The sink or sink family to search for, such as exec, raw sql, render, strcpy, or free/delete.</description>
+      </parameter>
+      <parameter name="top_k" type="integer" required="false">
+        <description>Maximum number of results to return. Default: 10.</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Candidate source-to-sink code references.</description>
+    </returns>
+  </tool>
+
+  <tool name="rag_health_check">
+    <description>Return AST-RAG health metrics computed after indexing, including vector quality and retrieval smoke-test results.</description>
+    <parameters>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>Contains rag_health_status, rag_policy, rag_force_usage, and detailed metrics like zero_ratio and smoke_pass_rate.</description>
+    </returns>
+    <examples>
+  <function=rag_health_check>
+  </function>
+    </examples>
+  </tool>
+</tools>

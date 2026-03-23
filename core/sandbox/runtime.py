@@ -7,12 +7,13 @@ class SandboxInfo(TypedDict):
     api_url: str
     auth_token: str | None
     tool_server_port: int
+    caido_port: int
     agent_id: str
 
 
 class AbstractRuntime(ABC):
     @abstractmethod
-    def create_sandbox(
+    async def create_sandbox(
         self,
         agent_id: str,
         existing_token: str | None = None,
@@ -21,11 +22,11 @@ class AbstractRuntime(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get_sandbox_url(self, container_id: str, port: int) -> str:
+    async def get_sandbox_url(self, container_id: str, port: int) -> str:
         raise NotImplementedError
 
     @abstractmethod
-    def destroy_sandbox(self, container_id: str) -> None:
+    async def destroy_sandbox(self, container_id: str) -> None:
         raise NotImplementedError
 
     def cleanup(self) -> None:

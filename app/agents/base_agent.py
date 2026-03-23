@@ -1,11 +1,12 @@
+import asyncio
 import contextlib
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Optional
-from core.telemetry.tracer import get_global_tracer
+
 
 if TYPE_CHECKING:
-    from core.telemetry.tracer import Tracer
+    from core.observability.telemetry.tracer import Tracer
 
 from jinja2 import (
     Environment,
@@ -13,12 +14,12 @@ from jinja2 import (
     select_autoescape,
 )
 
-from core.llm import LLM, LLMConfig, LLMRequestFailedError
-from core.llm.memory_compressor import _extract_message_text, _get_message_tokens
-from core.llm.utils import clean_content
+from core.runtime.llm import LLM, LLMConfig, LLMRequestFailedError
+from core.runtime.llm.memory_compressor import _extract_message_text, _get_message_tokens
+from core.runtime.llm.utils import clean_content
 from core.sandbox import SandboxInitializationError
 from core.tools import process_tool_invocations
-from core.utils.resource_paths import get_specter_resource_path
+from core.common.utils.resource_paths import get_specter_resource_path
 
 from .state import AgentState
 
@@ -57,6 +58,7 @@ class BaseAgent(metaclass=AgentMeta):
         self.config = config
 
         self.local_sources = config.get("local_sources", [])
+        self.non_interactive = config.get("non_interactive", False)
 
         if "max_iterations" in config:
             self.max_iterations = config["max_iterations"]
@@ -65,16 +67,23 @@ class BaseAgent(metaclass=AgentMeta):
         self.llm_config = config.get("llm_config", self.default_llm_config)
         if self.llm_config is None:
             raise ValueError("llm_config is required but not provided")
-
-        self.state = AgentState(
-            agent_name="Root Agent",
-            max_iterations=self.max_iterations,
-        )
+        state_from_config = config.get("state")
+        if state_from_config is not None:
+            self.state = state_from_config
+        else:
+            self.state = AgentState(
+                agent_name="Root Agent",
+                max_iterations=self.max_iterations,
+            )
 
         self.llm = LLM(self.llm_config, agent_name=self.agent_name)
 
-        self._current_task: Any | None = None
+        with contextlib.suppress(Exception):
+            self.llm.set_agent_identity(self.state.agent_name, self.state.agent_id)
+        self._current_task: asyncio.Task[Any] | None = None
         self._force_stop = False
+
+        from core.observability.telemetry.tracer import get_global_tracer
 
         tracer = get_global_tracer()
         if tracer:
@@ -105,39 +114,95 @@ class BaseAgent(metaclass=AgentMeta):
                 )
                 tracer.update_tool_execution(execution_id=exec_id, status="completed", result={})
 
-    def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
+        self._add_to_agents_graph()
+
+    def _add_to_agents_graph(self) -> None:
+        from core.tools.collab.agent_graph import graph_actions as agents_graph_actions
+
+        node = {
+            "id": self.state.agent_id,
+            "name": self.state.agent_name,
+            "task": self.state.task,
+            "status": "running",
+            "parent_id": self.state.parent_id,
+            "created_at": self.state.start_time,
+            "finished_at": None,
+            "result": None,
+            "llm_config": self.llm_config_name,
+            "agent_type": self.__class__.__name__,
+            "state": self.state.model_dump(),
+        }
+        agents_graph_actions._agent_graph["nodes"][self.state.agent_id] = node
+
+        agents_graph_actions._agent_instances[self.state.agent_id] = self
+        agents_graph_actions._agent_states[self.state.agent_id] = self.state
+
+        logger.info(
+            "事件=agent_graph_register 说明=代理注册到图结构 字段=agent_id=%s,parent_id=%s,name=%s,agent_type=%s",
+            self.state.agent_id,
+            self.state.parent_id,
+            self.state.agent_name,
+            self.__class__.__name__,
+        )
+
+        if self.state.parent_id:
+            agents_graph_actions._agent_graph["edges"].append(
+                {"from": self.state.parent_id, "to": self.state.agent_id, "type": "delegation"}
+            )
+            logger.info(
+                "事件=agent_graph_edge 说明=建立父子调度关系 字段=from=%s,to=%s,type=delegation",
+                self.state.parent_id,
+                self.state.agent_id,
+            )
+
+        if self.state.agent_id not in agents_graph_actions._agent_messages:
+            agents_graph_actions._agent_messages[self.state.agent_id] = []
+
+        if self.state.parent_id is None and agents_graph_actions._root_agent_id is None:
+            agents_graph_actions._root_agent_id = self.state.agent_id
+
+    async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
+        from core.observability.telemetry.tracer import get_global_tracer
+
         tracer = get_global_tracer()
 
         try:
-            self._initialize_sandbox_and_state(task)
+            await self._initialize_sandbox_and_state(task)
         except SandboxInitializationError as e:
             return self._handle_sandbox_error(e, tracer)
 
         while True:
             if self._force_stop:
                 self._force_stop = False
-                self._enter_waiting_state(tracer, was_cancelled=True)
+                await self._enter_waiting_state(tracer, was_cancelled=True)
                 continue
 
+            self._check_agent_messages(self.state)
+
             if self.state.is_waiting_for_input():
-                self._wait_for_input()
+                await self._wait_for_input()
                 continue
 
             if self.state.should_stop():
-                return self.state.final_result or {}
-
-            if self.state.llm_failed:
-                self._wait_for_input()
+                if self.non_interactive:
+                    return self.state.final_result or {}
+                await self._enter_waiting_state(tracer)
                 continue
 
-            # 迭代+1
-            self.state.increment_iteration()
-            logger.info(
-                "事件=agent_loop 说明=进入第%d轮迭代",
-                self.state.iteration,
-            )
+            if self.state.llm_failed:
+                await self._wait_for_input()
+                continue
 
-            # 迭代次数将要用尽，添加警告信息到message中
+            self.state.increment_iteration()
+            if self.state.parent_id is None:
+                logger.info("事件=agent_loop 说明=主agent进入第%d轮迭代", self.state.iteration)
+            else:
+                logger.info(
+                    "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s",
+                    self.state.iteration,
+                    self.state.agent_name,
+                )
+
             if (
                 self.state.is_approaching_max_iterations()
                 and not self.state.max_iterations_warning_sent
@@ -166,12 +231,44 @@ class BaseAgent(metaclass=AgentMeta):
                 self.state.add_message("user", final_warning_msg)
 
             try:
-                should_finish = self._process_iteration(tracer)
+                iteration_task = asyncio.create_task(self._process_iteration(tracer))
+                self._current_task = iteration_task
+                wait_start = time.time()
+                heartbeat_s = 20
+                while not iteration_task.done():
+                    try:
+                        await asyncio.wait_for(asyncio.shield(iteration_task), timeout=heartbeat_s)
+                    except TimeoutError:
+                        elapsed = int(time.time() - wait_start)
+                        logger.info(
+                            "事件=agent_iteration_wait 说明=等待本轮执行结果 字段=iteration=%s,elapsed_s=%s",
+                            self.state.iteration,
+                            elapsed,
+                        )
+                should_finish = await iteration_task
+                self._current_task = None
+
                 if should_finish:
-                    self.state.set_completed({"success": True})
-                    if tracer:
-                        tracer.update_agent_status(self.state.agent_id, "completed")
-                    return self.state.final_result or {}
+                    if self.non_interactive:
+                        self.state.set_completed({"success": True})
+                        if tracer:
+                            tracer.update_agent_status(self.state.agent_id, "completed")
+                        return self.state.final_result or {}
+                    await self._enter_waiting_state(tracer, task_completed=True)
+                    continue
+
+            except asyncio.CancelledError:
+                self._current_task = None
+                if tracer:
+                    partial_content = tracer.finalize_streaming_as_interrupted(self.state.agent_id)
+                    if partial_content and partial_content.strip():
+                        self.state.add_message(
+                            "assistant", f"{partial_content}\n\n[ABORTED BY USER]"
+                        )
+                if self.non_interactive:
+                    raise
+                await self._enter_waiting_state(tracer, error_occurred=False, was_cancelled=True)
+                continue
 
             except LLMRequestFailedError as e:
                 result = self._handle_llm_error(e, tracer)
@@ -180,27 +277,42 @@ class BaseAgent(metaclass=AgentMeta):
                 continue
 
             except (RuntimeError, ValueError, TypeError) as e:
-                if not self._handle_iteration_error(e, tracer):
-                    self.state.set_completed({"success": False, "error": str(e)})
-                    if tracer:
-                        tracer.update_agent_status(self.state.agent_id, "failed")
-                    raise
+                if not await self._handle_iteration_error(e, tracer):
+                    if self.non_interactive:
+                        self.state.set_completed({"success": False, "error": str(e)})
+                        if tracer:
+                            tracer.update_agent_status(self.state.agent_id, "failed")
+                        raise
+                    await self._enter_waiting_state(tracer, error_occurred=True)
+                    continue
 
-    def _wait_for_input(self) -> None:
+    async def _wait_for_input(self) -> None:
         if self._force_stop:
             return
 
         if self.state.has_waiting_timeout():
             self.state.resume_from_waiting()
             self.state.add_message("user", "Waiting timeout reached. Resuming execution.")
+
+            from core.observability.telemetry.tracer import get_global_tracer
+
             tracer = get_global_tracer()
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "running")
+
+            try:
+                from core.tools.collab.agent_graph.graph_actions import _agent_graph
+
+                if self.state.agent_id in _agent_graph["nodes"]:
+                    _agent_graph["nodes"][self.state.agent_id]["status"] = "running"
+            except (ImportError, KeyError):
+                pass
+
             return
 
-        time.sleep(0.5)
+        await asyncio.sleep(0.5)
 
-    def _enter_waiting_state(
+    async def _enter_waiting_state(
         self,
         tracer: Optional["Tracer"],
         task_completed: bool = False,
@@ -238,13 +350,16 @@ class BaseAgent(metaclass=AgentMeta):
                 "Execution paused. I'm now waiting for new instructions or any updates.",
             )
 
-    def _initialize_sandbox_and_state(self, task: str) -> None:
-        if self.state.sandbox_id is None:
+    async def _initialize_sandbox_and_state(self, task: str) -> None:
+        import os
+
+        sandbox_mode = os.getenv("SPECTER_SANDBOX_MODE", "false").lower() == "true"
+        if not sandbox_mode and self.state.sandbox_id is None:
             from core.sandbox import get_runtime
 
             try:
                 runtime = get_runtime()
-                sandbox_info = runtime.create_sandbox(
+                sandbox_info = await runtime.create_sandbox(
                     self.state.agent_id, self.state.sandbox_token, self.local_sources
                 )
                 self.state.sandbox_id = sandbox_info["workspace_id"]
@@ -253,7 +368,18 @@ class BaseAgent(metaclass=AgentMeta):
 
                 if "agent_id" in sandbox_info:
                     self.state.sandbox_info["agent_id"] = sandbox_info["agent_id"]
+
+                caido_port = sandbox_info.get("caido_port")
+                if caido_port:
+                    from core.observability.telemetry.tracer import get_global_tracer
+
+                    tracer = get_global_tracer()
+                    if tracer:
+                        tracer.caido_url = f"localhost:{caido_port}"
             except Exception as e:
+                from core.observability.telemetry import posthog
+
+                posthog.error("sandbox_init_error", str(e))
                 raise
 
         if not self.state.task:
@@ -261,7 +387,7 @@ class BaseAgent(metaclass=AgentMeta):
 
         self.state.add_message("user", task)
 
-    def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
+    async def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
         self.llm.set_iteration(self.state.iteration)
         history = self.state.get_conversation_history()
         prev_count_raw = self.state.context.get("log_prev_message_count", 0)
@@ -272,10 +398,9 @@ class BaseAgent(metaclass=AgentMeta):
         if prev_count < 0 or prev_count > len(history):
             prev_count = 0
         self.llm.set_log_delta_messages(list(history[prev_count:]))
-        response = self.llm.generate(history)
-        final_response = response
-        if tracer and response.content:
-            tracer.update_streaming_content(self.state.agent_id, response.content)
+        final_response = self.llm.generate(history)
+        if tracer and final_response.content:
+            tracer.update_streaming_content(self.state.agent_id, final_response.content)
 
         if final_response is None:
             return False
@@ -290,7 +415,7 @@ class BaseAgent(metaclass=AgentMeta):
                 "from user or other agents\n"
                 "- Use agent_finish if you are a sub-agent "
                 "and your task is complete\n"
-                "- Use finish_actions.finish_scan if you are the root/main agent "
+                "- Use finish_scan if you are the root/main agent "
                 "and the scan is complete"
             )
             self.state.add_message("user", corrective_message)
@@ -314,6 +439,7 @@ class BaseAgent(metaclass=AgentMeta):
             if hasattr(final_response, "tool_invocations") and final_response.tool_invocations
             else []
         )
+
         tool_entries: list[tuple[str, Any]] = []
         for action in actions:
             if isinstance(action, dict):
@@ -347,7 +473,7 @@ class BaseAgent(metaclass=AgentMeta):
         else:
             logger.info("事件=tool_calls 说明=本轮无工具调用")
         if actions:
-            should_finish = self._execute_actions(actions, tracer)
+            should_finish = await self._execute_actions(actions, tracer)
             self._log_new_message_summary()
             return should_finish
 
@@ -383,26 +509,149 @@ class BaseAgent(metaclass=AgentMeta):
         lines.append(f"    total_tokens: {total_tokens}")
         logger.info("\n".join(lines))
 
-    def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> bool:
+    async def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> bool:
         """Execute actions and return True if agent should finish."""
         for action in actions:
             self.state.add_action(action)
 
         conversation_history = self.state.get_conversation_history()
+        old_len = len(conversation_history)
 
-        should_agent_finish = process_tool_invocations(
-            actions, conversation_history, self.state
+        tool_task = asyncio.create_task(
+            process_tool_invocations(actions, conversation_history, self.state)
         )
+        self._current_task = tool_task
+
+        try:
+            wait_start = time.time()
+            heartbeat_s = 20
+            while not tool_task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(tool_task), timeout=heartbeat_s)
+                except TimeoutError:
+                    elapsed = int(time.time() - wait_start)
+                    logger.info(
+                        "事件=tool_wait 说明=等待工具执行完成 字段=iteration=%s,elapsed_s=%s",
+                        self.state.iteration,
+                        elapsed,
+                    )
+            should_agent_finish = await tool_task
+            self._current_task = None
+        except asyncio.CancelledError:
+            self._current_task = None
+            self.state.add_error("Tool execution cancelled by user")
+            raise
 
         self.state.messages = conversation_history
+        new_items = self.state.messages[old_len:]
+        if new_items:
+            logger.info("事件=conversation_append 说明=本轮新增消息摘要")
+            for msg in new_items:
+                content_text = msg.get("content", "")
+                if isinstance(content_text, list):
+                    content_text = str(content_text)
+                if content_text is None:
+                    content_text = ""
+                logger.info(
+                    "    messages:\n      - role: %s, chars: %s",
+                    msg.get("role", "unknown"),
+                    len(str(content_text)),
+                )
 
         if should_agent_finish:
             self.state.set_completed({"success": True})
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "completed")
+            if self.non_interactive and self.state.parent_id is None:
+                return True
             return True
 
         return False
+
+    def _check_agent_messages(self, state: AgentState) -> None:  # noqa: PLR0912
+        try:
+            from core.tools.collab.agent_graph.graph_actions import _agent_graph, _agent_messages
+
+            agent_id = state.agent_id
+            if not agent_id or agent_id not in _agent_messages:
+                return
+
+            messages = _agent_messages[agent_id]
+            if messages:
+                has_new_messages = False
+                for message in messages:
+                    if not message.get("read", False):
+                        sender_id = message.get("from")
+
+                        if state.is_waiting_for_input():
+                            if state.llm_failed:
+                                if sender_id == "user":
+                                    state.resume_from_waiting()
+                                    has_new_messages = True
+
+                                    from core.observability.telemetry.tracer import get_global_tracer
+
+                                    tracer = get_global_tracer()
+                                    if tracer:
+                                        tracer.update_agent_status(state.agent_id, "running")
+                            else:
+                                state.resume_from_waiting()
+                                has_new_messages = True
+
+                                from core.observability.telemetry.tracer import get_global_tracer
+
+                                tracer = get_global_tracer()
+                                if tracer:
+                                    tracer.update_agent_status(state.agent_id, "running")
+
+                        if sender_id == "user":
+                            sender_name = "User"
+                            state.add_message("user", message.get("content", ""))
+                        else:
+                            if sender_id and sender_id in _agent_graph.get("nodes", {}):
+                                sender_name = _agent_graph["nodes"][sender_id]["name"]
+
+                            message_content = f"""<inter_agent_message>
+    <delivery_notice>
+        <important>You have received a message from another agent. You should acknowledge
+        this message and respond appropriately based on its content. However, DO NOT echo
+        back or repeat the entire message structure in your response. Simply process the
+        content and respond naturally as/if needed.</important>
+    </delivery_notice>
+    <sender>
+        <agent_name>{sender_name}</agent_name>
+        <agent_id>{sender_id}</agent_id>
+    </sender>
+    <message_metadata>
+        <type>{message.get("message_type", "information")}</type>
+        <priority>{message.get("priority", "normal")}</priority>
+        <timestamp>{message.get("timestamp", "")}</timestamp>
+    </message_metadata>
+    <content>
+{message.get("content", "")}
+    </content>
+    <delivery_info>
+        <note>This message was delivered during your task execution.
+        Please acknowledge and respond if needed.</note>
+    </delivery_info>
+</inter_agent_message>"""
+                            state.add_message("user", message_content.strip())
+
+                        message["read"] = True
+
+                if has_new_messages and not state.is_waiting_for_input():
+                    from core.observability.telemetry.tracer import get_global_tracer
+
+                    tracer = get_global_tracer()
+                    if tracer:
+                        tracer.update_agent_status(agent_id, "running")
+
+        except (AttributeError, KeyError, TypeError) as e:
+            import logging
+
+            logger = logging.getLogger(__name__)
+            logger.warning(f"Error checking agent messages: {e}")
+            return
 
     def _handle_sandbox_error(
         self,
@@ -412,9 +661,23 @@ class BaseAgent(metaclass=AgentMeta):
         error_msg = str(error.message)
         error_details = error.details
         self.state.add_error(error_msg)
-        self.state.set_completed({"success": False, "error": error_msg})
+
+        if self.non_interactive:
+            self.state.set_completed({"success": False, "error": error_msg})
+            if tracer:
+                tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
+                if error_details:
+                    exec_id = tracer.log_tool_execution_start(
+                        self.state.agent_id,
+                        "sandbox_error_details",
+                        {"error": error_msg, "details": error_details},
+                    )
+                    tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
+            return {"success": False, "error": error_msg, "details": error_details}
+
+        self.state.enter_waiting_state()
         if tracer:
-            tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
+            tracer.update_agent_status(self.state.agent_id, "sandbox_failed", error_msg)
             if error_details:
                 exec_id = tracer.log_tool_execution_start(
                     self.state.agent_id,
@@ -422,6 +685,7 @@ class BaseAgent(metaclass=AgentMeta):
                     {"error": error_msg, "details": error_details},
                 )
                 tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
+
         return {"success": False, "error": error_msg, "details": error_details}
 
     def _handle_llm_error(
@@ -432,9 +696,23 @@ class BaseAgent(metaclass=AgentMeta):
         error_msg = str(error)
         error_details = getattr(error, "details", None)
         self.state.add_error(error_msg)
-        self.state.set_completed({"success": False, "error": error_msg})
+
+        if self.non_interactive:
+            self.state.set_completed({"success": False, "error": error_msg})
+            if tracer:
+                tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
+                if error_details:
+                    exec_id = tracer.log_tool_execution_start(
+                        self.state.agent_id,
+                        "llm_error_details",
+                        {"error": error_msg, "details": error_details},
+                    )
+                    tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
+            return {"success": False, "error": error_msg}
+
+        self.state.enter_waiting_state(llm_failed=True)
         if tracer:
-            tracer.update_agent_status(self.state.agent_id, "failed", error_msg)
+            tracer.update_agent_status(self.state.agent_id, "llm_failed", error_msg)
             if error_details:
                 exec_id = tracer.log_tool_execution_start(
                     self.state.agent_id,
@@ -442,19 +720,16 @@ class BaseAgent(metaclass=AgentMeta):
                     {"error": error_msg, "details": error_details},
                 )
                 tracer.update_tool_execution(exec_id, "failed", {"details": error_details})
-        return {"success": False, "error": error_msg}
 
-    def _handle_iteration_error(
+        return None
+
+    async def _handle_iteration_error(
         self,
-        error: RuntimeError | ValueError | TypeError,
+        error: RuntimeError | ValueError | TypeError | asyncio.CancelledError,
         tracer: Optional["Tracer"],
     ) -> bool:
         error_msg = f"Error in iteration {self.state.iteration}: {error!s}"
-        logger.exception(
-            "事件=iteration_error 说明=迭代异常 字段=iteration=%d,error=%s",
-            self.state.iteration,
-            error,
-        )
+        logger.exception(error_msg)
         self.state.add_error(error_msg)
         if tracer:
             tracer.update_agent_status(self.state.agent_id, "error")
@@ -462,4 +737,10 @@ class BaseAgent(metaclass=AgentMeta):
 
     def cancel_current_execution(self) -> None:
         self._force_stop = True
+        if self._current_task and not self._current_task.done():
+            try:
+                loop = self._current_task.get_loop()
+                loop.call_soon_threadsafe(self._current_task.cancel)
+            except RuntimeError:
+                self._current_task.cancel()
         self._current_task = None

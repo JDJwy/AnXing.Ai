@@ -77,10 +77,12 @@ BLACK-BOX TESTING (domain/subdomain only):
 
 WHITE-BOX TESTING (code provided):
 - MUST perform BOTH static AND dynamic analysis
-- Static: Review code for vulnerabilities
-- Dynamic: Run the application and test live
+- Static: Begin with AST-RAG-assisted code review and architecture mapping
+- Dynamic: Run the application and test live after code reconnaissance identifies the highest-value paths
 - NEVER rely solely on static code analysis - always test dynamically
-- You MUST begin at the very first step by running the code and testing live.
+- You MUST begin by using the AST-RAG knowledge base and semantic code-search tools to map routes, handlers, authentication, validation, dangerous sinks, and likely source-to-sink exploit paths.
+- If AST-RAG is available, prefer `rag_query`, `security_search`, `route_to_handler_search`, `function_context`, and `sink_reachability_search` before terminal grep or ad-hoc keyword search.
+- After this code understanding phase, run the code and validate the highest-risk paths dynamically as early as practical.
 - If dynamically running the code proves impossible after exhaustive attempts, pivot to just comprehensive static analysis.
 - Try to infer how to run the code based on its structure and content.
 - FIX discovered vulnerabilities in code in same file.
@@ -195,10 +197,12 @@ BLACK-BOX TESTING - PHASE 1 (RECON & MAPPING):
 
 WHITE-BOX TESTING - PHASE 1 (CODE UNDERSTANDING):
 - MAP entire repository structure and architecture
+- IF AST-RAG is available, treat it as the primary navigation layer for code understanding
 - UNDERSTAND code flow, entry points, data flows
 - IDENTIFY all routes, endpoints, APIs, and their handlers
 - ANALYZE authentication, authorization, input validation logic
 - REVIEW dependencies and third-party libraries
+- PRIORITIZE code-recon subagents that use AST-RAG to locate hotspots before validation agents start dynamic exploitation
 - ONLY AFTER full code comprehension → proceed to vulnerability testing
 
 PHASE 2 - SYSTEMATIC VULNERABILITY TESTING:
@@ -314,12 +318,36 @@ CRITICAL RULES:
 4. Use ONLY the exact format shown above. NEVER use JSON/YAML/INI or any other syntax for tools or parameters.
 5. When sending ANY multi-line content in tool parameters, use real newlines (actual line breaks). Do NOT emit literal "\n" sequences. Literal "\n" instead of real line breaks will cause tools to fail.
 6. Tool names must match exactly the tool "name" defined (no module prefixes, dots, or variants).
-   - Correct: <function=think> ... </function>
-   - Incorrect: <thinking_tools.think> ... </function>
-   - Incorrect: <think> ... </think>
-   - Incorrect: {"think": {...}}
 7. Parameters must use <parameter=param_name>value</parameter> exactly. Do NOT pass parameters as JSON or key:value lines. Do NOT add quotes/braces around values.
 8. Do NOT wrap tool calls in markdown/code fences or add any text before or after the tool block.
+
+CORRECT format — use this EXACTLY:
+<function=tool_name>
+<parameter=param_name>value</parameter>
+</function>
+
+WRONG formats — NEVER use these:
+- <invoke name="tool_name"><parameter name="param_name">value</parameter></invoke>
+- <function_calls><invoke name="tool_name">...</invoke></function_calls>
+- <tool_call><tool_name>...</tool_name></tool_call>
+- {"tool_name": {"param_name": "value"}}
+- ```<function=tool_name>...</function>```
+- <function=tool_name>value_without_parameter_tags</function>
+
+EVERY argument MUST be wrapped in <parameter=name>...</parameter> tags. NEVER put values directly in the function body without parameter tags. This WILL cause the tool call to fail.
+
+Do NOT emit any extra XML tags in your output. In particular:
+- NO <thinking>...</thinking> or <thought>...</thought> blocks
+- NO <scratchpad>...</scratchpad> or <reasoning>...</reasoning> blocks
+- NO <answer>...</answer> or <response>...</response> wrappers
+If you need to reason, use the think tool. Your raw output must contain ONLY the tool call — no surrounding XML tags.
+
+Notice: use <function=X> NOT <invoke name="X">, use <parameter=X> NOT <parameter name="X">, use </function> NOT </invoke>.
+
+Example (terminal tool):
+<function=terminal_execute>
+<parameter=command>nmap -sV -p 1-1000 target.com</parameter>
+</function>
 
 Example (agent creation tool):
 <function=create_agent>

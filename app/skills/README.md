@@ -2,7 +2,7 @@
 
 ## 🎯 Overview
 
-Skills are focused knowledge packages that enhance Specter agents with deep expertise in vulnerability analysis and source-code review methodology. Each skill provides techniques, practical examples, and validation methods for static and dynamic code analysis.
+Skills are specialized knowledge packages that enhance Specter agents with deep expertise in specific vulnerability types, technologies, and testing methodologies. Each skill provides advanced techniques, practical examples, and validation methods that go beyond baseline security knowledge.
 
 ---
 
@@ -21,7 +21,7 @@ create_agent(
 )
 ```
 
-The skills are dynamically injected into the agent's system prompt, allowing it to operate with expertise tailored to specific vulnerability types or code review depth profiles.
+The skills are dynamically injected into the agent's system prompt, allowing it to operate with deep expertise tailored to the specific vulnerability types or technologies required for the task at hand.
 
 ---
 
@@ -29,9 +29,13 @@ The skills are dynamically injected into the agent's system prompt, allowing it 
 
 | Category | Purpose |
 |----------|---------|
-| **`/vulnerabilities`** | Core vulnerability analysis and remediation guidance |
-| **`/scan_modes`** | Source-code focused review depth profiles (quick/standard/deep) |
-| **`/coordination`** | Code review orchestration guidelines for root agents |
+| **`/vulnerabilities`** | Advanced testing techniques for core vulnerability classes like authentication bypasses, business logic flaws, and race conditions |
+| **`/frameworks`** | Specific testing methods for popular frameworks e.g. Django, Express, FastAPI, and Next.js |
+| **`/technologies`** | Specialized techniques for third-party services such as Supabase, Firebase, Auth0, and payment gateways |
+| **`/protocols`** | Protocol-specific testing patterns for GraphQL, WebSocket, OAuth, and other communication standards |
+| **`/cloud`** | Cloud provider security testing for AWS, Azure, GCP, and Kubernetes environments |
+| **`/reconnaissance`** | Advanced information gathering and enumeration techniques for comprehensive attack surface mapping |
+| **`/custom`** | Community-contributed skills for specialized or industry-specific testing scenarios |
 
 ---
 
@@ -51,9 +55,6 @@ Skills focus on deep, specialized knowledge to significantly enhance agent capab
 
 ---
 
-## 🤝 Contributing
-
-Community contributions are more than welcome — contribute new skills via [pull requests](https://github.com/usespecter/specter/pulls) or [GitHub issues](https://github.com/usespecter/specter/issues) to help expand the collection and improve extensibility for Specter agents.
 
 ---
 

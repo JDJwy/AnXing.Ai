@@ -1,10 +1,11 @@
 import contextlib
+import os
 import secrets
 import socket
 import time
 from pathlib import Path
 from typing import cast
-from core.telemetry.tracer import get_global_tracer
+
 import docker
 import httpx
 from docker.errors import DockerException, ImageNotFound, NotFound
@@ -13,7 +14,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
 from app.config import Config
-from core.utils.logging import get_logger
+from core.common.utils.logging import get_logger
 
 from . import SandboxInitializationError
 from .runtime import AbstractRuntime, SandboxInfo
@@ -22,6 +23,7 @@ from .runtime import AbstractRuntime, SandboxInfo
 HOST_GATEWAY_HOSTNAME = "host.docker.internal"
 DOCKER_TIMEOUT = 60
 CONTAINER_TOOL_SERVER_PORT = 48081
+CONTAINER_CAIDO_PORT = 48080
 logger = get_logger(__name__)
 
 
@@ -38,6 +40,16 @@ class DockerRuntime(AbstractRuntime):
         self._scan_container: Container | None = None
         self._tool_server_port: int | None = None
         self._tool_server_token: str | None = None
+        self._caido_port: int | None = None
+
+    @staticmethod
+    def _preserve_container_enabled() -> bool:
+        return (Config.get("specter_preserve_sandbox_container") or "true").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
 
     def _find_available_port(self) -> int:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -46,6 +58,8 @@ class DockerRuntime(AbstractRuntime):
 
     def _get_scan_id(self, agent_id: str) -> str:
         try:
+            from core.observability.telemetry.tracer import get_global_tracer
+
             tracer = get_global_tracer()
             if tracer and tracer.scan_config:
                 return str(tracer.scan_config.get("scan_id", "default-scan"))
@@ -77,19 +91,23 @@ class DockerRuntime(AbstractRuntime):
         if port_bindings.get(port_key):
             self._tool_server_port = int(port_bindings[port_key][0]["HostPort"])
 
+        caido_port_key = f"{CONTAINER_CAIDO_PORT}/tcp"
+        if port_bindings.get(caido_port_key):
+            self._caido_port = int(port_bindings[caido_port_key][0]["HostPort"])
+
     def _wait_for_tool_server(self, max_retries: int = 30, timeout: int = 5) -> None:
         host = self._resolve_docker_host()
-        start_time = time.time()
         health_url = f"http://{host}:{self._tool_server_port}/health"
+        start_time = time.time()
         logger.info(
             "事件=tool_server_wait 说明=等待工具服务健康检查 字段=health_url=%s,retries=%s,timeout=%s",
             health_url,
             max_retries,
             timeout,
         )
+
         time.sleep(5)
 
-        last_error: Exception | None = None
         for attempt in range(max_retries):
             try:
                 with httpx.Client(trust_env=False, timeout=timeout) as client:
@@ -103,17 +121,16 @@ class DockerRuntime(AbstractRuntime):
                                 elapsed_s,
                             )
                             return
-            except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError) as e:
-                last_error = e
+            except (httpx.ConnectError, httpx.TimeoutException, httpx.RequestError):
+                pass
 
             if (attempt + 1) % 4 == 0:
                 elapsed_s = int(time.time() - start_time)
                 logger.info(
-                    "事件=tool_server_wait_progress 说明=健康检查中 字段=attempt=%s/%s,elapsed_s=%s,last_error=%s",
+                    "事件=tool_server_wait_progress 说明=健康检查中 字段=attempt=%s/%s,elapsed_s=%s",
                     attempt + 1,
                     max_retries,
                     elapsed_s,
-                    type(last_error).__name__ if last_error else "",
                 )
 
             time.sleep(min(2**attempt * 0.5, 5))
@@ -128,11 +145,7 @@ class DockerRuntime(AbstractRuntime):
         image_name = Config.get("specter_image")
         if not image_name:
             raise ValueError("SPECTER_IMAGE must be configured")
-        logger.debug(
-            "事件=container_prepare 说明=校验镜像存在 字段=image=%s,container_name=%s",
-            image_name,
-            container_name,
-        )
+
         self._verify_image_available(image_name)
 
         last_error: Exception | None = None
@@ -146,23 +159,26 @@ class DockerRuntime(AbstractRuntime):
                     time.sleep(1)
 
                 self._tool_server_port = self._find_available_port()
+                self._caido_port = self._find_available_port()
                 self._tool_server_token = secrets.token_urlsafe(32)
                 execution_timeout = Config.get("specter_sandbox_execution_timeout") or "120"
-                logger.debug(
-                    "事件=container_create 说明=启动容器 字段=container_name=%s,image=%s,port=%s,timeout=%s,attempt=%s",
+                logger.info(
+                    "事件=container_create 说明=启动容器 字段=container_name=%s,image=%s,attempt=%s",
                     container_name,
                     image_name,
-                    self._tool_server_port,
-                    execution_timeout,
                     attempt + 1,
                 )
+
                 container = self.client.containers.run(
                     image_name,
                     command="sleep infinity",
                     detach=True,
                     name=container_name,
                     hostname=container_name,
-                    ports={f"{CONTAINER_TOOL_SERVER_PORT}/tcp": self._tool_server_port},
+                    ports={
+                        f"{CONTAINER_TOOL_SERVER_PORT}/tcp": self._tool_server_port,
+                        f"{CONTAINER_CAIDO_PORT}/tcp": self._caido_port,
+                    },
                     cap_add=["NET_ADMIN", "NET_RAW"],
                     labels={"specter-scan-id": scan_id},
                     environment={
@@ -175,18 +191,21 @@ class DockerRuntime(AbstractRuntime):
                     extra_hosts={HOST_GATEWAY_HOSTNAME: "host-gateway"},
                     tty=True,
                 )
+
+                self._scan_container = container
                 logger.info(
                     "事件=container_created 说明=容器创建成功 字段=container_id=%s,container_name=%s",
                     container.id,
                     container_name,
                 )
-                self._scan_container = container
                 self._wait_for_tool_server()
+
             except (DockerException, RequestsConnectionError, RequestsTimeout) as e:
                 last_error = e
                 if attempt < max_retries:
                     self._tool_server_port = None
                     self._tool_server_token = None
+                    self._caido_port = None
                     time.sleep(2**attempt)
             else:
                 return container
@@ -204,14 +223,11 @@ class DockerRuntime(AbstractRuntime):
                 self._scan_container.reload()
                 if self._scan_container.status == "running":
                     return self._scan_container
-            except NotFound as e:
-                logger.debug(
-                    "事件=container_reload 说明=容器不存在，准备重建 字段=error=%s",
-                    e,
-                )
+            except NotFound:
                 self._scan_container = None
                 self._tool_server_port = None
                 self._tool_server_token = None
+                self._caido_port = None
 
         try:
             container = self.client.containers.get(container_name)
@@ -241,12 +257,9 @@ class DockerRuntime(AbstractRuntime):
                 self._scan_container = container
                 self._recover_container_state(container)
                 return container
-        except DockerException as e:
-            logger.debug(
-                "事件=container_lookup 说明=容器列表失败 字段=error=%s",
-                e,
-            )
+        except DockerException:
             pass
+
         logger.info(
             "事件=container_create_needed 说明=未发现可用容器，准备创建 字段=container_name=%s",
             container_name,
@@ -281,7 +294,7 @@ class DockerRuntime(AbstractRuntime):
         except (OSError, DockerException):
             pass
 
-    def create_sandbox(
+    async def create_sandbox(
         self,
         agent_id: str,
         existing_token: str | None = None,
@@ -294,6 +307,7 @@ class DockerRuntime(AbstractRuntime):
             agent_id,
         )
         container = self._get_or_create_container(scan_id)
+
         source_copied_key = f"_source_copied_{scan_id}"
         if local_sources and not hasattr(self, source_copied_key):
             for index, source in enumerate(local_sources, start=1):
@@ -303,6 +317,12 @@ class DockerRuntime(AbstractRuntime):
                 target_name = (
                     source.get("workspace_subdir") or Path(source_path).name or f"target_{index}"
                 )
+                logger.info(
+                    "事件=sandbox_copy_source 说明=复制本地目录到沙箱 字段=index=%s,source=%s,target=%s",
+                    index,
+                    source_path,
+                    target_name,
+                )
                 self._copy_local_directory_to_container(container, source_path, target_name)
             setattr(self, source_copied_key, True)
 
@@ -310,26 +330,43 @@ class DockerRuntime(AbstractRuntime):
             raise RuntimeError("Docker container ID is unexpectedly None")
 
         token = existing_token or self._tool_server_token
-        if self._tool_server_port is None or token is None:
+        if self._tool_server_port is None or self._caido_port is None or token is None:
             raise RuntimeError("Tool server not initialized")
 
         host = self._resolve_docker_host()
         api_url = f"http://{host}:{self._tool_server_port}"
+
+        await self._register_agent(api_url, agent_id, token)
         logger.info(
             "事件=sandbox_ready 说明=沙箱就绪 字段=workspace_id=%s,api_url=%s,tool_server_port=%s",
             container.id,
             api_url,
             self._tool_server_port,
         )
+
         return {
             "workspace_id": container.id,
             "api_url": api_url,
             "auth_token": token,
             "tool_server_port": self._tool_server_port,
+            "caido_port": self._caido_port,
             "agent_id": agent_id,
         }
 
-    def get_sandbox_url(self, container_id: str, port: int) -> str:
+    async def _register_agent(self, api_url: str, agent_id: str, token: str) -> None:
+        try:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                response = await client.post(
+                    f"{api_url}/register_agent",
+                    params={"agent_id": agent_id},
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=30,
+                )
+                response.raise_for_status()
+        except httpx.RequestError:
+            pass
+
+    async def get_sandbox_url(self, container_id: str, port: int) -> str:
         try:
             self.client.containers.get(container_id)
             return f"http://{self._resolve_docker_host()}:{port}"
@@ -337,7 +374,7 @@ class DockerRuntime(AbstractRuntime):
             raise ValueError(f"Container {container_id} not found.") from None
 
     def _resolve_docker_host(self) -> str:
-        docker_host = Config.get("docker_host") or ""
+        docker_host = os.getenv("DOCKER_HOST", "")
         if docker_host:
             from urllib.parse import urlparse
 
@@ -346,7 +383,26 @@ class DockerRuntime(AbstractRuntime):
                 return parsed.hostname
         return "127.0.0.1"
 
-    def destroy_sandbox(self, container_id: str) -> None:
+    async def destroy_sandbox(self, container_id: str) -> None:
+        if self._preserve_container_enabled():
+            container_name = None
+            scan_label = None
+            with contextlib.suppress(NotFound, DockerException):
+                container = self.client.containers.get(container_id)
+                container_name = container.name
+                scan_label = container.labels.get("specter-scan-id")
+            logger.info(
+                "事件=sandbox_preserved 说明=任务结束后保留沙箱容器 字段=container_id=%s,container_name=%s,scan_id=%s",
+                container_id,
+                container_name,
+                scan_label,
+            )
+            self._scan_container = None
+            self._tool_server_port = None
+            self._tool_server_token = None
+            self._caido_port = None
+            return
+
         try:
             container = self.client.containers.get(container_id)
             container.stop()
@@ -354,17 +410,29 @@ class DockerRuntime(AbstractRuntime):
             self._scan_container = None
             self._tool_server_port = None
             self._tool_server_token = None
+            self._caido_port = None
         except (NotFound, DockerException):
             pass
 
     def cleanup(self) -> None:
         if self._scan_container is not None:
             container_name = self._scan_container.name
+            scan_label = None
+            with contextlib.suppress(Exception):
+                scan_label = self._scan_container.labels.get("specter-scan-id")
             self._scan_container = None
             self._tool_server_port = None
             self._tool_server_token = None
+            self._caido_port = None
 
             if container_name is None:
+                return
+            if self._preserve_container_enabled():
+                logger.info(
+                    "事件=sandbox_cleanup_skip 说明=退出时保留沙箱容器 字段=container_name=%s,scan_id=%s",
+                    container_name,
+                    scan_label,
+                )
                 return
 
             import subprocess

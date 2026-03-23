@@ -8,14 +8,14 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-
-from core.utils.logging import get_logger
-
-logger = get_logger(__name__)
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 import docker
 from docker.errors import DockerException, ImageNotFound
+from rich.console import Console
+from rich.panel import Panel
 from rich.text import Text
 
 
@@ -163,32 +163,34 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("\n")
         text.append(poc_script_code, style="dim")
 
-    code_file = report.get("code_file")
-    if code_file:
+    code_locations = report.get("code_locations")
+    if code_locations:
         text.append("\n\n")
-        text.append("Code File: ", style=field_style)
-        text.append(code_file)
-
-    code_before = report.get("code_before")
-    if code_before:
-        text.append("\n\n")
-        text.append("Code Before", style=field_style)
-        text.append("\n")
-        text.append(code_before, style="dim")
-
-    code_after = report.get("code_after")
-    if code_after:
-        text.append("\n\n")
-        text.append("Code After", style=field_style)
-        text.append("\n")
-        text.append(code_after, style="dim")
-
-    code_diff = report.get("code_diff")
-    if code_diff:
-        text.append("\n\n")
-        text.append("Code Diff", style=field_style)
-        text.append("\n")
-        text.append(code_diff, style="dim")
+        text.append("Code Locations", style=field_style)
+        for i, loc in enumerate(code_locations):
+            text.append("\n\n")
+            text.append(f"  Location {i + 1}: ", style="dim")
+            text.append(loc.get("file", "unknown"), style="bold")
+            start = loc.get("start_line")
+            end = loc.get("end_line")
+            if start is not None:
+                if end and end != start:
+                    text.append(f":{start}-{end}")
+                else:
+                    text.append(f":{start}")
+            if loc.get("label"):
+                text.append(f"\n  {loc['label']}", style="italic dim")
+            if loc.get("snippet"):
+                text.append("\n  ")
+                text.append(loc["snippet"], style="dim")
+            if loc.get("fix_before") or loc.get("fix_after"):
+                text.append("\n  Fix:")
+                if loc.get("fix_before"):
+                    text.append("\n  - ", style="dim")
+                    text.append(loc["fix_before"], style="dim")
+                if loc.get("fix_after"):
+                    text.append("\n  + ", style="dim")
+                    text.append(loc["fix_after"], style="dim")
 
     remediation_steps = report.get("remediation_steps")
     if remediation_steps:
@@ -293,6 +295,110 @@ def build_final_stats_text(tracer: Any) -> Text:
     return stats_text
 
 
+def build_live_stats_text(tracer: Any, agent_config: dict[str, Any] | None = None) -> Text:
+    stats_text = Text()
+    if not tracer:
+        return stats_text
+
+    if agent_config:
+        llm_config = agent_config["llm_config"]
+        model = getattr(llm_config, "model_name", "Unknown")
+        stats_text.append("Model ", style="dim")
+        stats_text.append(model, style="white")
+        stats_text.append("\n")
+
+    vuln_count = len(tracer.vulnerability_reports)
+    tool_count = tracer.get_real_tool_count()
+    agent_count = len(tracer.agents)
+
+    stats_text.append("Vulnerabilities ", style="dim")
+    stats_text.append(f"{vuln_count}", style="white")
+    stats_text.append("\n")
+    if vuln_count > 0:
+        severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+        for report in tracer.vulnerability_reports:
+            severity = report.get("severity", "").lower()
+            if severity in severity_counts:
+                severity_counts[severity] += 1
+
+        severity_parts = []
+        for severity in ["critical", "high", "medium", "low", "info"]:
+            count = severity_counts[severity]
+            if count > 0:
+                severity_color = get_severity_color(severity)
+                severity_text = Text()
+                severity_text.append(f"{severity.upper()}: ", style=severity_color)
+                severity_text.append(str(count), style=f"bold {severity_color}")
+                severity_parts.append(severity_text)
+
+        for i, part in enumerate(severity_parts):
+            stats_text.append(part)
+            if i < len(severity_parts) - 1:
+                stats_text.append(" | ", style="dim white")
+
+        stats_text.append("\n")
+
+    stats_text.append("Agents ", style="dim")
+    stats_text.append(str(agent_count), style="white")
+    stats_text.append("  ·  ", style="dim white")
+    stats_text.append("Tools ", style="dim")
+    stats_text.append(str(tool_count), style="white")
+
+    llm_stats = tracer.get_total_llm_stats()
+    total_stats = llm_stats["total"]
+
+    stats_text.append("\n")
+
+    stats_text.append("Input Tokens ", style="dim")
+    stats_text.append(format_token_count(total_stats["input_tokens"]), style="white")
+
+    stats_text.append("  ·  ", style="dim white")
+    stats_text.append("Cached Tokens ", style="dim")
+    stats_text.append(format_token_count(total_stats["cached_tokens"]), style="white")
+
+    stats_text.append("\n")
+
+    stats_text.append("Output Tokens ", style="dim")
+    stats_text.append(format_token_count(total_stats["output_tokens"]), style="white")
+
+    stats_text.append("  ·  ", style="dim white")
+    stats_text.append("Cost ", style="dim")
+    stats_text.append(f"${total_stats['cost']:.4f}", style="#fbbf24")
+
+    return stats_text
+
+
+def build_tui_stats_text(tracer: Any, agent_config: dict[str, Any] | None = None) -> Text:
+    stats_text = Text()
+    if not tracer:
+        return stats_text
+
+    if agent_config:
+        llm_config = agent_config["llm_config"]
+        model = getattr(llm_config, "model_name", "Unknown")
+        stats_text.append(model, style="white")
+
+    llm_stats = tracer.get_total_llm_stats()
+    total_stats = llm_stats["total"]
+
+    total_tokens = total_stats["input_tokens"] + total_stats["output_tokens"]
+    if total_tokens > 0:
+        stats_text.append("\n")
+        stats_text.append(f"{format_token_count(total_tokens)} tokens", style="white")
+
+    if total_stats["cost"] > 0:
+        stats_text.append(" · ", style="white")
+        stats_text.append(f"${total_stats['cost']:.2f}", style="white")
+
+    caido_url = getattr(tracer, "caido_url", None)
+    if caido_url:
+        stats_text.append("\n")
+        stats_text.append("Caido: ", style="bold white")
+        stats_text.append(caido_url, style="white")
+
+    return stats_text
+
+
 # Name generation utilities
 
 
@@ -347,43 +453,49 @@ def _derive_target_label_for_run_name(targets_info: list[dict[str, Any]] | None)
 def generate_run_name(targets_info: list[dict[str, Any]] | None = None) -> str:
     base_label = _derive_target_label_for_run_name(targets_info)
     slug = _slugify_for_run_name(base_label)
-    """
-    FFmpeg ffmpeg [{'type': 'local_code', 'details': {'target_path': '/home/swift/workstation/github/FFmpeg', 'workspace_subdir': 'FFmpeg'}, 'original': '/home/swift/workstation/github/FFmpeg'}]
-    """
-    logger.debug(
-        "事件=run_name 说明=生成运行名称 字段=base_label=%s,slug=%s",
-        base_label,
-        slug,
-    )
+
     random_suffix = secrets.token_hex(2)
 
     return f"{slug}_{random_suffix}"
 
 
 # Target processing utilities
-def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR0911
+
+
+def _is_http_git_repo(url: str) -> bool:
+    check_url = f"{url.rstrip('/')}/info/refs?service=git-upload-pack"
+    try:
+        req = Request(check_url, headers={"User-Agent": "git/specter"})  # noqa: S310
+        with urlopen(req, timeout=10) as resp:  # noqa: S310  # nosec B310
+            return "x-git-upload-pack-advertisement" in resp.headers.get("Content-Type", "")
+    except HTTPError as e:
+        return e.code == 401
+    except (URLError, OSError, ValueError):
+        return False
+
+
+def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR0911, PLR0912
     if not target or not isinstance(target, str):
         raise ValueError("Target must be a non-empty string")
 
     target = target.strip()
 
-    lower_target = target.lower()
-    bare_repo_prefixes = (
-        "github.com/",
-        "www.github.com/",
-        "gitlab.com/",
-        "www.gitlab.com/",
-        "bitbucket.org/",
-        "www.bitbucket.org/",
-    )
-    if any(lower_target.startswith(p) for p in bare_repo_prefixes):
-        return "repository", {"target_repo": f"https://{target}"}
+    if target.startswith("git@"):
+        return "repository", {"target_repo": target}
+
+    if target.startswith("git://"):
+        return "repository", {"target_repo": target}
 
     parsed = urlparse(target)
     if parsed.scheme in ("http", "https"):
-        if any(
-            host in parsed.netloc.lower() for host in ["github.com", "gitlab.com", "bitbucket.org"]
-        ):
+        if parsed.username or parsed.password:
+            return "repository", {"target_repo": target}
+        if parsed.path.rstrip("/").endswith(".git"):
+            return "repository", {"target_repo": target}
+        if parsed.query or parsed.fragment:
+            return "web_application", {"target_url": target}
+        path_segments = [s for s in parsed.path.split("/") if s]
+        if len(path_segments) >= 2 and _is_http_git_repo(target):
             return "repository", {"target_repo": target}
         return "web_application", {"target_url": target}
 
@@ -398,14 +510,21 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
     try:
         if path.exists():
             if path.is_dir():
-                resolved = path.resolve()
-                return "local_code", {"target_path": str(resolved)}
+                return "local_code", {"target_path": str(path.resolve())}
             raise ValueError(f"Path exists but is not a directory: {target}")
     except (OSError, RuntimeError) as e:
         raise ValueError(f"Invalid path: {target} - {e!s}") from e
 
-    if target.startswith("git@") or target.endswith(".git"):
+    if target.endswith(".git"):
         return "repository", {"target_repo": target}
+
+    if "/" in target:
+        host_part, _, path_part = target.partition("/")
+        if "." in host_part and not host_part.startswith(".") and path_part:
+            full_url = f"https://{target}"
+            if _is_http_git_repo(full_url):
+                return "repository", {"target_repo": full_url}
+            return "web_application", {"target_url": full_url}
 
     if "." in target and "/" not in target and not target.startswith("."):
         parts = target.split(".")
@@ -416,7 +535,7 @@ def infer_target_type(target: str) -> tuple[str, dict[str, str]]:  # noqa: PLR09
         f"Invalid target: {target}\n"
         "Target must be one of:\n"
         "- A valid URL (http:// or https://)\n"
-        "- A Git repository URL (https://github.com/... or git@github.com:...)\n"
+        "- A Git repository URL (https://host/org/repo or git@host:org/repo.git)\n"
         "- A local directory path\n"
         "- A domain name (e.g., example.com)\n"
         "- An IP address (e.g., 192.168.1.10)"
@@ -453,20 +572,6 @@ def derive_local_base_name(path_str: str) -> str:
 
 
 def assign_workspace_subdirs(targets_info: list[dict[str, Any]]) -> None:
-    """
-    • 这段函数是在给每个 target 分配一个唯一的 workspace 子目录名，避免同名冲突。
-
-      逻辑说明：
-      - 入参：targets_info（目标列表）。
-      - 只处理两种类型：
-          - repository：用 details["target_repo"] 推导仓库名（derive_repo_base_name）。
-          - local_code：用 details["target_path"] 推导本地目录名（derive_local_base_name，默认 "local"）。
-      - 用 name_counts 统计同名出现次数：
-          - 第一次出现用原名 base_name
-          - 第二次及以后用 base_name-2, base_name-3 …
-      - 最终把 details["workspace_subdir"] 设置为生成的名字。
-      - print(workspace_subdir, base_name, 'workspace_subdir') 是调试输出。
-    """
     name_counts: dict[str, int] = {}
 
     for target in targets_info:
@@ -486,11 +591,7 @@ def assign_workspace_subdirs(targets_info: list[dict[str, Any]]) -> None:
         name_counts[base_name] = count
 
         workspace_subdir = base_name if count == 1 else f"{base_name}-{count}"
-        logger.debug(
-            "事件=workspace_subdir 说明=分配工作目录 字段=target_base=%s,workspace_subdir=%s",
-            base_name,
-            workspace_subdir,
-        )
+
         details["workspace_subdir"] = workspace_subdir
 
 
@@ -538,8 +639,33 @@ def _is_localhost_host(host: str) -> bool:
     return False
 
 
+def rewrite_localhost_targets(targets_info: list[dict[str, Any]], host_gateway: str) -> None:
+    from yarl import URL  # type: ignore[import-not-found]
+
+    for target_info in targets_info:
+        target_type = target_info.get("type")
+        details = target_info.get("details", {})
+
+        if target_type == "web_application":
+            target_url = details.get("target_url", "")
+            try:
+                url = URL(target_url)
+            except (ValueError, TypeError):
+                continue
+
+            if url.host and _is_localhost_host(url.host):
+                details["target_url"] = str(url.with_host(host_gateway))
+
+        elif target_type == "ip_address":
+            target_ip = details.get("target_ip", "")
+            if target_ip and _is_localhost_host(target_ip):
+                details["target_ip"] = host_gateway
+
+
 # Repository utilities
 def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None) -> str:
+    console = Console()
+
     git_executable = shutil.which("git")
     if git_executable is None:
         raise FileNotFoundError("Git executable not found in PATH")
@@ -558,29 +684,58 @@ def clone_repository(repo_url: str, run_name: str, dest_name: str | None = None)
         shutil.rmtree(clone_path)
 
     try:
-        subprocess.run(  # noqa: S603
-            [
-                git_executable,
-                "clone",
-                repo_url,
-                str(clone_path),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        with console.status(f"[bold cyan]Cloning repository {repo_url}...", spinner="dots"):
+            subprocess.run(  # noqa: S603
+                [
+                    git_executable,
+                    "clone",
+                    repo_url,
+                    str(clone_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
 
         return str(clone_path.absolute())
 
     except subprocess.CalledProcessError as e:
-        print("REPOSITORY CLONE FAILED")
-        print(f"Could not clone repository: {repo_url}")
-        print(f"Error: {e.stderr if hasattr(e, 'stderr') and e.stderr else str(e)}")
+        error_text = Text()
+        error_text.append("REPOSITORY CLONE FAILED", style="bold red")
+        error_text.append("\n\n", style="white")
+        error_text.append(f"Could not clone repository: {repo_url}\n", style="white")
+        error_text.append(
+            f"Error: {e.stderr if hasattr(e, 'stderr') and e.stderr else str(e)}", style="dim red"
+        )
+
+        panel = Panel(
+            error_text,
+            title="[bold white]SPECTER",
+            title_align="left",
+            border_style="red",
+            padding=(1, 2),
+        )
+        console.print("\n")
+        console.print(panel)
+        console.print()
         sys.exit(1)
     except FileNotFoundError:
-        print("GIT NOT FOUND")
-        print("Git is not installed or not available in PATH.")
-        print("Please install Git to clone repositories.")
+        error_text = Text()
+        error_text.append("GIT NOT FOUND", style="bold red")
+        error_text.append("\n\n", style="white")
+        error_text.append("Git is not installed or not available in PATH.\n", style="white")
+        error_text.append("Please install Git to clone repositories.\n", style="white")
+
+        panel = Panel(
+            error_text,
+            title="[bold white]SPECTER",
+            title_align="left",
+            border_style="red",
+            padding=(1, 2),
+        )
+        console.print("\n")
+        console.print(panel)
+        console.print()
         sys.exit(1)
 
 
@@ -589,11 +744,24 @@ def check_docker_connection() -> Any:
     try:
         return docker.from_env()
     except DockerException:
-        print("DOCKER NOT AVAILABLE")
-        print("Cannot connect to Docker daemon.")
-        print(
-            "Please ensure Docker Desktop is installed and running, and try running specter again."
+        console = Console()
+        error_text = Text()
+        error_text.append("DOCKER NOT AVAILABLE", style="bold red")
+        error_text.append("\n\n", style="white")
+        error_text.append("Cannot connect to Docker daemon.\n", style="white")
+        error_text.append(
+            "Please ensure Docker Desktop is installed and running, and try running specter again.\n",
+            style="white",
         )
+
+        panel = Panel(
+            error_text,
+            title="[bold white]SPECTER",
+            title_align="left",
+            border_style="red",
+            padding=(1, 2),
+        )
+        console.print("\n", panel, "\n")
         raise RuntimeError("Docker not available") from None
 
 
@@ -651,3 +819,33 @@ def process_pull_line(
 def validate_llm_response(response: Any) -> None:
     if not response or not response.choices or not response.choices[0].message.content:
         raise RuntimeError("Invalid response from LLM")
+
+
+def validate_config_file(config_path: str) -> Path:
+    console = Console()
+    path = Path(config_path)
+
+    if not path.exists():
+        console.print(f"[bold red]Error:[/] Config file not found: {config_path}")
+        sys.exit(1)
+
+    if path.suffix != ".json":
+        console.print("[bold red]Error:[/] Config file must be a .json file")
+        sys.exit(1)
+
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        console.print(f"[bold red]Error:[/] Invalid JSON in config file: {e}")
+        sys.exit(1)
+
+    if not isinstance(data, dict):
+        console.print("[bold red]Error:[/] Config file must contain a JSON object")
+        sys.exit(1)
+
+    if "env" not in data or not isinstance(data.get("env"), dict):
+        console.print("[bold red]Error:[/] Config file must have an 'env' object")
+        sys.exit(1)
+
+    return path
