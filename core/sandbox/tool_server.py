@@ -69,9 +69,9 @@ class ToolExecutionResponse(BaseModel):
 
 
 async def _run_tool(agent_id: str, tool_name: str, kwargs: dict[str, Any]) -> Any:
-    from core.tools.arg_transformer import convert_arguments
-    from core.tools.runtime_context import set_current_agent_id
-    from core.tools.tool_catalog import get_tool_by_name
+    from core.capability_hub.arg_transformer import convert_arguments
+    from core.capability_hub.runtime_context import set_current_agent_id
+    from core.capability_hub.capability_registry import get_tool_by_name
 
     set_current_agent_id(agent_id)
 

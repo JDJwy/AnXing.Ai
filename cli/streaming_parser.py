@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from core.runtime.llm.utils import normalize_tool_format
+from core.ai_gateway.utils import normalize_tool_format
 
 
 _FUNCTION_TAG_PREFIX = "<function="

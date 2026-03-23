@@ -1,7 +1,7 @@
 from typing import Any
 
 from app.agents.base_agent import BaseAgent
-from core.runtime.llm.config import LLMConfig
+from core.ai_gateway.config import LLMConfig
 
 
 class SpecterAgent(BaseAgent):

@@ -256,7 +256,7 @@ ignore = [
     "ARG001", # Unused function argument
     "PLR2004", # Magic value used in comparison
 ]
-"core/tools/**/*.py" = [
+"core/capability_hub/**/*.py" = [
     "ARG001", # Unused function argument (tools may have unused args for interface consistency)
 ]
 

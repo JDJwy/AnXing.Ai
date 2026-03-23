@@ -14,7 +14,7 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import Timeout as RequestsTimeout
 
 from app.config import Config
-from core.common.utils.logging import get_logger
+from core.foundation.logging import get_logger
 
 from . import SandboxInitializationError
 from .runtime import AbstractRuntime, SandboxInfo
@@ -58,7 +58,7 @@ class DockerRuntime(AbstractRuntime):
 
     def _get_scan_id(self, agent_id: str) -> str:
         try:
-            from core.observability.telemetry.tracer import get_global_tracer
+            from core.ops_signal.scan_journal import get_global_tracer
 
             tracer = get_global_tracer()
             if tracer and tracer.scan_config:

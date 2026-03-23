@@ -8,9 +8,9 @@ from typing import Any
 
 from app.agents import SpecterAgent
 from app.config import Config
-from core.runtime.llm.config import LLMConfig
+from core.ai_gateway.config import LLMConfig
 from core.rag import build_scan_rag
-from core.observability.telemetry.tracer import Tracer, get_global_tracer, set_global_tracer
+from core.ops_signal.scan_journal import Tracer, get_global_tracer, set_global_tracer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 

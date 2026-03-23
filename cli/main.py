@@ -35,7 +35,7 @@ from cli.utils import (
     validate_config_file,
     validate_llm_response,
 )
-from core.runtime.llm.client import (
+from core.ai_gateway.client import (
     MODE_NON_STREAM,
     MODE_STREAM,
     call_llm_completion,
@@ -43,9 +43,9 @@ from core.runtime.llm.client import (
     set_completion_mode,
 )
 from core.sandbox.docker_runtime import HOST_GATEWAY_HOSTNAME
-from core.observability.telemetry import posthog
-from core.observability.telemetry.tracer import get_global_tracer
-from core.common.utils.logging import get_logger, setup_logging
+from core.ops_signal import posthog
+from core.ops_signal.scan_journal import get_global_tracer
+from core.foundation.logging import get_logger, setup_logging
 
 
 logger = get_logger(__name__)

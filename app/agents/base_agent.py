@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 
 if TYPE_CHECKING:
-    from core.observability.telemetry.tracer import Tracer
+    from core.ops_signal.scan_journal import Tracer
 
 from jinja2 import (
     Environment,
@@ -14,12 +14,12 @@ from jinja2 import (
     select_autoescape,
 )
 
-from core.runtime.llm import LLM, LLMConfig, LLMRequestFailedError
-from core.runtime.llm.memory_compressor import _extract_message_text, _get_message_tokens
-from core.runtime.llm.utils import clean_content
+from core.ai_gateway import LLM, LLMConfig, LLMRequestFailedError
+from core.ai_gateway.memory_compressor import _extract_message_text, _get_message_tokens
+from core.ai_gateway.utils import clean_content
 from core.sandbox import SandboxInitializationError
-from core.tools import process_tool_invocations
-from core.common.utils.resource_paths import get_specter_resource_path
+from core.capability_hub import process_tool_invocations
+from core.foundation.resource_paths import get_specter_resource_path
 
 from .state import AgentState
 
@@ -83,7 +83,7 @@ class BaseAgent(metaclass=AgentMeta):
         self._current_task: asyncio.Task[Any] | None = None
         self._force_stop = False
 
-        from core.observability.telemetry.tracer import get_global_tracer
+        from core.ops_signal.scan_journal import get_global_tracer
 
         tracer = get_global_tracer()
         if tracer:
@@ -117,7 +117,7 @@ class BaseAgent(metaclass=AgentMeta):
         self._add_to_agents_graph()
 
     def _add_to_agents_graph(self) -> None:
-        from core.tools.collab.agent_graph import graph_actions as agents_graph_actions
+        from core.capability_hub.collab.agent_graph import graph_actions as agents_graph_actions
 
         node = {
             "id": self.state.agent_id,
@@ -162,7 +162,7 @@ class BaseAgent(metaclass=AgentMeta):
             agents_graph_actions._root_agent_id = self.state.agent_id
 
     async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
-        from core.observability.telemetry.tracer import get_global_tracer
+        from core.ops_signal.scan_journal import get_global_tracer
 
         tracer = get_global_tracer()
 
@@ -294,14 +294,14 @@ class BaseAgent(metaclass=AgentMeta):
             self.state.resume_from_waiting()
             self.state.add_message("user", "Waiting timeout reached. Resuming execution.")
 
-            from core.observability.telemetry.tracer import get_global_tracer
+            from core.ops_signal.scan_journal import get_global_tracer
 
             tracer = get_global_tracer()
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "running")
 
             try:
-                from core.tools.collab.agent_graph.graph_actions import _agent_graph
+                from core.capability_hub.collab.agent_graph.graph_actions import _agent_graph
 
                 if self.state.agent_id in _agent_graph["nodes"]:
                     _agent_graph["nodes"][self.state.agent_id]["status"] = "running"
@@ -371,13 +371,13 @@ class BaseAgent(metaclass=AgentMeta):
 
                 caido_port = sandbox_info.get("caido_port")
                 if caido_port:
-                    from core.observability.telemetry.tracer import get_global_tracer
+                    from core.ops_signal.scan_journal import get_global_tracer
 
                     tracer = get_global_tracer()
                     if tracer:
                         tracer.caido_url = f"localhost:{caido_port}"
             except Exception as e:
-                from core.observability.telemetry import posthog
+                from core.ops_signal import posthog
 
                 posthog.error("sandbox_init_error", str(e))
                 raise
@@ -570,7 +570,7 @@ class BaseAgent(metaclass=AgentMeta):
 
     def _check_agent_messages(self, state: AgentState) -> None:  # noqa: PLR0912
         try:
-            from core.tools.collab.agent_graph.graph_actions import _agent_graph, _agent_messages
+            from core.capability_hub.collab.agent_graph.graph_actions import _agent_graph, _agent_messages
 
             agent_id = state.agent_id
             if not agent_id or agent_id not in _agent_messages:
@@ -589,7 +589,7 @@ class BaseAgent(metaclass=AgentMeta):
                                     state.resume_from_waiting()
                                     has_new_messages = True
 
-                                    from core.observability.telemetry.tracer import get_global_tracer
+                                    from core.ops_signal.scan_journal import get_global_tracer
 
                                     tracer = get_global_tracer()
                                     if tracer:
@@ -598,7 +598,7 @@ class BaseAgent(metaclass=AgentMeta):
                                 state.resume_from_waiting()
                                 has_new_messages = True
 
-                                from core.observability.telemetry.tracer import get_global_tracer
+                                from core.ops_signal.scan_journal import get_global_tracer
 
                                 tracer = get_global_tracer()
                                 if tracer:
@@ -640,7 +640,7 @@ class BaseAgent(metaclass=AgentMeta):
                         message["read"] = True
 
                 if has_new_messages and not state.is_waiting_for_input():
-                    from core.observability.telemetry.tracer import get_global_tracer
+                    from core.ops_signal.scan_journal import get_global_tracer
 
                     tracer = get_global_tracer()
                     if tracer:

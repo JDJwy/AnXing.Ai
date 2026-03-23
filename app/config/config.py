@@ -77,7 +77,7 @@ class Config:
     specter_llm_log_file = "llm.log"
     specter_log_max_bytes = "10485760"
     specter_log_backup_count = "5"
-    specter_llm_logger_prefixes = "core.runtime.llm"
+    specter_llm_logger_prefixes = "core.ai_gateway"
     specter_debug = None
     specter_log_debug = None
 

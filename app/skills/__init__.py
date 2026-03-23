@@ -1,6 +1,6 @@
 import re
 
-from core.common.utils.resource_paths import get_specter_resource_path
+from core.foundation.resource_paths import get_specter_resource_path
 
 
 _SKILL_SUFFIX = "_guide"
