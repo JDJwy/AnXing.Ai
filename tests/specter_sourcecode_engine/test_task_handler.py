@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
-from app.specter_sourcecode_engine.models import TaskScanMessage
+from app.specter_sourcecode_engine.models import ScanExecutionRequest, TaskScanMessage
 from app.specter_sourcecode_engine.task_handler import TaskHandler
 
 
@@ -62,7 +62,7 @@ def _build_task_message() -> TaskScanMessage:
     )
 
 
-def test_build_scan_args_and_env_overrides(tmp_path) -> None:
+def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     handler = TaskHandler(
         config=SpecterControlPlaneBridgeConfig(
             rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
@@ -80,21 +80,65 @@ def test_build_scan_args_and_env_overrides(tmp_path) -> None:
     source_root = tmp_path / "source"
     source_root.mkdir()
 
-    args = handler._build_scan_args(task_message=task_message, source_root=source_root)
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
     env_overrides = handler._build_env_overrides(task_message=task_message)
 
-    assert args.run_name == "exec-1"
-    assert args.max_iterations == 42
-    assert args.targets_info[0]["details"]["workspace_subdir"] == "source"
-    assert args.local_sources == [
+    assert isinstance(request, ScanExecutionRequest)
+    assert request.run_name == "exec-1"
+    assert request.max_iterations == 42
+    assert request.targets_info[0]["details"]["workspace_subdir"] == "source"
+    assert request.local_sources == [
         {
             "source_path": str(source_root),
             "workspace_subdir": "source",
         }
     ]
+    assert request.non_interactive is True
     assert env_overrides["SPECTER_LLM"] == "openai/gpt-5"
     assert env_overrides["LLM_API_KEY"] == "secret"
     assert env_overrides["LLM_API_BASE"] == "https://example.com/v1"
+
+
+def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
+    handler = TaskHandler(
+        config=SpecterControlPlaneBridgeConfig(
+            rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
+            task_exchange="engine.task.exchange",
+            task_queue="engine.task.specter_sourcecode",
+            task_routing_key="task.scan.specter_sourcecode",
+            task_cancel_queue="engine.task.cancel.specter_sourcecode",
+            task_cancel_routing_key="task.cancel.specter_sourcecode",
+            event_exchange="engine.event.exchange",
+            workdir=tmp_path / "bridge-workdir",
+            poll_interval_sec=0.1,
+        )
+    )
+    task_message = _build_task_message()
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    tracer = object()
+    captured: dict[str, object] = {}
+
+    def fake_execute_scan_request(request: ScanExecutionRequest, *, tracer) -> None:
+        captured["request"] = request
+        captured["tracer"] = tracer
+
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.execute_scan_request",
+        fake_execute_scan_request,
+    )
+
+    handler._run_scan(
+        task_message=task_message,
+        source_root=source_root,
+        tracer=tracer,
+    )
+
+    request = captured["request"]
+    assert isinstance(request, ScanExecutionRequest)
+    assert request.run_name == "exec-1"
+    assert request.targets_info[0]["details"]["target_path"] == str(source_root)
+    assert captured["tracer"] is tracer
 
 
 def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:

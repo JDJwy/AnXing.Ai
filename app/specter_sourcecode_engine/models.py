@@ -4,6 +4,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+@dataclass(slots=True)
+class ScanExecutionRequest:
+    """源码扫描执行请求。"""
+
+    run_name: str
+    targets_info: list[dict[str, Any]]
+    scan_mode: str = "deep"
+    instruction: str = ""
+    local_sources: list[dict[str, str]] = field(default_factory=list)
+    max_iterations: int = 300
+    non_interactive: bool = True
+
+
 @dataclass(frozen=True)
 class EventCallbackConfig:
     """事件回传配置。"""
