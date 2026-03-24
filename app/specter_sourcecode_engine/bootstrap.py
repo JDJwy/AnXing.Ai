@@ -3,8 +3,8 @@ from __future__ import annotations
 import logging
 
 from app.config import apply_saved_config
-from app.control_plane_bridge.config import load_engine_config
-from app.control_plane_bridge.consumer import TaskConsumer
+from app.specter_sourcecode_engine.config import load_engine_config
+from app.specter_sourcecode_engine.consumer import TaskConsumer
 
 
 def main() -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from app.control_plane_bridge.models import TaskScanMessage
-from app.control_plane_bridge.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
+from app.specter_sourcecode_engine.models import TaskScanMessage
+from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
 
 
 class RecordingPublisher:

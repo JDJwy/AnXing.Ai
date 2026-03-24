@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.control_plane_bridge.config import load_engine_config
+from app.specter_sourcecode_engine.config import load_engine_config
 
 
 def test_load_engine_config_prefers_environment(monkeypatch, tmp_path) -> None:

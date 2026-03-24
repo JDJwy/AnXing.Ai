@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.control_plane_bridge.config import SpecterControlPlaneBridgeConfig
-from app.control_plane_bridge.models import TaskScanMessage
-from app.control_plane_bridge.task_handler import TaskHandler
+from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
+from app.specter_sourcecode_engine.models import TaskScanMessage
+from app.specter_sourcecode_engine.task_handler import TaskHandler
 
 
 class RecordingEmitter:
@@ -126,7 +126,7 @@ def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:
     def fake_upload_artifact(*, upload_url: str, file_path: Path, content_type: str) -> None:
         uploaded_paths.append(file_path)
     monkeypatch.setattr(
-        "app.control_plane_bridge.task_handler._upload_artifact",
+        "app.specter_sourcecode_engine.task_handler._upload_artifact",
         fake_upload_artifact,
     )
 

@@ -10,11 +10,11 @@ import threading
 import time
 from pathlib import Path
 
-from app.control_plane_bridge.config import SpecterControlPlaneBridgeConfig
-from app.control_plane_bridge.models import TaskCancelMessage, TaskScanMessage
-from app.control_plane_bridge.publisher import RabbitMQEventPublisher, import_pika
-from app.control_plane_bridge.task_handler import TaskHandler
-from app.control_plane_bridge.tracer_bridge import TaskEventEmitter
+from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
+from app.specter_sourcecode_engine.models import TaskCancelMessage, TaskScanMessage
+from app.specter_sourcecode_engine.publisher import RabbitMQEventPublisher, import_pika
+from app.specter_sourcecode_engine.task_handler import TaskHandler
+from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
 
 
 logger = logging.getLogger(__name__)
@@ -616,4 +616,3 @@ def _run_task_execution_process(
             asyncio.set_event_loop(None)
             event_loop.close()
             publisher.close()
-

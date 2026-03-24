@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.control_plane_bridge.models import TaskCancelMessage, TaskScanMessage
+from app.specter_sourcecode_engine.models import TaskCancelMessage, TaskScanMessage
 
 
 def test_task_scan_message_from_raw() -> None:

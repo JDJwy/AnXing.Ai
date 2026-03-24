@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from core.ops_signal.scan_journal import Tracer
 
-from app.control_plane_bridge.models import TaskScanMessage
-from app.control_plane_bridge.publisher import RabbitMQEventPublisher
+from app.specter_sourcecode_engine.models import TaskScanMessage
+from app.specter_sourcecode_engine.publisher import RabbitMQEventPublisher
 
 
 logger = logging.getLogger(__name__)

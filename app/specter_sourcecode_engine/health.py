@@ -7,11 +7,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app.control_plane_bridge.config import (
+from app.specter_sourcecode_engine.config import (
     SpecterControlPlaneBridgeConfig,
     load_engine_config,
 )
-from app.control_plane_bridge.publisher import import_pika
+from app.specter_sourcecode_engine.publisher import import_pika
 
 
 @dataclass(frozen=True)

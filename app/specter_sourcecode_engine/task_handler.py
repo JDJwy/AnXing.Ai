@@ -16,9 +16,9 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.control_plane_bridge.config import SpecterControlPlaneBridgeConfig
-from app.control_plane_bridge.models import ArtifactUploadTarget, TaskScanMessage
-from app.control_plane_bridge.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
+from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
+from app.specter_sourcecode_engine.models import ArtifactUploadTarget, TaskScanMessage
+from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
 
 
 logger = logging.getLogger(__name__)
