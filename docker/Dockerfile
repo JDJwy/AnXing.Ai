@@ -2,8 +2,12 @@ FROM kalilinux/kali-rolling:latest
 
 LABEL description="AI Agent Penetration Testing Environment with Comprehensive Automated Tools"
 
-ARG GO_MODULE_PROXY=https://goproxy.cn,direct
-ARG GO_MODULE_SUMDB=sum.golang.google.cn
+ARG GO_MODULE_PROXY=https://goproxy.cn|direct
+ARG HTTPX_VERSION=v1.9.0
+ARG KATANA_VERSION=v1.5.0
+ARG CVEMAP_VERSION=v1.0.0
+ARG GOSPIDER_VERSION=v1.1.6
+ARG INTERACTSH_VERSION=v1.3.1
 
 RUN apt-get update && \
     apt-get install -y kali-archive-keyring sudo && \
@@ -83,8 +87,7 @@ USER pentester
 WORKDIR /tmp
 
 ENV GO111MODULE=on \
-    GOPROXY=${GO_MODULE_PROXY} \
-    GOSUMDB=${GO_MODULE_SUMDB}
+    GOPROXY=${GO_MODULE_PROXY}
 
 RUN set -eux; \
     retry_go_install() { \
@@ -105,11 +108,11 @@ RUN set -eux; \
             sleep 5; \
         done; \
     }; \
-    retry_go_install github.com/projectdiscovery/httpx/cmd/httpx@latest && \
-    retry_go_install github.com/projectdiscovery/katana/cmd/katana@latest && \
-    retry_go_install github.com/projectdiscovery/cvemap/cmd/vulnx@latest && \
-    retry_go_install github.com/jaeles-project/gospider@latest && \
-    retry_go_install github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest
+    retry_go_install github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION} && \
+    retry_go_install github.com/projectdiscovery/katana/cmd/katana@${KATANA_VERSION} && \
+    retry_go_install github.com/projectdiscovery/cvemap/cmd/vulnx@${CVEMAP_VERSION} && \
+    retry_go_install github.com/jaeles-project/gospider@${GOSPIDER_VERSION} && \
+    retry_go_install github.com/projectdiscovery/interactsh/cmd/interactsh-client@${INTERACTSH_VERSION}
 
 RUN nuclei -update-templates
 
