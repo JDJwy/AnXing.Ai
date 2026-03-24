@@ -26,8 +26,48 @@ def _positive_int(value: str | None, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
+def _embedding_error_reason(exc: Exception) -> tuple[str, str | None]:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = str(exc.response.status_code)
+        if exc.response.status_code in {401, 403}:
+            return "embedding_auth_failed", code
+        if exc.response.status_code == 429:
+            return "embedding_rate_limited", code
+        return "embedding_unavailable", code
+    if isinstance(exc, httpx.RequestError):
+        return "embedding_network_error", None
+    return "embedding_unavailable", None
+
+
 class EmbeddingDimensionMismatchError(ValueError):
     """Raised when an embedding provider returns vectors with unexpected size."""
+
+
+class EmbeddingUnavailableError(RuntimeError):
+    """Raised when embedding provider failures exceed the acceptable threshold."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_rate: float,
+        failed_chunks: int,
+        total_chunks: int,
+        reason: str = "embedding_unavailable",
+        first_error_code: str | None = None,
+        failed_batches: int = 0,
+        total_batches: int = 0,
+        cause: Exception | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.failure_rate = failure_rate
+        self.failed_chunks = failed_chunks
+        self.total_chunks = total_chunks
+        self.reason = reason
+        self.first_error_code = first_error_code
+        self.failed_batches = failed_batches
+        self.total_batches = total_batches
+        self.cause = cause
 
 
 @dataclass
@@ -35,6 +75,20 @@ class EmbeddingResult:
     embedding: list[float]
     tokens_used: int
     model: str
+
+
+@dataclass
+class EmbeddingBatchResult:
+    embeddings: list[list[float]]
+    success_indices: list[int]
+    failed_indices: list[int]
+    total_chunks: int
+    failed_chunks: int
+    failure_rate: float
+    total_batches: int = 0
+    failed_batches: int = 0
+    first_error_code: str | None = None
+    failure_reason: str | None = None
 
 
 class EmbeddingProvider(ABC):
@@ -449,6 +503,9 @@ class EmbeddingService:
         self.remote_failure_reason: str | None = None
         self.local_failure_reason: str | None = None
         self.mode = self._infer_mode(self.provider, self.base_url)
+        self.fail_fast_enabled = self._resolve_bool(Config.get("rag_embed_fail_fast"), True)
+        self.fail_threshold = self._resolve_ratio(Config.get("rag_embed_fail_threshold"), 0.2)
+        self.batch_error_log_every = _positive_int(Config.get("rag_embed_error_log_every"), 10)
         self._provider = self._create_provider(
             self.provider,
             self.model,
@@ -465,6 +522,27 @@ class EmbeddingService:
             self.base_url or "(provider default)",
             self.mode,
         )
+
+    @staticmethod
+    def _resolve_bool(value: str | None, default: bool) -> bool:
+        if value is None:
+            return default
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off"}:
+            return False
+        return default
+
+    @staticmethod
+    def _resolve_ratio(value: str | None, default: float) -> float:
+        if value is None or value == "":
+            return default
+        try:
+            parsed = float(value)
+        except ValueError:
+            return default
+        return max(0.0, min(parsed, 1.0))
 
     def _create_provider(
         self,
@@ -530,13 +608,29 @@ class EmbeddingService:
         batch_size: int = 100,
         progress_callback: Any | None = None,
         cancel_check: Any | None = None,
-    ) -> list[list[float]]:
+    ) -> EmbeddingBatchResult:
         if not texts:
-            return []
+            return EmbeddingBatchResult(
+                embeddings=[],
+                success_indices=[],
+                failed_indices=[],
+                total_chunks=0,
+                failed_chunks=0,
+                failure_rate=0.0,
+                total_batches=0,
+                failed_batches=0,
+                first_error_code=None,
+                failure_reason=None,
+            )
 
         embeddings: list[list[float] | None] = []
         uncached_indices: list[int] = []
         uncached_texts: list[str] = []
+        failed_indices: list[int] = []
+        first_failure: Exception | None = None
+        first_failure_reason: str | None = None
+        first_error_code: str | None = None
+        failed_batches = 0
 
         for index, text in enumerate(texts):
             if not text.strip():
@@ -550,12 +644,15 @@ class EmbeddingService:
             uncached_indices.append(index)
             uncached_texts.append(text)
 
+        total_batches = (len(uncached_texts) + batch_size - 1) // batch_size if uncached_texts else 0
         for offset in range(0, len(uncached_texts), batch_size):
             if cancel_check and cancel_check():
                 raise asyncio.CancelledError("Embedding build cancelled")
 
             batch = uncached_texts[offset : offset + batch_size]
             batch_indices = uncached_indices[offset : offset + batch_size]
+            batch_number = (offset // batch_size) + 1
+            is_last_batch = batch_number == total_batches
             try:
                 results = await self._provider.embed_texts(batch)
                 self._validate_result_dimensions(results)
@@ -563,13 +660,75 @@ class EmbeddingService:
                     embeddings[index] = result.embedding
                     if self.cache_enabled:
                         self._cache[self._cache_key(texts[index])] = result.embedding
+                if len(results) < len(batch_indices):
+                    missing_indices = batch_indices[len(results) :]
+                    failed_indices.extend(missing_indices)
+                    failed_batches += 1
+                    if first_failure_reason is None:
+                        first_failure_reason = "embedding_unavailable"
+                    for index in missing_indices:
+                        embeddings[index] = None
+                    logger.error(
+                        "Embedding 批处理返回数量异常: batch=%s/%s expected=%s actual=%s",
+                        batch_number,
+                        total_batches,
+                        len(batch_indices),
+                        len(results),
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.error("Embedding 批处理失败，当前批次降级为零向量: %s", exc)
+                if first_failure is None:
+                    first_failure = exc
+                reason, status_code = _embedding_error_reason(exc)
+                if first_failure_reason is None:
+                    first_failure_reason = reason
+                    first_error_code = status_code
+                failed_batches += 1
+                failed_indices.extend(batch_indices)
+                should_log = (
+                    failed_batches == 1
+                    or failed_batches % self.batch_error_log_every == 0
+                    or is_last_batch
+                )
+                if should_log:
+                    logger.error(
+                        "Embedding 批处理失败: batch=%s/%s reason=%s status_code=%s error=%s",
+                        batch_number,
+                        total_batches,
+                        reason,
+                        status_code or "n/a",
+                        exc,
+                    )
+                failure_rate = len(failed_indices) / max(1, len(uncached_indices))
+                if self.fail_fast_enabled and failure_rate > self.fail_threshold:
+                    logger.error(
+                        (
+                            "Embedding 批处理聚合摘要: total_batches=%s failed_batches=%s "
+                            "failure_rate=%.4f first_error_code=%s reason=%s action=abort"
+                        ),
+                        total_batches,
+                        failed_batches,
+                        failure_rate,
+                        first_error_code or "n/a",
+                        first_failure_reason or "embedding_unavailable",
+                    )
+                    raise EmbeddingUnavailableError(
+                        (
+                            "Embedding provider unavailable: "
+                            f"failure_rate={failure_rate:.4f} threshold={self.fail_threshold:.4f}"
+                        ),
+                        failure_rate=failure_rate,
+                        failed_chunks=len(failed_indices),
+                        total_chunks=len(uncached_indices),
+                        reason=first_failure_reason or "embedding_unavailable",
+                        first_error_code=first_error_code,
+                        failed_batches=failed_batches,
+                        total_batches=total_batches,
+                        cause=exc,
+                    ) from exc
                 for index in batch_indices:
-                    if embeddings[index] is None:
-                        embeddings[index] = [0.0] * self.dimension
+                    embeddings[index] = None
 
             if progress_callback:
                 processed = min(offset + batch_size, len(uncached_texts))
@@ -578,10 +737,57 @@ class EmbeddingService:
             if self.provider.lower() != "ollama":
                 await asyncio.sleep(0.05)
 
-        return [
-            embedding if embedding is not None else [0.0] * self.dimension
-            for embedding in embeddings
-        ]
+        if self.fail_fast_enabled and failed_indices:
+            failure_rate = len(failed_indices) / max(1, len(uncached_indices))
+            if failure_rate > self.fail_threshold:
+                logger.error(
+                    (
+                        "Embedding 批处理聚合摘要: total_batches=%s failed_batches=%s "
+                        "failure_rate=%.4f first_error_code=%s reason=%s action=abort"
+                    ),
+                    total_batches,
+                    failed_batches,
+                    failure_rate,
+                    first_error_code or "n/a",
+                    first_failure_reason or "embedding_unavailable",
+                )
+                raise EmbeddingUnavailableError(
+                    (
+                        "Embedding provider partially unavailable in fail-fast mode: "
+                        f"failure_rate={failure_rate:.4f} threshold={self.fail_threshold:.4f}"
+                    ),
+                    failure_rate=failure_rate,
+                    failed_chunks=len(failed_indices),
+                    total_chunks=len(uncached_indices),
+                    reason=first_failure_reason or "embedding_unavailable",
+                    first_error_code=first_error_code,
+                    failed_batches=failed_batches,
+                    total_batches=total_batches,
+                    cause=first_failure,
+                )
+
+        success_indices: list[int] = []
+        success_embeddings: list[list[float]] = []
+        for index, embedding in enumerate(embeddings):
+            if embedding is None:
+                continue
+            success_indices.append(index)
+            success_embeddings.append(embedding)
+
+        failed_unique = sorted(set(failed_indices))
+        failure_rate = len(failed_unique) / max(1, len(uncached_indices))
+        return EmbeddingBatchResult(
+            embeddings=success_embeddings,
+            success_indices=success_indices,
+            failed_indices=failed_unique,
+            total_chunks=len(texts),
+            failed_chunks=len(failed_unique),
+            failure_rate=failure_rate,
+            total_batches=total_batches,
+            failed_batches=failed_batches,
+            first_error_code=first_error_code,
+            failure_reason=first_failure_reason,
+        )
 
     def clear_cache(self) -> None:
         self._cache.clear()

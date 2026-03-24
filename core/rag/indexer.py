@@ -12,7 +12,7 @@ from typing import Any
 
 from app.config import Config
 
-from .embeddings import EmbeddingService
+from .embeddings import EmbeddingService, EmbeddingUnavailableError
 from .splitter import CodeChunk, CodeSplitter
 
 
@@ -99,6 +99,8 @@ class IndexingProgress:
     processed_files: int = 0
     total_chunks: int = 0
     indexed_chunks: int = 0
+    dropped_chunks: int = 0
+    embedding_failure_rate: float = 0.0
     current_file: str = ""
     errors: list[str] = field(default_factory=list)
     status_message: str = ""
@@ -373,8 +375,6 @@ class CodeIndexer:
         if force_rebuild:
             self._needs_rebuild = True
             self._rebuild_reason = "forced_rebuild"
-        if self._needs_rebuild:
-            await self.vector_store.initialize(force_recreate=True)
         self._initialized = True
         return self._needs_rebuild, self._rebuild_reason
 
@@ -453,6 +453,17 @@ class CodeIndexer:
         needs_rebuild, rebuild_reason = await self.initialize(force_rebuild=force_rebuild)
         if normalized_mode == "force":
             logger.info("RAG index mode=force, full rebuild.")
+            await self.vector_store.initialize(force_recreate=True)
+            return await self._full_index(
+                mappings=mappings,
+                progress_callback=progress_callback,
+                embedding_progress_callback=embedding_progress_callback,
+                storage_progress_callback=storage_progress_callback,
+                cancel_check=cancel_check,
+            )
+        if needs_rebuild and self._is_structural_rebuild_reason(rebuild_reason):
+            logger.info("RAG index mode=auto, full rebuild due to: %s", rebuild_reason)
+            await self.vector_store.initialize(force_recreate=True)
             return await self._full_index(
                 mappings=mappings,
                 progress_callback=progress_callback,
@@ -461,13 +472,9 @@ class CodeIndexer:
                 cancel_check=cancel_check,
             )
         if needs_rebuild:
-            logger.info("RAG index mode=auto, full rebuild due to: %s", rebuild_reason)
-            return await self._full_index(
-                mappings=mappings,
-                progress_callback=progress_callback,
-                embedding_progress_callback=embedding_progress_callback,
-                storage_progress_callback=storage_progress_callback,
-                cancel_check=cancel_check,
+            logger.info(
+                "RAG index mode=auto, rebuild skipped for non-structural reason: %s",
+                rebuild_reason,
             )
         logger.info("RAG index mode=auto, incremental update.")
         return await self._incremental_index(
@@ -476,6 +483,16 @@ class CodeIndexer:
             embedding_progress_callback=embedding_progress_callback,
             storage_progress_callback=storage_progress_callback,
             cancel_check=cancel_check,
+        )
+
+    @staticmethod
+    def _is_structural_rebuild_reason(rebuild_reason: str) -> bool:
+        if not rebuild_reason:
+            return False
+        return (
+            rebuild_reason.startswith("index_version_mismatch")
+            or rebuild_reason.startswith("embedding_")
+            or rebuild_reason.startswith("splitter_mismatch")
         )
 
     async def _full_index(
@@ -523,12 +540,15 @@ class CodeIndexer:
 
         if chunks:
             progress.status_message = f"Generating embeddings for {len(chunks)} code chunks"
-            await self._index_chunks(
+            indexed_count, dropped_count, failure_rate = await self._index_chunks(
                 chunks,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
                 cancel_check=cancel_check,
             )
+            progress.indexed_chunks = indexed_count
+            progress.dropped_chunks = dropped_count
+            progress.embedding_failure_rate = failure_rate
 
         project_hash = hashlib.md5(
             json.dumps(sorted(file_hashes.items())).encode("utf-8")
@@ -541,7 +561,8 @@ class CodeIndexer:
                 "max_file_chars": self.max_file_chars,
             }
         )
-        progress.indexed_chunks = len(chunks)
+        if not chunks:
+            progress.indexed_chunks = 0
         return progress
 
     async def _incremental_index(
@@ -605,12 +626,15 @@ class CodeIndexer:
 
         if changed_chunks:
             progress.status_message = f"Generating embeddings for {len(changed_chunks)} changed code chunks"
-            await self._index_chunks(
+            indexed_count, dropped_count, failure_rate = await self._index_chunks(
                 changed_chunks,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
                 cancel_check=cancel_check,
             )
+            progress.indexed_chunks = indexed_count
+            progress.dropped_chunks = dropped_count
+            progress.embedding_failure_rate = failure_rate
         else:
             progress.status_message = "No code chunk updates required; reused existing RAG index."
 
@@ -625,7 +649,8 @@ class CodeIndexer:
                 "max_file_chars": self.max_file_chars,
             }
         )
-        progress.indexed_chunks = len(changed_chunks)
+        if not changed_chunks:
+            progress.indexed_chunks = 0
         return progress
 
     async def _index_chunks(
@@ -634,7 +659,7 @@ class CodeIndexer:
         embedding_progress_callback: Any | None = None,
         storage_progress_callback: Any | None = None,
         cancel_check: Any | None = None,
-    ) -> None:
+    ) -> tuple[int, int, float]:
         unique_chunks: list[CodeChunk] = []
         seen_ids: set[str] = set()
         for chunk in chunks:
@@ -642,6 +667,9 @@ class CodeIndexer:
                 continue
             seen_ids.add(chunk.id)
             unique_chunks.append(chunk)
+
+        if not unique_chunks:
+            return 0, 0, 0.0
 
         texts = [chunk.to_embedding_text() for chunk in unique_chunks]
         configured_batch_size = Config.get("embedding_batch_size")
@@ -652,19 +680,55 @@ class CodeIndexer:
                 batch_size = 10 if self.embedding_service.provider.lower() == "ollama" else 50
         else:
             batch_size = 10 if self.embedding_service.provider.lower() == "ollama" else 50
-        embeddings = await self.embedding_service.embed_batch(
-            texts,
-            batch_size=batch_size,
-            progress_callback=embedding_progress_callback,
-            cancel_check=cancel_check,
-        )
+        try:
+            batch_result = await self.embedding_service.embed_batch(
+                texts,
+                batch_size=batch_size,
+                progress_callback=embedding_progress_callback,
+                cancel_check=cancel_check,
+            )
+        except EmbeddingUnavailableError as exc:
+            logger.error(
+                (
+                    "RAG embedding 聚合摘要: total_batches=%s failed_batches=%s "
+                    "failure_rate=%.4f first_error_code=%s reason=%s action=abort"
+                ),
+                exc.total_batches,
+                exc.failed_batches,
+                exc.failure_rate,
+                exc.first_error_code or "n/a",
+                exc.reason,
+            )
+            raise
+
+        if batch_result.failed_chunks:
+            logger.warning(
+                (
+                    "RAG embedding 聚合摘要: total_batches=%s failed_batches=%s "
+                    "failure_rate=%.4f first_error_code=%s reason=%s action=continue "
+                    "failed_chunks=%s total_chunks=%s"
+                ),
+                batch_result.total_batches,
+                batch_result.failed_batches,
+                batch_result.failure_rate,
+                batch_result.first_error_code or "n/a",
+                batch_result.failure_reason or "embedding_unavailable",
+                batch_result.failed_chunks,
+                batch_result.total_chunks,
+            )
+
+        success_chunks = [unique_chunks[idx] for idx in batch_result.success_indices]
+        if not success_chunks:
+            return 0, len(unique_chunks), batch_result.failure_rate
+
         await self.vector_store.add_documents(
-            ids=[chunk.id for chunk in unique_chunks],
-            embeddings=embeddings,
-            documents=[chunk.content for chunk in unique_chunks],
-            metadatas=[chunk.to_dict() for chunk in unique_chunks],
+            ids=[chunk.id for chunk in success_chunks],
+            embeddings=batch_result.embeddings,
+            documents=[chunk.content for chunk in success_chunks],
+            metadatas=[chunk.to_dict() for chunk in success_chunks],
             progress_callback=storage_progress_callback,
         )
+        return len(success_chunks), len(unique_chunks) - len(success_chunks), batch_result.failure_rate
 
     def _collect_mapped_files(self, mappings: list[SourceMapping]) -> list[tuple[str, str]]:
         files: list[tuple[str, str]] = []

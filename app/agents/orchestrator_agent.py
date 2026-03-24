@@ -1,6 +1,7 @@
 from typing import Any
 
 from app.agents.base_agent import BaseAgent
+from app.agents.skill_policy import derive_root_skills
 from core.ai_gateway.config import LLMConfig
 
 
@@ -12,8 +13,9 @@ class SpecterAgent(BaseAgent):
 
         state = config.get("state")
         if state is None or (hasattr(state, "parent_id") and state.parent_id is None):
-            # Grey rollout: only load the source-audit router by default.
-            default_skills = ["root_agent", "owasp_router"]
+            # Backward-compatible fallback for callers that do not pass llm_config.
+            # Primary root-skill selection is handled by startup entrypoints.
+            default_skills = derive_root_skills(config.get("scan_targets"))
 
         self.default_llm_config = LLMConfig(skills=default_skills)
 
@@ -109,7 +111,7 @@ class SpecterAgent(BaseAgent):
                     "memory-unsafe code paths, then spawn validation/reporting/fixing agents."
                     "\n- You MUST use AST-RAG tools before terminal keyword grep."
                 )
-            elif rag_status == "degraded":
+            elif rag_status in {"degraded", "pending_smoke"}:
                 task_description += (
                     "\n- Priority workflow: start with AST-RAG, but cross-check key results with read_file/grep."
                     "\n- If RAG results are consistently worse than direct tool lookups, stop using RAG tools and continue with direct code navigation."
