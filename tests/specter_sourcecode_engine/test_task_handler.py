@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
+from app.specter_sourcecode_engine.config import (
+    DEFAULT_RABBITMQ_URL,
+    SpecterControlPlaneBridgeConfig,
+)
 from app.specter_sourcecode_engine.models import (
     CANONICAL_ENGINE_TYPE,
     ScanExecutionRequest,
@@ -69,7 +72,7 @@ def _build_task_message() -> TaskScanMessage:
 def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     handler = TaskHandler(
         config=SpecterControlPlaneBridgeConfig(
-            rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
+            rabbitmq_url=DEFAULT_RABBITMQ_URL,
             task_exchange="engine.task.exchange",
             task_queue="engine.task.specter_sourcecode_agent_engine",
             task_routing_key="task.scan.specter_sourcecode_agent_engine",
@@ -106,7 +109,7 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
     handler = TaskHandler(
         config=SpecterControlPlaneBridgeConfig(
-            rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
+            rabbitmq_url=DEFAULT_RABBITMQ_URL,
             task_exchange="engine.task.exchange",
             task_queue="engine.task.specter_sourcecode_agent_engine",
             task_routing_key="task.scan.specter_sourcecode_agent_engine",
@@ -147,7 +150,7 @@ def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
 
 def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:
     config = SpecterControlPlaneBridgeConfig(
-        rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
+        rabbitmq_url=DEFAULT_RABBITMQ_URL,
         task_exchange="engine.task.exchange",
         task_queue="engine.task.specter_sourcecode_agent_engine",
         task_routing_key="task.scan.specter_sourcecode_agent_engine",

@@ -2,8 +2,18 @@ from __future__ import annotations
 
 from textwrap import dedent
 
+import yaml
+
 import app.specter_sourcecode_engine.config as config_module
-from app.specter_sourcecode_engine.config import CANONICAL_ENGINE_TYPE, load_engine_config
+from app.specter_sourcecode_engine.config import (
+    CANONICAL_ENGINE_TYPE,
+    DEFAULT_EVENT_EXCHANGE,
+    DEFAULT_POLL_INTERVAL_SEC,
+    DEFAULT_RABBITMQ_URL,
+    DEFAULT_TASK_EXCHANGE,
+    DEFAULT_WORKDIR,
+    load_engine_config,
+)
 
 
 def test_load_engine_config_reads_package_yaml(monkeypatch, tmp_path) -> None:
@@ -96,7 +106,23 @@ def test_load_engine_config_uses_canonical_defaults_without_yaml(monkeypatch, tm
 
     config = load_engine_config()
 
+    assert config.rabbitmq_url == DEFAULT_RABBITMQ_URL
+    assert config.task_exchange == DEFAULT_TASK_EXCHANGE
     assert config.task_queue == f"engine.task.{CANONICAL_ENGINE_TYPE}"
     assert config.task_routing_key == f"task.scan.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_queue == f"engine.task.cancel.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_routing_key == f"task.cancel.{CANONICAL_ENGINE_TYPE}"
+    assert config.event_exchange == DEFAULT_EVENT_EXCHANGE
+    assert config.workdir == (tmp_path / DEFAULT_WORKDIR).resolve()
+    assert config.poll_interval_sec == DEFAULT_POLL_INTERVAL_SEC
+
+
+def test_packaged_yaml_matches_builtin_defaults() -> None:
+    config_path = config_module._package_dir() / "config.yaml"
+    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+
+    assert payload["rabbitmq"]["url"] == DEFAULT_RABBITMQ_URL
+    assert payload["task"]["exchange"] == DEFAULT_TASK_EXCHANGE
+    assert payload["event"]["exchange"] == DEFAULT_EVENT_EXCHANGE
+    assert payload["workdir"] == f"./{DEFAULT_WORKDIR}"
+    assert payload["poll_interval_sec"] == DEFAULT_POLL_INTERVAL_SEC

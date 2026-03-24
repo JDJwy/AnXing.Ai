@@ -9,6 +9,12 @@ import yaml
 
 from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
 
+DEFAULT_RABBITMQ_URL = "amqp://specter:specter@127.0.0.1:15673/engine_bus"
+DEFAULT_TASK_EXCHANGE = "engine.task.exchange"
+DEFAULT_EVENT_EXCHANGE = "engine.event.exchange"
+DEFAULT_WORKDIR = ".specter_cp_bridge"
+DEFAULT_POLL_INTERVAL_SEC = 1.0
+
 
 @dataclass(frozen=True)
 class SpecterControlPlaneBridgeConfig:
@@ -37,7 +43,7 @@ def load_engine_config(
         _read_config_value(
             file_config,
             env_name="SPECTER_CP_WORKDIR",
-            fallback=".specter_cp_bridge",
+            fallback=DEFAULT_WORKDIR,
             dotted_key="workdir",
         )
     ).expanduser().resolve()
@@ -46,7 +52,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_RABBITMQ_URL",
-                fallback="amqp://guest:guest@127.0.0.1:5672/%2F",
+                fallback=DEFAULT_RABBITMQ_URL,
                 dotted_key="rabbitmq.url",
             )
         ),
@@ -54,7 +60,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_EXCHANGE",
-                fallback="engine.task.exchange",
+                fallback=DEFAULT_TASK_EXCHANGE,
                 dotted_key="task.exchange",
             )
         ),
@@ -94,7 +100,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_EVENT_EXCHANGE",
-                fallback="engine.event.exchange",
+                fallback=DEFAULT_EVENT_EXCHANGE,
                 dotted_key="event.exchange",
             )
         ),
@@ -103,7 +109,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_POLL_INTERVAL_SEC",
-                fallback=1.0,
+                fallback=DEFAULT_POLL_INTERVAL_SEC,
                 dotted_key="poll_interval_sec",
             )
         ),

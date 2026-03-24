@@ -1,5 +1,5 @@
 rabbitmq:
-  url: amqp://guest:guest@127.0.0.1:5672/%2F
+  url: amqp://specter:specter@127.0.0.1:15673/engine_bus
 
 task:
   exchange: engine.task.exchange
