@@ -6,6 +6,101 @@ import types
 from types import SimpleNamespace
 
 
+def _load_cli_main_module(monkeypatch):
+    class FakeLogger:
+        def __init__(self) -> None:
+            self.records: list[tuple[str, str]] = []
+
+        def info(self, message: str, *args) -> None:
+            self.records.append(("info", message % args if args else message))
+
+        def error(self, message: str, *args) -> None:
+            self.records.append(("error", message % args if args else message))
+
+        def debug(self, message: str, *args) -> None:
+            self.records.append(("debug", message % args if args else message))
+
+    fake_logger = FakeLogger()
+
+    fake_litellm_module = types.ModuleType("litellm")
+    fake_litellm_module.in_memory_llm_clients_cache = None
+
+    fake_docker_module = types.ModuleType("docker")
+    fake_docker_errors_module = types.ModuleType("docker.errors")
+
+    class FakeDockerException(Exception):
+        pass
+
+    fake_docker_errors_module.DockerException = FakeDockerException
+    fake_docker_module.errors = fake_docker_errors_module
+
+    fake_app_module = types.ModuleType("app")
+    fake_app_config_module = types.ModuleType("app.config")
+
+    class FakeConfig:
+        values = {"specter_image": "specter-sandbox-ubuntu:latest"}
+
+        @staticmethod
+        def get(name: str) -> str | None:
+            return FakeConfig.values.get(name)
+
+    fake_app_config_module.Config = FakeConfig
+    fake_app_config_module.apply_saved_config = lambda *args, **kwargs: None
+    fake_app_config_module.save_current_config = lambda *args, **kwargs: None
+    fake_app_module.config = fake_app_config_module
+
+    fake_cli_cli_module = types.ModuleType("cli.cli")
+    fake_cli_cli_module.run_cli = lambda *args, **kwargs: None
+
+    fake_cli_utils_module = types.ModuleType("cli.utils")
+    fake_cli_utils_module.assign_workspace_subdirs = lambda *args, **kwargs: None
+    fake_cli_utils_module.check_docker_connection = lambda *args, **kwargs: None
+    fake_cli_utils_module.clone_repository = lambda *args, **kwargs: None
+    fake_cli_utils_module.collect_local_sources = lambda *args, **kwargs: []
+    fake_cli_utils_module.generate_run_name = lambda *args, **kwargs: "run-1"
+    fake_cli_utils_module.image_exists = lambda *args, **kwargs: False
+    fake_cli_utils_module.infer_target_type = lambda *args, **kwargs: "repo"
+    fake_cli_utils_module.rewrite_localhost_targets = lambda *args, **kwargs: None
+    fake_cli_utils_module.validate_config_file = lambda *args, **kwargs: None
+    fake_cli_utils_module.validate_llm_response = lambda *args, **kwargs: None
+
+    fake_ai_gateway_client_module = types.ModuleType("core.ai_gateway.client")
+    fake_ai_gateway_client_module.MODE_NON_STREAM = "non_stream"
+    fake_ai_gateway_client_module.MODE_STREAM = "stream"
+    fake_ai_gateway_client_module.call_llm_completion = lambda *args, **kwargs: None
+    fake_ai_gateway_client_module.describe_exception_briefly = lambda exc: str(exc)
+    fake_ai_gateway_client_module.set_completion_mode = lambda *args, **kwargs: None
+
+    fake_docker_runtime_module = types.ModuleType("core.sandbox.docker_runtime")
+    fake_docker_runtime_module.HOST_GATEWAY_HOSTNAME = "host.docker.internal"
+
+    fake_ops_signal_module = types.ModuleType("core.ops_signal")
+    fake_ops_signal_module.posthog = object()
+
+    fake_scan_journal_module = types.ModuleType("core.ops_signal.scan_journal")
+    fake_scan_journal_module.get_global_tracer = lambda: None
+
+    fake_logging_module = types.ModuleType("core.foundation.logging")
+    fake_logging_module.get_logger = lambda name: fake_logger
+    fake_logging_module.setup_logging = lambda *args, **kwargs: None
+
+    monkeypatch.setitem(sys.modules, "litellm", fake_litellm_module)
+    monkeypatch.setitem(sys.modules, "docker", fake_docker_module)
+    monkeypatch.setitem(sys.modules, "docker.errors", fake_docker_errors_module)
+    monkeypatch.setitem(sys.modules, "app", fake_app_module)
+    monkeypatch.setitem(sys.modules, "app.config", fake_app_config_module)
+    monkeypatch.setitem(sys.modules, "cli.cli", fake_cli_cli_module)
+    monkeypatch.setitem(sys.modules, "cli.utils", fake_cli_utils_module)
+    monkeypatch.setitem(sys.modules, "core.ai_gateway.client", fake_ai_gateway_client_module)
+    monkeypatch.setitem(sys.modules, "core.sandbox.docker_runtime", fake_docker_runtime_module)
+    monkeypatch.setitem(sys.modules, "core.ops_signal", fake_ops_signal_module)
+    monkeypatch.setitem(sys.modules, "core.ops_signal.scan_journal", fake_scan_journal_module)
+    monkeypatch.setitem(sys.modules, "core.foundation.logging", fake_logging_module)
+    sys.modules.pop("cli.main", None)
+    module = importlib.import_module("cli.main")
+    return module, fake_logger
+
+
 def test_run_cli_accepts_external_tracer_and_max_iterations(monkeypatch) -> None:
     captured_agent_config: dict[str, object] = {}
     signal_calls: list[tuple[int, object]] = []
@@ -128,3 +223,40 @@ def test_run_cli_accepts_external_tracer_and_max_iterations(monkeypatch) -> None
     assert signal_calls == []
     assert tracer.scan_config["max_iterations"] == 123
     assert callback_reports == [{"id": "vuln-1"}]
+
+
+def test_prepare_docker_image_logs_failed_go_install_output(monkeypatch, tmp_path) -> None:
+    cli_main_module, fake_logger = _load_cli_main_module(monkeypatch)
+
+    docker_dir = tmp_path / "docker"
+    docker_dir.mkdir()
+    (docker_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+
+    class FakeAPI:
+        @staticmethod
+        def build(**kwargs):
+            yield {"stream": "Step 15/59 : RUN go install github.com/projectdiscovery/httpx/cmd/httpx@latest"}
+            yield {"stream": "go: downloading github.com/projectdiscovery/httpx v1.7.1"}
+            yield {"stream": "internal/buildcfg: undefined: slices.Sort"}
+            yield {
+                "error": "The command '/bin/sh -c go install github.com/projectdiscovery/httpx/cmd/httpx@latest' returned a non-zero code: 1"
+            }
+
+    class FakeClient:
+        api = FakeAPI()
+
+    monkeypatch.setattr(cli_main_module, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(cli_main_module, "check_docker_connection", lambda: FakeClient())
+    monkeypatch.setattr(cli_main_module, "image_exists", lambda client, image_name: False)
+
+    try:
+        cli_main_module.prepare_docker_image()
+    except SystemExit as exc:
+        assert exc.code == 1
+    else:
+        raise AssertionError("prepare_docker_image 应在镜像构建失败时退出")
+
+    error_messages = [message for level, message in fake_logger.records if level == "error"]
+    assert error_messages
+    assert "失败步骤=15/59 RUN go install github.com/projectdiscovery/httpx/cmd/httpx@latest" in error_messages[-1]
+    assert "步骤输出=go: downloading github.com/projectdiscovery/httpx v1.7.1 || internal/buildcfg: undefined: slices.Sort" in error_messages[-1]

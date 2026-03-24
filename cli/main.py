@@ -50,6 +50,7 @@ from core.foundation.logging import get_logger, setup_logging
 
 logger = get_logger(__name__)
 STEP_LOG_PATTERN = re.compile(r"^Step\s+(\d+)/(\d+)\s*:\s*(.+)$")
+MAX_STEP_OUTPUT_LINES = 40
 
 
 def _close_litellm_clients() -> None:
@@ -133,6 +134,10 @@ def _log_build_progress_line(image_name: str, line: dict[str, Any], state: dict[
             step_match = STEP_LOG_PATTERN.match(text)
             if step_match:
                 step, total, detail = step_match.groups()
+                state["current_step"] = step
+                state["current_total"] = total
+                state["current_detail"] = detail
+                state["current_step_output"] = []
                 logger.info(
                     "事件=image_build_progress 说明=构建步骤 字段=image=%s,step=%s,total=%s,detail=%s",
                     image_name,
@@ -149,6 +154,11 @@ def _log_build_progress_line(image_name: str, line: dict[str, Any], state: dict[
             if text.startswith("Successfully tagged"):
                 logger.info("事件=image_build_progress 说明=镜像标签写入完成 字段=image=%s,detail=%s", image_name, text)
                 continue
+
+            current_step_output = state.setdefault("current_step_output", [])
+            current_step_output.append(text)
+            if len(current_step_output) > MAX_STEP_OUTPUT_LINES:
+                del current_step_output[:-MAX_STEP_OUTPUT_LINES]
 
     status = line.get("status")
     if isinstance(status, str):
@@ -169,6 +179,37 @@ def _log_build_progress_line(image_name: str, line: dict[str, Any], state: dict[
         if image_id and image_id != state.get("image_id"):
             state["image_id"] = image_id
             logger.info("事件=image_build_progress 说明=镜像ID生成 字段=image=%s,image_id=%s", image_name, image_id)
+
+
+def _format_build_failure_error(line: dict[str, Any], state: dict[str, Any]) -> str:
+    error_messages: list[str] = []
+
+    error_text = line.get("error")
+    if isinstance(error_text, str) and error_text.strip():
+        error_messages.append(error_text.strip())
+
+    error_detail = line.get("errorDetail")
+    if isinstance(error_detail, dict):
+        detail_message = error_detail.get("message")
+        if isinstance(detail_message, str) and detail_message.strip() and detail_message.strip() not in error_messages:
+            error_messages.append(detail_message.strip())
+
+    formatted_error = " | ".join(error_messages) or "docker_build_failed"
+    step_output = state.get("current_step_output") or []
+    step = state.get("current_step")
+    total = state.get("current_total")
+    detail = state.get("current_detail")
+
+    if not step_output:
+        return formatted_error
+
+    sanitized_output = " || ".join(line.strip() for line in step_output if isinstance(line, str) and line.strip())
+    if not sanitized_output:
+        return formatted_error
+
+    if step and total and detail:
+        return f"{formatted_error} | 失败步骤={step}/{total} {detail} | 步骤输出={sanitized_output}"
+    return f"{formatted_error} | 步骤输出={sanitized_output}"
 
 
 def prepare_docker_image() -> None:
@@ -195,6 +236,10 @@ def prepare_docker_image() -> None:
         "seen_stream_lines": set(),
         "layer_status": {},
         "image_id": None,
+        "current_step": None,
+        "current_total": None,
+        "current_detail": None,
+        "current_step_output": [],
     }
     try:
         for line in client.api.build(
@@ -208,7 +253,7 @@ def prepare_docker_image() -> None:
             if isinstance(line, dict):
                 _log_build_progress_line(image_name, line, progress_state)
                 if line.get("error"):
-                    raise DockerException(line["error"])
+                    raise DockerException(_format_build_failure_error(line, progress_state))
     except DockerException as e:
         logger.error("事件=image_build_failed 说明=镜像构建失败 字段=image=%s,error=%s", image_name, e)
         sys.exit(1)
