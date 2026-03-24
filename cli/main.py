@@ -22,7 +22,10 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from app.config import Config, apply_saved_config, save_current_config
-from cli.cli import run_cli
+from app.specter_sourcecode_engine.execution import (
+    build_scan_execution_request,
+    execute_scan_request,
+)
 from cli.utils import (
     assign_workspace_subdirs,
     check_docker_connection,
@@ -487,7 +490,7 @@ def main() -> None:
             args.run_name,
             len(args.targets_info),
         )
-        run_cli(args)
+        execute_scan_request(build_scan_execution_request(args))
     except KeyboardInterrupt:
         exit_reason = "interrupted"
     except Exception as e:  # noqa: BLE001
