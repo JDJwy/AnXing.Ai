@@ -119,9 +119,18 @@ python3 main.py \
 如果需要把当前引擎接入 Specter control-plane，请使用应用层 bridge 入口，不要复用 CLI/TUI：
 
 ```bash
-cp .specter_cp_bridge/config.example.yaml .specter_cp_bridge/config.yaml
+vim app/specter_sourcecode_engine/config.yaml
 poetry run python -m app.specter_sourcecode_engine.bootstrap
 ```
+
+默认约定配置文件路径：
+
+- `./app/specter_sourcecode_engine/config.yaml`
+- `./app/specter_sourcecode_engine/config.yml`
+- `./.specter_cp_bridge/config.yaml`
+- `./.specter_cp_bridge/config.yml`
+
+其中仓库已经内置了 `app/specter_sourcecode_engine/config.yaml`，通常只需要按环境修改 RabbitMQ 地址和 `workdir`。
 
 默认 canonical 队列与路由键已对齐为：
 

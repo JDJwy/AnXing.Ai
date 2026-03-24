@@ -1,17 +1,65 @@
 from __future__ import annotations
 
+from textwrap import dedent
+
+import app.specter_sourcecode_engine.config as config_module
 from app.specter_sourcecode_engine.config import CANONICAL_ENGINE_TYPE, load_engine_config
+
+
+def test_load_engine_config_reads_package_yaml(monkeypatch, tmp_path) -> None:
+    package_dir = tmp_path / "app" / "specter_sourcecode_engine"
+    package_dir.mkdir(parents=True, exist_ok=True)
+    (package_dir / "config.yaml").write_text(
+        dedent(
+            """
+            rabbitmq:
+              url: amqp://specter:specter@127.0.0.1:15673/engine_bus
+            task:
+              exchange: engine.task.exchange
+              queue: engine.task.specter_sourcecode_agent_engine
+              routing_key: task.scan.specter_sourcecode_agent_engine
+              cancel_queue: engine.task.cancel.specter_sourcecode_agent_engine
+              cancel_routing_key: task.cancel.specter_sourcecode_agent_engine
+            event:
+              exchange: engine.event.exchange
+            workdir: ./runtime
+            poll_interval_sec: 2.5
+            """
+        ).strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_module, "_package_dir", lambda: package_dir)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SPECTER_CP_CONFIG_PATH", raising=False)
+    monkeypatch.delenv("SPECTER_CP_RABBITMQ_URL", raising=False)
+    monkeypatch.delenv("SPECTER_CP_TASK_QUEUE", raising=False)
+
+    config = load_engine_config()
+
+    assert config.rabbitmq_url == "amqp://specter:specter@127.0.0.1:15673/engine_bus"
+    assert config.task_queue == "engine.task.specter_sourcecode_agent_engine"
+    assert config.task_cancel_queue == "engine.task.cancel.specter_sourcecode_agent_engine"
+    assert config.task_cancel_routing_key == "task.cancel.specter_sourcecode_agent_engine"
+    assert config.event_exchange == "engine.event.exchange"
+    assert config.workdir == (tmp_path / "runtime").resolve()
+    assert config.poll_interval_sec == 2.5
+    assert config.config_path == (package_dir / "config.yaml").resolve()
 
 
 def test_load_engine_config_prefers_environment(monkeypatch, tmp_path) -> None:
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        """
-rabbitmq:
-  url: amqp://yaml
-task:
-  queue: engine.task.yaml
-""".strip(),
+        dedent(
+            """
+            rabbitmq:
+              url: amqp://yaml
+            task:
+              queue: engine.task.yaml
+              routing_key: task.scan.yaml
+            """
+        ).strip()
+        + "\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("SPECTER_CP_CONFIG_PATH", str(config_path))
@@ -22,10 +70,11 @@ task:
 
     assert config.rabbitmq_url == "amqp://env"
     assert config.task_queue == "engine.task.env"
+    assert config.task_routing_key == "task.scan.yaml"
     assert config.config_path == config_path
 
 
-def test_load_engine_config_uses_canonical_defaults(monkeypatch, tmp_path) -> None:
+def test_load_engine_config_uses_canonical_defaults_without_yaml(monkeypatch, tmp_path) -> None:
     for key in (
         "SPECTER_CP_CONFIG_PATH",
         "SPECTER_CP_RABBITMQ_URL",
@@ -38,6 +87,11 @@ def test_load_engine_config_uses_canonical_defaults(monkeypatch, tmp_path) -> No
         "SPECTER_CP_POLL_INTERVAL_SEC",
     ):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        config_module,
+        "_package_dir",
+        lambda: tmp_path / "missing-package-dir",
+    )
     monkeypatch.chdir(tmp_path)
 
     config = load_engine_config()

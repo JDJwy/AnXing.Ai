@@ -39,6 +39,7 @@ packages = [
 include = [
   "LICENSE",
   "README.md",
+  "app/specter_sourcecode_engine/config.yaml",
   "app/prompts/**/*.jinja",
   "app/skills/**/*.md",
   "core/**/*.xml"

@@ -129,10 +129,18 @@ def _resolve_engine_config_path(*, config_path: str | Path | None) -> Path | Non
 def _default_config_candidates() -> list[Path]:
     """返回默认的 bridge 配置候选路径。"""
     current_dir = Path.cwd()
+    package_dir = _package_dir()
     return [
+        package_dir / "config.yaml",
+        package_dir / "config.yml",
         current_dir / ".specter_cp_bridge" / "config.yaml",
         current_dir / ".specter_cp_bridge" / "config.yml",
     ]
+
+
+def _package_dir() -> Path:
+    """返回 bridge 包目录。"""
+    return Path(__file__).resolve().parent
 
 
 def _load_config_file(*, config_path: Path | None) -> dict[str, Any]:
