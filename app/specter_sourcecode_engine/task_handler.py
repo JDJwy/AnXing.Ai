@@ -10,17 +10,14 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
-from app.specter_sourcecode_engine.models import (
-    ArtifactUploadTarget,
-    ScanExecutionRequest,
-    TaskScanMessage,
-)
+from app.specter_sourcecode_engine.models import ArtifactUploadTarget, TaskScanMessage
 from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
 
 
@@ -192,28 +189,23 @@ class TaskHandler:
         source_root: Path,
         tracer: ControlPlaneTracer,
     ) -> None:
-        request = self._build_scan_request(task_message=task_message, source_root=source_root)
+        args = self._build_scan_args(task_message=task_message, source_root=source_root)
         env_overrides = self._build_env_overrides(task_message=task_message)
         logger.info(
             "源码扫描运行参数已构建。execution_id=%s run_name=%s scan_mode=%s max_iterations=%s source_root=%s",
             task_message.execution_id,
-            request.run_name,
-            request.scan_mode,
-            request.max_iterations,
+            args.run_name,
+            args.scan_mode,
+            args.max_iterations,
             source_root,
         )
         with _temporary_environment(env_overrides):
-            self._execute_scan_request(
-                request,
+            self._invoke_run_cli(
+                args,
                 tracer=tracer,
             )
 
-    def _build_scan_request(
-        self,
-        *,
-        task_message: TaskScanMessage,
-        source_root: Path,
-    ) -> ScanExecutionRequest:
+    def _build_scan_args(self, *, task_message: TaskScanMessage, source_root: Path) -> SimpleNamespace:
         engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
         runtime_config = (
             engine_config.get("runtime", {})
@@ -236,14 +228,13 @@ class TaskHandler:
                 "workspace_subdir": "source",
             }
         ]
-        return ScanExecutionRequest(
+        return SimpleNamespace(
             run_name=task_message.execution_id,
-            targets_info=targets_info,
             scan_mode=str(engine_config.get("scan_mode", "deep")),
             instruction=str(engine_config.get("instruction", "")),
+            targets_info=targets_info,
             local_sources=local_sources,
             max_iterations=int(runtime_config.get("max_iterations", 300)),
-            non_interactive=True,
             disable_rag_progress=True,
         )
 
@@ -277,16 +268,11 @@ class TaskHandler:
         }
         return {key: value for key, value in overrides.items() if value is not None}
 
-    def _execute_scan_request(
-        self,
-        request: ScanExecutionRequest,
-        *,
-        tracer: ControlPlaneTracer,
-    ) -> None:
-        from app.specter_sourcecode_engine.execution import execute_scan_request
+    def _invoke_run_cli(self, args: SimpleNamespace, *, tracer: ControlPlaneTracer) -> None:
+        from cli.cli import run_cli
 
-        execute_scan_request(
-            request,
+        run_cli(
+            args,
             tracer=tracer,
             install_signal_handlers=False,
         )

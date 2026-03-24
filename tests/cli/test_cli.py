@@ -34,8 +34,7 @@ def _load_cli_main_module(monkeypatch):
     fake_docker_errors_module.DockerException = FakeDockerException
     fake_docker_module.errors = fake_docker_errors_module
 
-    fake_app_package = types.ModuleType("app")
-    fake_app_package.__path__ = []
+    fake_app_module = types.ModuleType("app")
     fake_app_config_module = types.ModuleType("app.config")
 
     class FakeConfig:
@@ -48,12 +47,10 @@ def _load_cli_main_module(monkeypatch):
     fake_app_config_module.Config = FakeConfig
     fake_app_config_module.apply_saved_config = lambda *args, **kwargs: None
     fake_app_config_module.save_current_config = lambda *args, **kwargs: None
+    fake_app_module.config = fake_app_config_module
 
-    fake_engine_package = types.ModuleType("app.specter_sourcecode_engine")
-    fake_engine_package.__path__ = []
-    fake_execution_module = types.ModuleType("app.specter_sourcecode_engine.execution")
-    fake_execution_module.build_scan_execution_request = lambda args: args
-    fake_execution_module.execute_scan_request = lambda request, **kwargs: None
+    fake_cli_cli_module = types.ModuleType("cli.cli")
+    fake_cli_cli_module.run_cli = lambda *args, **kwargs: None
 
     fake_cli_utils_module = types.ModuleType("cli.utils")
     fake_cli_utils_module.assign_workspace_subdirs = lambda *args, **kwargs: None
@@ -90,14 +87,9 @@ def _load_cli_main_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "litellm", fake_litellm_module)
     monkeypatch.setitem(sys.modules, "docker", fake_docker_module)
     monkeypatch.setitem(sys.modules, "docker.errors", fake_docker_errors_module)
-    monkeypatch.setitem(sys.modules, "app", fake_app_package)
+    monkeypatch.setitem(sys.modules, "app", fake_app_module)
     monkeypatch.setitem(sys.modules, "app.config", fake_app_config_module)
-    monkeypatch.setitem(sys.modules, "app.specter_sourcecode_engine", fake_engine_package)
-    monkeypatch.setitem(
-        sys.modules,
-        "app.specter_sourcecode_engine.execution",
-        fake_execution_module,
-    )
+    monkeypatch.setitem(sys.modules, "cli.cli", fake_cli_cli_module)
     monkeypatch.setitem(sys.modules, "cli.utils", fake_cli_utils_module)
     monkeypatch.setitem(sys.modules, "core.ai_gateway.client", fake_ai_gateway_client_module)
     monkeypatch.setitem(sys.modules, "core.sandbox.docker_runtime", fake_docker_runtime_module)
@@ -109,7 +101,7 @@ def _load_cli_main_module(monkeypatch):
     return module, fake_logger
 
 
-def test_execute_scan_request_accepts_external_tracer_and_max_iterations(monkeypatch) -> None:
+def test_run_cli_accepts_external_tracer_and_max_iterations(monkeypatch) -> None:
     captured_agent_config: dict[str, object] = {}
     signal_calls: list[tuple[int, object]] = []
     callback_reports: list[dict] = []
@@ -206,20 +198,15 @@ def test_execute_scan_request_accepts_external_tracer_and_max_iterations(monkeyp
     monkeypatch.setitem(sys.modules, "core.ai_gateway.config", fake_llm_config_module)
     monkeypatch.setitem(sys.modules, "core.rag", fake_rag_module)
     monkeypatch.setitem(sys.modules, "core.ops_signal.scan_journal", fake_scan_journal_module)
-    sys.modules.pop("app.specter_sourcecode_engine.execution", None)
-    sys.modules.pop("app.specter_sourcecode_engine", None)
-    execution_module = importlib.import_module("app.specter_sourcecode_engine.execution")
+    sys.modules.pop("cli.cli", None)
+    cli_module = importlib.import_module("cli.cli")
 
-    monkeypatch.setattr(execution_module.atexit, "register", lambda func: None)
-    monkeypatch.setattr(
-        execution_module.signal,
-        "signal",
-        lambda sig, handler: signal_calls.append((sig, handler)),
-    )
+    monkeypatch.setattr(cli_module.atexit, "register", lambda func: None)
+    monkeypatch.setattr(cli_module.signal, "signal", lambda sig, handler: signal_calls.append((sig, handler)))
 
     tracer = FakeTracer("run-1")
     tracer.vulnerability_found_callback = callback_reports.append
-    request = execution_module.ScanExecutionRequest(
+    args = SimpleNamespace(
         run_name="run-1",
         scan_mode="standard",
         targets_info=[],
@@ -228,11 +215,7 @@ def test_execute_scan_request_accepts_external_tracer_and_max_iterations(monkeyp
         disable_rag_progress=True,
     )
 
-    execution_module.execute_scan_request(
-        request,
-        tracer=tracer,
-        install_signal_handlers=False,
-    )
+    cli_module.run_cli(args, tracer=tracer, install_signal_handlers=False)
     assert callable(tracer.vulnerability_found_callback)
     tracer.vulnerability_found_callback({"id": "vuln-1"})
 
@@ -240,44 +223,6 @@ def test_execute_scan_request_accepts_external_tracer_and_max_iterations(monkeyp
     assert signal_calls == []
     assert tracer.scan_config["max_iterations"] == 123
     assert callback_reports == [{"id": "vuln-1"}]
-
-
-def test_run_cli_delegates_to_shared_entrypoint(monkeypatch) -> None:
-    fake_execution_module = types.ModuleType("app.specter_sourcecode_engine.execution")
-    captured: dict[str, object] = {}
-
-    def fake_build_scan_execution_request(args):
-        captured["args"] = args
-        return "request-object"
-
-    def fake_execute_scan_request(request, *, tracer, install_signal_handlers):
-        captured["request"] = request
-        captured["tracer"] = tracer
-        captured["install_signal_handlers"] = install_signal_handlers
-
-    fake_execution_module.build_scan_execution_request = fake_build_scan_execution_request
-    fake_execution_module.execute_scan_request = fake_execute_scan_request
-
-    fake_scan_journal_module = types.ModuleType("core.ops_signal.scan_journal")
-    fake_scan_journal_module.Tracer = object
-
-    monkeypatch.setitem(
-        sys.modules,
-        "app.specter_sourcecode_engine.execution",
-        fake_execution_module,
-    )
-    monkeypatch.setitem(sys.modules, "core.ops_signal.scan_journal", fake_scan_journal_module)
-    sys.modules.pop("cli.cli", None)
-    cli_module = importlib.import_module("cli.cli")
-
-    args = SimpleNamespace(run_name="run-1")
-    tracer = object()
-    cli_module.run_cli(args, tracer=tracer, install_signal_handlers=False)
-
-    assert captured["args"] is args
-    assert captured["request"] == "request-object"
-    assert captured["tracer"] is tracer
-    assert captured["install_signal_handlers"] is False
 
 
 def test_prepare_docker_image_logs_failed_go_install_output(monkeypatch, tmp_path) -> None:
