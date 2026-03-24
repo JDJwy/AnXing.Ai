@@ -12,6 +12,7 @@ Specter 是一个基于 LLM 的安全测试 / 代码审计 CLI 工具，支持�
 - Python 3.12+
 - Docker
 - Git（目标为仓库时需要）
+- Poetry
 
 ## 安装
 使用虚拟环境：
@@ -19,10 +20,18 @@ Specter 是一个基于 LLM 的安全测试 / 代码审计 CLI 工具，支持�
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -U pip
-pip install -r requirements-base.txt
+pip install poetry
 ```
 
-说明：Docker 镜像内会安装 `requirements-sandbox.txt` 中的依赖与安全工具，默认不需要在本机安装该文件里的依赖。
+安装项目依赖（开发机本地运行）：
+```bash
+poetry install
+```
+
+安装沙箱依赖（仅在需要本地复现沙箱依赖时）：
+```bash
+poetry install --without dev --extras sandbox
+```
 
 ## 配置
  LLM 配置：
@@ -105,6 +114,18 @@ python3 main.py \
 ```
 
 说明：首次运行会构建 Docker 镜像 `specter-sandbox-ubuntu:latest`，包含大量安全工具，耗时较长属正常现象。
+
+镜像构建日志模式（默认 `both`）：
+```bash
+export SPECTER_DOCKER_BUILD_LOG_MODE=both   # raw | structured | both
+export SPECTER_DOCKER_BUILD_TAIL_LINES=200  # 构建失败时回显的原始日志尾部行数
+python3 main.py --target ~/work/vulnerability_discovery/pcl
+```
+
+## 本地/CI 检查
+```bash
+bash scripts/check_no_legacy_requirements.sh
+```
 
 ## 输出与目录
 - 日志：`specter_runs/<run_name>/logs/`

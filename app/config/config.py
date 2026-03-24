@@ -64,6 +64,8 @@ class Config:
     specter_sandbox_execution_timeout = "120"
     specter_sandbox_connect_timeout = "10"
     specter_preserve_sandbox_container = "true"
+    specter_docker_build_log_mode = "both"
+    specter_docker_build_tail_lines = "200"
 
     # Telemetry
     specter_telemetry = "0"
