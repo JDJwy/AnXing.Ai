@@ -9,9 +9,10 @@ import shutil
 import tarfile
 import tempfile
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -38,6 +39,7 @@ class TaskHandler:
             tempfile.mkdtemp(prefix="specter-sourcecode-", dir=str(self._config.workdir))
         )
         heartbeat_task: asyncio.Task[None] | None = None
+        artifact_upload_summary: dict[str, Any] | None = None
         tracer = ControlPlaneTracer(run_name=task_message.execution_id, emitter=emitter)
         run_dir = _resolve_run_dir(run_name=task_message.execution_id)
         logger.info(
@@ -107,7 +109,7 @@ class TaskHandler:
                     "message": "扫描完成，开始上传结果",
                 },
             )
-            await asyncio.to_thread(
+            artifact_upload_summary = await asyncio.to_thread(
                 self._upload_artifacts,
                 task_message=task_message,
                 run_dir=run_dir,
@@ -116,11 +118,10 @@ class TaskHandler:
             )
             emitter.publish(
                 event_type="task_completed",
-                payload={
-                    "stage": "completed",
-                    "summary": _build_summary(tracer=tracer),
-                    "finding_counts": _count_findings(tracer.vulnerability_reports),
-                },
+                payload=_build_task_completed_payload(
+                    tracer=tracer,
+                    artifact_upload_summary=artifact_upload_summary,
+                ),
             )
             logger.info(
                 "源码扫描任务处理完成。execution_id=%s session_id=%s run_dir=%s",
@@ -134,7 +135,7 @@ class TaskHandler:
         except SystemExit as exc:
             await _cancel_task(task=heartbeat_task)
             heartbeat_task = None
-            await asyncio.to_thread(
+            artifact_upload_summary = await asyncio.to_thread(
                 self._upload_artifacts,
                 task_message=task_message,
                 run_dir=run_dir,
@@ -153,13 +154,14 @@ class TaskHandler:
                     "stage": "failed",
                     "error_code": "SPECTER_SOURCECODE_SCAN_EXITED",
                     "message": f"扫描进程以退出码 {exit_code} 结束。",
+                    "artifact_uploads": artifact_upload_summary or _empty_artifact_upload_summary(),
                 },
             )
             raise
         except Exception as exc:
             await _cancel_task(task=heartbeat_task)
             heartbeat_task = None
-            await asyncio.to_thread(
+            artifact_upload_summary = await asyncio.to_thread(
                 self._upload_artifacts,
                 task_message=task_message,
                 run_dir=run_dir,
@@ -178,6 +180,7 @@ class TaskHandler:
                     "stage": "failed",
                     "error_code": "SPECTER_SOURCECODE_TASK_FAILED",
                     "message": str(exc),
+                    "artifact_uploads": artifact_upload_summary or _empty_artifact_upload_summary(),
                 },
             )
             raise
@@ -296,13 +299,31 @@ class TaskHandler:
         run_dir: Path,
         workdir: Path,
         emitter: TaskEventEmitter,
-    ) -> None:
+    ) -> dict[str, Any]:
+        summary = _empty_artifact_upload_summary()
         for artifact_target in task_message.artifacts:
-            artifact_path = self._resolve_artifact_path(
-                artifact_target=artifact_target,
-                run_dir=run_dir,
-                workdir=workdir,
-            )
+            try:
+                artifact_path = self._resolve_artifact_path(
+                    artifact_target=artifact_target,
+                    run_dir=run_dir,
+                    workdir=workdir,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "结果对象准备失败。execution_id=%s artifact_type=%s bucket=%s object_key=%s",
+                    task_message.execution_id,
+                    artifact_target.artifact_type,
+                    artifact_target.bucket,
+                    artifact_target.object_key,
+                )
+                summary["failed"].append(
+                    _build_artifact_failure(
+                        artifact_target=artifact_target,
+                        error_code="ARTIFACT_PREPARE_FAILED",
+                        error_message=str(exc),
+                    )
+                )
+                continue
             if artifact_path is None or not artifact_path.exists():
                 logger.info(
                     "结果对象缺失，跳过上传。execution_id=%s artifact_type=%s object_key=%s",
@@ -310,12 +331,56 @@ class TaskHandler:
                     artifact_target.artifact_type,
                     artifact_target.object_key,
                 )
+                summary["skipped"].append(
+                    {
+                        "artifact_type": artifact_target.artifact_type,
+                        "bucket": artifact_target.bucket,
+                        "object_key": artifact_target.object_key,
+                        "reason": "artifact_missing",
+                    }
+                )
                 continue
-            _upload_artifact(
-                upload_url=artifact_target.upload_url,
-                file_path=artifact_path,
-                content_type=artifact_target.content_type,
-            )
+            expired_at = _resolve_presigned_upload_expiry(upload_url=artifact_target.upload_url)
+            if expired_at is not None:
+                logger.warning(
+                    "结果对象上传地址已过期，跳过上传。execution_id=%s artifact_type=%s bucket=%s object_key=%s expired_at=%s",
+                    task_message.execution_id,
+                    artifact_target.artifact_type,
+                    artifact_target.bucket,
+                    artifact_target.object_key,
+                    expired_at,
+                )
+                summary["failed"].append(
+                    _build_artifact_failure(
+                        artifact_target=artifact_target,
+                        error_code="UPLOAD_URL_EXPIRED",
+                        error_message="结果对象上传地址已过期。",
+                        expired_at=expired_at,
+                    )
+                )
+                continue
+            try:
+                _upload_artifact(
+                    upload_url=artifact_target.upload_url,
+                    file_path=artifact_path,
+                    content_type=artifact_target.content_type,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "结果对象上传失败。execution_id=%s artifact_type=%s bucket=%s object_key=%s error=%s",
+                    task_message.execution_id,
+                    artifact_target.artifact_type,
+                    artifact_target.bucket,
+                    artifact_target.object_key,
+                    exc,
+                )
+                summary["failed"].append(
+                    _build_artifact_failure_from_exception(
+                        artifact_target=artifact_target,
+                        exc=exc,
+                    )
+                )
+                continue
             artifact_sha256 = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
             emitter.publish(
                 event_type="artifact_ready",
@@ -328,6 +393,24 @@ class TaskHandler:
                     "metadata": artifact_target.metadata,
                 },
             )
+            summary["uploaded"].append(
+                {
+                    "artifact_type": artifact_target.artifact_type,
+                    "bucket": artifact_target.bucket,
+                    "object_key": artifact_target.object_key,
+                    "sha256": artifact_sha256,
+                    "size": artifact_path.stat().st_size,
+                }
+            )
+        _finalize_artifact_upload_summary(summary=summary)
+        logger.info(
+            "结果对象上传阶段结束。execution_id=%s uploaded=%s skipped=%s failed=%s",
+            task_message.execution_id,
+            summary["uploaded_count"],
+            summary["skipped_count"],
+            summary["failed_count"],
+        )
+        return summary
 
     def _resolve_artifact_path(
         self,
@@ -365,6 +448,96 @@ class TaskHandler:
 
 def _resolve_run_dir(*, run_name: str) -> Path:
     return Path.cwd() / "reports" / run_name
+
+
+def _empty_artifact_upload_summary() -> dict[str, Any]:
+    return {
+        "uploaded": [],
+        "skipped": [],
+        "failed": [],
+        "uploaded_count": 0,
+        "skipped_count": 0,
+        "failed_count": 0,
+    }
+
+
+def _finalize_artifact_upload_summary(*, summary: dict[str, Any]) -> None:
+    summary["uploaded_count"] = len(summary["uploaded"])
+    summary["skipped_count"] = len(summary["skipped"])
+    summary["failed_count"] = len(summary["failed"])
+
+
+def _build_artifact_failure(
+    *,
+    artifact_target: ArtifactUploadTarget,
+    error_code: str,
+    error_message: str,
+    http_status: int | None = None,
+    expired_at: str | None = None,
+) -> dict[str, Any]:
+    failure = {
+        "artifact_type": artifact_target.artifact_type,
+        "bucket": artifact_target.bucket,
+        "object_key": artifact_target.object_key,
+        "error_code": error_code,
+        "error_message": error_message,
+    }
+    if http_status is not None:
+        failure["http_status"] = http_status
+    if expired_at is not None:
+        failure["expired_at"] = expired_at
+    return failure
+
+
+def _build_artifact_failure_from_exception(
+    *,
+    artifact_target: ArtifactUploadTarget,
+    exc: Exception,
+) -> dict[str, Any]:
+    http_status: int | None = None
+    if isinstance(exc, httpx.HTTPStatusError):
+        http_status = exc.response.status_code
+    return _build_artifact_failure(
+        artifact_target=artifact_target,
+        error_code=(
+            "ARTIFACT_UPLOAD_HTTP_ERROR" if isinstance(exc, httpx.HTTPStatusError) else "ARTIFACT_UPLOAD_FAILED"
+        ),
+        error_message=str(exc),
+        http_status=http_status,
+    )
+
+
+def _resolve_presigned_upload_expiry(*, upload_url: str) -> str | None:
+    parsed = urlparse(upload_url)
+    query = parse_qs(parsed.query)
+    signed_at_raw = query.get("X-Amz-Date", [None])[0]
+    expires_raw = query.get("X-Amz-Expires", [None])[0]
+    if signed_at_raw is None or expires_raw is None:
+        return None
+    try:
+        signed_at = datetime.strptime(signed_at_raw, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        expires_in = max(int(expires_raw), 0)
+    except (TypeError, ValueError):
+        return None
+    expired_at = signed_at + timedelta(seconds=expires_in)
+    if datetime.now(timezone.utc) < expired_at:
+        return None
+    return expired_at.isoformat().replace("+00:00", "Z")
+
+
+def _build_task_completed_payload(
+    *,
+    tracer: ControlPlaneTracer,
+    artifact_upload_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payload = {
+        "stage": "completed",
+        "summary": _build_summary(tracer=tracer),
+        "finding_counts": _count_findings(tracer.vulnerability_reports),
+    }
+    if artifact_upload_summary is not None:
+        payload["artifact_uploads"] = artifact_upload_summary
+    return payload
 
 
 def _derive_archive_name(download_url: str) -> str:
