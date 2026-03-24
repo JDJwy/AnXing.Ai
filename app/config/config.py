@@ -64,7 +64,7 @@ class Config:
     rag_hybrid_fallback_enabled = "true"
 
     # Runtime Configuration
-    specter_image = "specter-sandbox-ubuntutest:latest"
+    specter_image = "specter-sandbox-ubuntu:latest"
     specter_runtime_backend = "docker"
     specter_sandbox_execution_timeout = "120"
     specter_sandbox_connect_timeout = "10"
