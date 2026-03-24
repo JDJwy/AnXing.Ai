@@ -33,8 +33,7 @@ packages = [
   { include = "app", format = ["sdist", "wheel"] },
   { include = "core", format = ["sdist", "wheel"] },
   { include = "cli", format = ["sdist", "wheel"] },
-  { include = "api", format = ["sdist", "wheel"] },
-  { include = "docker", format = ["sdist", "wheel"] }
+  { include = "api", format = ["sdist", "wheel"] }
 ]
 include = [
   "LICENSE",
@@ -42,7 +41,9 @@ include = [
   "app/specter_sourcecode_engine/config.yaml",
   "app/prompts/**/*.jinja",
   "app/skills/**/*.md",
-  "core/**/*.xml"
+  "core/**/*.xml",
+  "docker/Dockerfile",
+  "docker/docker-entrypoint.sh"
 ]
 
 [tool.poetry.scripts]
@@ -265,7 +266,7 @@ ignore = [
 [tool.ruff.lint.isort]
 force-single-line = false
 lines-after-imports = 2
-known-first-party = ["app", "core", "cli", "api", "docker"]
+known-first-party = ["app", "core", "cli", "api"]
 known-third-party = ["fastapi", "pydantic"]
 
 [tool.ruff.lint.pylint]
@@ -282,7 +283,7 @@ line-ending = "auto"
 # ============================================================================
 
 [tool.pyright]
-include = ["app", "core", "cli", "api", "docker"]
+include = ["app", "core", "cli", "api"]
 exclude = ["**/__pycache__", "build", "dist"]
 pythonVersion = "3.12"
 pythonPlatform = "Linux"
