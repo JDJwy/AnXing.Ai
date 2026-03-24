@@ -14,7 +14,7 @@ It is responsible for:
 - prompt, skill, and workflow composition
 - capability registration and tool invocation flow
 - engine-side scan state, journaling, and report generation
-- sandbox, runtime, and CLI-driven execution integration
+- sandbox, runtime, and interactive CLI-driven execution integration
 
 It is not responsible for:
 
@@ -41,6 +41,13 @@ In practice, the preferred write scope is:
 - `core/ai_gateway/` when LLM context shaping or prompt assembly is the real requirement
 
 Escalate into `core/capability_hub/`, `cli/`, or `docker/` only when there is a concrete technical reason.
+
+For `cli/`, the allowed reason is narrow:
+
+- extracting or adapting a shared programmatic engine execution entrypoint from the current startup flow
+- preserving CLI/TUI as an interactive caller of that shared entrypoint
+
+Do not treat `cli/` as the runtime host for control-plane worker behavior.
 
 ## 3. API Contract Rule
 
