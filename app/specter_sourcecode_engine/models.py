@@ -3,6 +3,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
+
+
+def _require_non_empty_str(
+    raw: dict[str, Any],
+    field_name: str,
+    *,
+    display_name: str | None = None,
+) -> str:
+    value = str(raw.get(field_name, "")).strip()
+    if not value:
+        raise ValueError(f"任务消息缺少 {display_name or field_name}。")
+    return value
+
+
+def _parse_engine_type(raw: dict[str, Any]) -> str:
+    engine_type = _require_non_empty_str(raw, "engine_type")
+    if engine_type != CANONICAL_ENGINE_TYPE:
+        raise ValueError(
+            "任务消息字段 engine_type 不匹配当前引擎。"
+            f" expected={CANONICAL_ENGINE_TYPE} actual={engine_type}"
+        )
+    return engine_type
+
 
 @dataclass(slots=True)
 class ScanExecutionRequest:
@@ -26,13 +50,13 @@ class EventCallbackConfig:
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "EventCallbackConfig":
-        exchange = str(raw.get("exchange", "")).strip()
-        if not exchange:
-            raise ValueError("任务消息缺少 callback.exchange。")
-        routing_key = str(raw.get("routing_key", raw.get("routing_key_prefix", "event"))).strip()
+        exchange = _require_non_empty_str(raw, "exchange", display_name="callback.exchange")
+        routing_key = str(raw.get("routing_key", raw.get("routing_key_prefix", ""))).strip()
+        if not routing_key:
+            raise ValueError("任务消息缺少 callback.routing_key。")
         return cls(
             exchange=exchange,
-            routing_key=routing_key or "event",
+            routing_key=routing_key,
         )
 
     def routing_key_for(self, event_type: str) -> str:
@@ -123,11 +147,11 @@ class TaskScanMessage:
             raise ValueError("任务消息缺少 execution_id。")
 
         return cls(
-            message_id=str(raw.get("message_id", "")).strip(),
-            task_id=str(raw.get("task_id", "")).strip(),
-            session_id=str(raw.get("session_id", "")).strip(),
+            message_id=_require_non_empty_str(raw, "message_id"),
+            task_id=_require_non_empty_str(raw, "task_id"),
+            session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
-            engine_type=str(raw.get("engine_type", "")).strip(),
+            engine_type=_parse_engine_type(raw),
             input_spec=TaskInputSpec.from_raw(raw.get("input", {})),
             engine_config=engine_config,
             callback=EventCallbackConfig.from_raw(raw.get("callback", {})),
@@ -155,10 +179,10 @@ class TaskCancelMessage:
         if not execution_id:
             raise ValueError("取消消息缺少 execution_id。")
         return cls(
-            message_id=str(raw.get("message_id", "")).strip(),
-            task_id=str(raw.get("task_id", "")).strip(),
-            session_id=str(raw.get("session_id", "")).strip(),
+            message_id=_require_non_empty_str(raw, "message_id"),
+            task_id=_require_non_empty_str(raw, "task_id"),
+            session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
-            engine_type=str(raw.get("engine_type", "")).strip(),
+            engine_type=_parse_engine_type(raw),
             command=command,
         )

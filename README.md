@@ -115,6 +115,28 @@ python3 main.py \
 
 说明：首次运行会构建 Docker 镜像 `specter-sandbox-ubuntu:latest`，包含大量安全工具，耗时较长属正常现象。
 
+## Control-Plane Bridge
+如果需要把当前引擎接入 Specter control-plane，请使用应用层 bridge 入口，不要复用 CLI/TUI：
+
+```bash
+cp .specter_cp_bridge/config.example.yaml .specter_cp_bridge/config.yaml
+poetry run python -m app.specter_sourcecode_engine.bootstrap
+```
+
+默认 canonical 队列与路由键已对齐为：
+
+- `engine.task.specter_sourcecode_agent_engine`
+- `task.scan.specter_sourcecode_agent_engine`
+- `engine.task.cancel.specter_sourcecode_agent_engine`
+- `task.cancel.specter_sourcecode_agent_engine`
+
+健康检查命令：
+
+```bash
+poetry run python -m app.specter_sourcecode_engine.health --json
+poetry run python -m app.specter_sourcecode_engine.health --check-rabbitmq
+```
+
 镜像构建日志模式（默认 `both`）：
 ```bash
 export SPECTER_DOCKER_BUILD_LOG_MODE=both   # raw | structured | both

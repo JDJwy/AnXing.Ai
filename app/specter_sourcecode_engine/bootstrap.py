@@ -16,6 +16,14 @@ def main() -> None:
     apply_saved_config()
     config = load_engine_config()
     config.workdir.mkdir(parents=True, exist_ok=True)
+    logging.getLogger(__name__).info(
+        "源码引擎 bridge 启动配置已加载。config_path=%s task_queue=%s cancel_queue=%s event_exchange=%s workdir=%s",
+        config.config_path,
+        config.task_queue,
+        config.task_cancel_queue,
+        config.event_exchange,
+        config.workdir,
+    )
     consumer = TaskConsumer(config=config)
     try:
         consumer.run_forever()

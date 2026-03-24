@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.specter_sourcecode_engine.models import TaskScanMessage
+from app.specter_sourcecode_engine.models import CANONICAL_ENGINE_TYPE, TaskScanMessage
 from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
 
 
@@ -21,11 +21,16 @@ class RecordingPublisher:
 def _build_task_message() -> TaskScanMessage:
     return TaskScanMessage.from_raw(
         {
+            "message_id": "msg-1",
             "task_id": "task-1",
             "session_id": "session-1",
             "execution_id": "exec-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
             "input": {"download_url": "https://example.com/source.zip"},
-            "callback": {"exchange": "engine.event.exchange", "routing_key": "event.sourcecode"},
+            "callback": {
+                "exchange": "engine.event.exchange",
+                "routing_key": "event.specter_sourcecode_agent_engine",
+            },
             "engine_config": {},
         }
     )

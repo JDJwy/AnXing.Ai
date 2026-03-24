@@ -22,3 +22,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 /cli/reports/
+
+# Control-plane bridge 本地配置
+.specter_cp_bridge/config.yaml
+.specter_cp_bridge/config.yml

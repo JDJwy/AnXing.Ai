@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
+
 
 @dataclass(frozen=True)
 class SpecterControlPlaneBridgeConfig:
@@ -60,7 +62,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_QUEUE",
-                fallback="engine.task.specter_sourcecode",
+                fallback=f"engine.task.{CANONICAL_ENGINE_TYPE}",
                 dotted_key="task.queue",
             )
         ),
@@ -68,7 +70,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_ROUTING_KEY",
-                fallback="task.scan.specter_sourcecode",
+                fallback=f"task.scan.{CANONICAL_ENGINE_TYPE}",
                 dotted_key="task.routing_key",
             )
         ),
@@ -76,7 +78,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CANCEL_QUEUE",
-                fallback="engine.task.cancel.specter_sourcecode",
+                fallback=f"engine.task.cancel.{CANONICAL_ENGINE_TYPE}",
                 dotted_key="task.cancel_queue",
             )
         ),
@@ -84,7 +86,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CANCEL_ROUTING_KEY",
-                fallback="task.cancel.specter_sourcecode",
+                fallback=f"task.cancel.{CANONICAL_ENGINE_TYPE}",
                 dotted_key="task.cancel_routing_key",
             )
         ),

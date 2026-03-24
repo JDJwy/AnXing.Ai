@@ -3,7 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
-from app.specter_sourcecode_engine.models import ScanExecutionRequest, TaskScanMessage
+from app.specter_sourcecode_engine.models import (
+    CANONICAL_ENGINE_TYPE,
+    ScanExecutionRequest,
+    TaskScanMessage,
+)
 from app.specter_sourcecode_engine.task_handler import TaskHandler
 
 
@@ -22,14 +26,14 @@ def _build_task_message() -> TaskScanMessage:
             "task_id": "task-1",
             "session_id": "session-1",
             "execution_id": "exec-1",
-            "engine_type": "specter_sourcecode",
+            "engine_type": CANONICAL_ENGINE_TYPE,
             "input": {
                 "download_url": "https://example.com/source.zip",
                 "sha256": "",
             },
             "callback": {
                 "exchange": "engine.event.exchange",
-                "routing_key": "event.sourcecode",
+                "routing_key": "event.specter_sourcecode_agent_engine",
             },
             "artifacts": [
                 {
@@ -67,10 +71,10 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
         config=SpecterControlPlaneBridgeConfig(
             rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
             task_exchange="engine.task.exchange",
-            task_queue="engine.task.specter_sourcecode",
-            task_routing_key="task.scan.specter_sourcecode",
-            task_cancel_queue="engine.task.cancel.specter_sourcecode",
-            task_cancel_routing_key="task.cancel.specter_sourcecode",
+            task_queue="engine.task.specter_sourcecode_agent_engine",
+            task_routing_key="task.scan.specter_sourcecode_agent_engine",
+            task_cancel_queue="engine.task.cancel.specter_sourcecode_agent_engine",
+            task_cancel_routing_key="task.cancel.specter_sourcecode_agent_engine",
             event_exchange="engine.event.exchange",
             workdir=tmp_path / "bridge-workdir",
             poll_interval_sec=0.1,
@@ -104,10 +108,10 @@ def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
         config=SpecterControlPlaneBridgeConfig(
             rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
             task_exchange="engine.task.exchange",
-            task_queue="engine.task.specter_sourcecode",
-            task_routing_key="task.scan.specter_sourcecode",
-            task_cancel_queue="engine.task.cancel.specter_sourcecode",
-            task_cancel_routing_key="task.cancel.specter_sourcecode",
+            task_queue="engine.task.specter_sourcecode_agent_engine",
+            task_routing_key="task.scan.specter_sourcecode_agent_engine",
+            task_cancel_queue="engine.task.cancel.specter_sourcecode_agent_engine",
+            task_cancel_routing_key="task.cancel.specter_sourcecode_agent_engine",
             event_exchange="engine.event.exchange",
             workdir=tmp_path / "bridge-workdir",
             poll_interval_sec=0.1,
@@ -145,10 +149,10 @@ def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:
     config = SpecterControlPlaneBridgeConfig(
         rabbitmq_url="amqp://guest:guest@127.0.0.1:5672/%2F",
         task_exchange="engine.task.exchange",
-        task_queue="engine.task.specter_sourcecode",
-        task_routing_key="task.scan.specter_sourcecode",
-        task_cancel_queue="engine.task.cancel.specter_sourcecode",
-        task_cancel_routing_key="task.cancel.specter_sourcecode",
+        task_queue="engine.task.specter_sourcecode_agent_engine",
+        task_routing_key="task.scan.specter_sourcecode_agent_engine",
+        task_cancel_queue="engine.task.cancel.specter_sourcecode_agent_engine",
+        task_cancel_routing_key="task.cancel.specter_sourcecode_agent_engine",
         event_exchange="engine.event.exchange",
         workdir=tmp_path / "bridge-workdir",
         poll_interval_sec=0.1,

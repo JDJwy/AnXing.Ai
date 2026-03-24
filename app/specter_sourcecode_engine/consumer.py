@@ -392,6 +392,14 @@ class TaskConsumer:
             self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
             return
 
+        if task_message.callback.exchange != self._config.event_exchange:
+            logger.warning(
+                "任务回调交换机与本地配置不一致，将优先使用任务消息提供的交换机。execution_id=%s configured_exchange=%s callback_exchange=%s",
+                task_message.execution_id,
+                self._config.event_exchange,
+                task_message.callback.exchange,
+            )
+
         logger.info(
             "主进程准备执行源码扫描任务。execution_id=%s session_id=%s task_id=%s callback_exchange=%s callback_routing_key=%s artifact_count=%s",
             task_message.execution_id,
