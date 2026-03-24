@@ -1,0 +1,140 @@
+# AGENTS.md
+
+This file governs all coding agents working in this engine repository.
+
+The goal is to keep engine changes focused, maintainable, and minimally invasive, especially when the work is driven by control-plane, frontend, or integration alignment needs.
+
+## 1. Repository Positioning
+
+This repository owns the LLM-driven source-code and target-analysis engine behavior.
+
+It is responsible for:
+
+- agent orchestration behavior
+- prompt, skill, and workflow composition
+- capability registration and tool invocation flow
+- engine-side scan state, journaling, and report generation
+- sandbox, runtime, and CLI-driven execution integration
+
+It is not responsible for:
+
+- control-plane authority over business state
+- frontend presentation decisions
+- maintaining a second API contract document
+- duplicating logic that should live in another engine repository
+
+## 2. Frontend- or Control-Plane-Driven Change Policy
+
+When a task is motivated by frontend integration, API alignment, or control-plane consumption:
+
+1. Keep engine-facing changes minimally invasive.
+2. Prefer changes inside `app/` for orchestration, prompts, skills, and workflow behavior.
+3. Prefer changes inside `core/ops_signal/` when the requirement is about emitted run state, scan progress, or machine-readable execution data.
+4. Avoid broad changes across `core/capability_hub/` unless the capability surface or tool contract truly needs to change.
+5. Avoid changing generic sandbox or runtime behavior just to satisfy a presentation preference if a narrower payload- or orchestration-level change can solve it.
+6. Prefer extending structured outputs over generating presentation-specific prose.
+
+In practice, the preferred write scope is:
+
+- `app/`
+- `core/ops_signal/`
+- `core/ai_gateway/` when LLM context shaping or prompt assembly is the real requirement
+
+Escalate into `core/capability_hub/`, `cli/`, or `docker/` only when there is a concrete technical reason.
+
+## 3. API Contract Rule
+
+The only API contract that may be referenced and maintained for frontend/control-plane alignment is:
+
+- `/opt/software/Specter-master/openapi.yaml`
+
+Rules:
+
+1. Do not create or maintain an engine-local OpenAPI copy.
+2. If engine-emitted payloads or integration behavior need to change because the external contract changes, align to `/opt/software/Specter-master/openapi.yaml`.
+3. Prefer payload structure changes over inventing new presentation-only formats.
+
+## 4. Prompt and Capability Design Rules
+
+When changing prompts, skills, workflow instructions, or tool schemas:
+
+1. Preserve the current agent/tool model unless a new prompt block, workflow step, or capability is truly necessary.
+2. Prefer adding structured context and explicit fields rather than increasing prompt verbosity.
+3. Keep prompt responsibilities narrow and composable.
+4. Keep tool contracts explicit and machine-readable.
+5. Do not turn prompts, tool outputs, or engine events into HTML, frontend markup, or TUI-only formatting.
+6. Do not move prompt logic into generic runtime layers if a localized change in `app/` is sufficient.
+
+## 5. Code Design Rules
+
+1. Understand the existing boundary first, then make the smallest necessary change.
+2. Use English identifiers for code symbols.
+3. Keep functions, classes, and workflow steps narrowly scoped.
+4. Prefer explicit serialization, payload shaping, and typed boundaries.
+5. Preserve backward compatibility where practical, especially for emitted payloads, tool schemas, and scan flow.
+6. Avoid broad `core/` or runtime-wide edits when a localized `app/` or `core/ops_signal/` edit is enough.
+
+## 6. Testing Expectations
+
+If behavior changes, update the relevant tests, especially for:
+
+- prompt assembly and workflow behavior
+- capability registration or tool schema behavior
+- scan journal payload structure
+- report serialization and output safety
+- compatibility with existing CLI and engine flow
+
+If payload shape, prompt behavior, or tool contracts change and tests are left behind, the change is incomplete.
+
+## 7. Local Git Workflow
+
+Every code change should be committed locally so the work can be restored later.
+
+Hard rules:
+
+1. After each meaningful code change task, create a local git commit in this repository.
+2. Do not leave code edits uncommitted unless the user explicitly asks for that.
+3. Keep commit scope focused on the task at hand.
+4. Do not rewrite or amend existing commits unless the user explicitly asks for it.
+
+## 8. Language Policy
+
+All instruction text in this file is intentionally written in English.
+
+Implementation output must follow these rules:
+
+1. Code comments must be written in Simplified Chinese.
+2. Runtime logs must be written in Simplified Chinese.
+3. User-facing content should be written in Simplified Chinese unless an external protocol requires another language.
+4. Prompts, templates, schemas, or instruction text intended for LLM interaction must remain in English.
+5. Do not translate existing LLM-oriented prompt assets into Chinese.
+
+## 9. Default Integration Strategy
+
+For frontend/control-plane alignment work, prefer this order:
+
+1. confirm the required external shape from `/opt/software/Specter-master/openapi.yaml`
+2. identify whether the change belongs in `app/`, `core/ops_signal/`, or `core/ai_gateway/`
+3. implement the narrowest engine change that satisfies that shape
+4. avoid broad `core/capability_hub/`, `cli/`, or `docker/` churn unless it is technically necessary
+
+The correct outcome is a minimal engine adaptation, not a broad engine refactor.
+
+## 10. Control-Plane Worker Boundary
+
+For RabbitMQ worker or control-plane bridge work, follow this architecture:
+
+1. Put the long-running MQ worker entrypoint in the engine application layer, not in the CLI/TUI layer.
+2. Keep queue consumption, cancellation listening, event publishing, task translation, and artifact upload logic inside the application-layer bridge package.
+3. Prefer the application-layer bridge package under `app/specter_sourcecode_engine/` as the main write scope for this integration code.
+4. Do not implement the MQ worker by wrapping `cli/main.py`, `cli/cli.py`, or any TUI-oriented entrypoint.
+5. CLI/TUI must remain a separate interactive entrypath and must not become the runtime host for control-plane worker behavior.
+6. The control-plane worker should call a real programmatic engine execution entrypoint that represents actual scan startup behavior.
+7. If such a programmatic entrypoint does not exist yet, extract it from the current startup flow and let both CLI/TUI and the MQ worker call that shared engine-level entrypoint.
+8. Prefer sharing the real engine startup core between CLI/TUI and MQ worker, rather than letting MQ worker reuse CLI shell logic.
+
+The target architecture is:
+
+- MQ worker in engine application layer
+- CLI/TUI as a separate interactive layer
+- shared programmatic engine execution core beneath both
