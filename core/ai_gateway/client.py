@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,7 @@ from app.config import Config
 
 
 litellm.suppress_debug_info = True
+logger = logging.getLogger(__name__)
 
 MODE_NON_STREAM = "non_stream"
 MODE_STREAM = "stream"
@@ -87,10 +89,31 @@ def call_llm_completion(
     *,
     mode: str | None = None,
 ) -> Any:
+    explicit_mode = mode is not None
     selected_mode = normalize_completion_mode(mode or get_completion_mode())
     if selected_mode == MODE_STREAM:
+        try:
+            return _stream_completion(completion_kwargs)
+        except Exception as exc:
+            if explicit_mode or not _should_try_non_stream_fallback(exc):
+                raise
+            logger.warning(
+                "LLM completion stream mode failed; fallback to non_stream. error=%s",
+                describe_exception_briefly(exc),
+            )
+            set_completion_mode(MODE_NON_STREAM)
+            return litellm.completion(**completion_kwargs)
+    try:
+        return litellm.completion(**completion_kwargs)
+    except Exception as exc:
+        if explicit_mode or not _should_try_stream_fallback(exc):
+            raise
+        logger.warning(
+            "LLM completion non_stream failed with stream-like payload; fallback to stream. error=%s",
+            describe_exception_briefly(exc),
+        )
+        set_completion_mode(MODE_STREAM)
         return _stream_completion(completion_kwargs)
-    return litellm.completion(**completion_kwargs)
 
 
 def describe_exception_briefly(error: Exception, max_len: int = 240) -> str:
@@ -284,3 +307,31 @@ def _get_attr(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
+
+def _should_try_stream_fallback(error: Exception) -> bool:
+    text = str(error).lower()
+    if not text:
+        return False
+    # Upstream gateway may return SSE chunks while non-stream mode expects a full JSON object.
+    stream_markers = (
+        "chat.completion.chunk",
+        "response.output_text.delta",
+        "empty or invalid response from llm endpoint",
+        "\ndata:",
+        "data: {\"id\":\"chatcmpl-",
+    )
+    return any(marker in text for marker in stream_markers)
+
+
+def _should_try_non_stream_fallback(error: Exception) -> bool:
+    text = str(error).lower()
+    if not text:
+        return False
+    non_stream_markers = (
+        "streaming is not supported",
+        "does not support streaming",
+        "stream must be",
+        "invalid stream",
+    )
+    return any(marker in text for marker in non_stream_markers)

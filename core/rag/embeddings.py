@@ -39,6 +39,15 @@ def _embedding_error_reason(exc: Exception) -> tuple[str, str | None]:
     return "embedding_unavailable", None
 
 
+def _dispatch_rag_event(rag_event_callback: Any | None, event: dict[str, Any]) -> None:
+    if not callable(rag_event_callback):
+        return
+    try:
+        rag_event_callback(event)
+    except Exception:  # noqa: BLE001
+        logger.debug("RAG event callback failed in embeddings layer.", exc_info=True)
+
+
 class EmbeddingDimensionMismatchError(ValueError):
     """Raised when an embedding provider returns vectors with unexpected size."""
 
@@ -506,6 +515,14 @@ class EmbeddingService:
         self.fail_fast_enabled = self._resolve_bool(Config.get("rag_embed_fail_fast"), True)
         self.fail_threshold = self._resolve_ratio(Config.get("rag_embed_fail_threshold"), 0.2)
         self.batch_error_log_every = _positive_int(Config.get("rag_embed_error_log_every"), 10)
+        self.user_log_verbosity = self._resolve_user_log_verbosity(
+            Config.get("rag_user_log_verbosity")
+        )
+        default_event_limit = 1 if self.user_log_verbosity == "user" else 3
+        self.batch_error_event_limit = _positive_int(
+            Config.get("rag_embed_event_limit"),
+            default_event_limit,
+        )
         self._provider = self._create_provider(
             self.provider,
             self.model,
@@ -543,6 +560,13 @@ class EmbeddingService:
         except ValueError:
             return default
         return max(0.0, min(parsed, 1.0))
+
+    @staticmethod
+    def _resolve_user_log_verbosity(value: str | None) -> str:
+        normalized = (value or "user").strip().lower()
+        if normalized not in {"user", "debug"}:
+            return "user"
+        return normalized
 
     def _create_provider(
         self,
@@ -608,6 +632,7 @@ class EmbeddingService:
         batch_size: int = 100,
         progress_callback: Any | None = None,
         cancel_check: Any | None = None,
+        rag_event_callback: Any | None = None,
     ) -> EmbeddingBatchResult:
         if not texts:
             return EmbeddingBatchResult(
@@ -631,6 +656,7 @@ class EmbeddingService:
         first_failure_reason: str | None = None
         first_error_code: str | None = None
         failed_batches = 0
+        emitted_batch_events = 0
 
         for index, text in enumerate(texts):
             if not text.strip():
@@ -666,6 +692,7 @@ class EmbeddingService:
                     failed_batches += 1
                     if first_failure_reason is None:
                         first_failure_reason = "embedding_unavailable"
+                    failure_rate = len(failed_indices) / max(1, len(uncached_indices))
                     for index in missing_indices:
                         embeddings[index] = None
                     logger.error(
@@ -675,6 +702,27 @@ class EmbeddingService:
                         len(batch_indices),
                         len(results),
                     )
+                    if emitted_batch_events < self.batch_error_event_limit:
+                        emitted_batch_events += 1
+                        _dispatch_rag_event(
+                            rag_event_callback,
+                            {
+                                "event": "embedding_batch_failed",
+                                "batch": batch_number,
+                                "total_batches": total_batches,
+                                "failed_batches": failed_batches,
+                                "failed_chunks": len(failed_indices),
+                                "total_chunks": len(uncached_indices),
+                                "failure_rate": failure_rate,
+                                "reason": "embedding_result_count_mismatch",
+                                "status_code": None,
+                                "action": "continue",
+                                "error": (
+                                    "embedding result count mismatch: "
+                                    f"expected={len(batch_indices)} actual={len(results)}"
+                                ),
+                            },
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -701,6 +749,28 @@ class EmbeddingService:
                         exc,
                     )
                 failure_rate = len(failed_indices) / max(1, len(uncached_indices))
+                if emitted_batch_events < self.batch_error_event_limit:
+                    emitted_batch_events += 1
+                    _dispatch_rag_event(
+                        rag_event_callback,
+                        {
+                            "event": "embedding_batch_failed",
+                            "batch": batch_number,
+                            "total_batches": total_batches,
+                            "failed_batches": failed_batches,
+                            "failed_chunks": len(failed_indices),
+                            "total_chunks": len(uncached_indices),
+                            "failure_rate": failure_rate,
+                            "reason": reason,
+                            "status_code": status_code,
+                            "action": (
+                                "abort"
+                                if self.fail_fast_enabled and failure_rate > self.fail_threshold
+                                else "continue"
+                            ),
+                            "error": str(exc),
+                        },
+                    )
                 if self.fail_fast_enabled and failure_rate > self.fail_threshold:
                     logger.error(
                         (
