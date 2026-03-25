@@ -28,6 +28,21 @@ from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, Task
 logger = logging.getLogger(__name__)
 
 
+class ArtifactUploadRefreshFailedError(RuntimeError):
+    """结果对象上传地址刷新失败。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        expired_at: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+        self.expired_at = expired_at
+
+
 class TaskHandler:
     """单条源码扫描任务处理器。"""
 
@@ -340,7 +355,27 @@ class TaskHandler:
                     }
                 )
                 continue
-            expired_at = _resolve_presigned_upload_expiry(upload_url=artifact_target.upload_url)
+            try:
+                resolved_upload_url, resolved_content_type = _resolve_artifact_upload_request(
+                    artifact_target=artifact_target
+                )
+            except Exception as exc:
+                logger.warning(
+                    "结果对象上传地址刷新失败，停止上传。execution_id=%s artifact_type=%s bucket=%s object_key=%s error=%s",
+                    task_message.execution_id,
+                    artifact_target.artifact_type,
+                    artifact_target.bucket,
+                    artifact_target.object_key,
+                    exc,
+                )
+                summary["failed"].append(
+                    _build_artifact_failure_from_exception(
+                        artifact_target=artifact_target,
+                        exc=exc,
+                    )
+                )
+                continue
+            expired_at = _resolve_presigned_upload_expiry(upload_url=resolved_upload_url)
             if expired_at is not None:
                 logger.warning(
                     "结果对象上传地址已过期，跳过上传。execution_id=%s artifact_type=%s bucket=%s object_key=%s expired_at=%s",
@@ -361,9 +396,9 @@ class TaskHandler:
                 continue
             try:
                 _upload_artifact(
-                    upload_url=artifact_target.upload_url,
+                    upload_url=resolved_upload_url,
                     file_path=artifact_path,
-                    content_type=artifact_target.content_type,
+                    content_type=resolved_content_type,
                 )
             except Exception as exc:
                 logger.warning(
@@ -494,6 +529,14 @@ def _build_artifact_failure_from_exception(
     artifact_target: ArtifactUploadTarget,
     exc: Exception,
 ) -> dict[str, Any]:
+    if isinstance(exc, ArtifactUploadRefreshFailedError):
+        return _build_artifact_failure(
+            artifact_target=artifact_target,
+            error_code="UPLOAD_URL_REFRESH_FAILED",
+            error_message=str(exc),
+            http_status=exc.http_status,
+            expired_at=exc.expired_at,
+        )
     http_status: int | None = None
     if isinstance(exc, httpx.HTTPStatusError):
         http_status = exc.response.status_code
@@ -505,6 +548,89 @@ def _build_artifact_failure_from_exception(
         error_message=str(exc),
         http_status=http_status,
     )
+
+
+def _resolve_artifact_upload_request(
+    *,
+    artifact_target: ArtifactUploadTarget,
+) -> tuple[str, str]:
+    refresh_config = artifact_target.upload_url_refresh
+    if refresh_config is None:
+        return artifact_target.upload_url, artifact_target.content_type
+    try:
+        refresh_payload = _request_artifact_upload_refresh(artifact_target=artifact_target)
+        _validate_artifact_upload_refresh_payload(
+            artifact_target=artifact_target,
+            payload=refresh_payload,
+        )
+        refreshed_upload_url = str(refresh_payload.get("upload_url", "")).strip()
+        if not refreshed_upload_url:
+            raise ValueError("结果对象上传刷新响应缺少 upload_url。")
+        logger.info(
+            "结果对象上传地址刷新完成。artifact_type=%s bucket=%s object_key=%s expires_in=%s",
+            artifact_target.artifact_type,
+            artifact_target.bucket,
+            artifact_target.object_key,
+            refresh_payload.get("expires_in"),
+        )
+        return refreshed_upload_url, artifact_target.content_type
+    except Exception as exc:
+        expired_at = _resolve_presigned_upload_expiry(upload_url=artifact_target.upload_url)
+        if expired_at is not None:
+            raise ArtifactUploadRefreshFailedError(
+                "结果对象上传地址刷新失败，且原上传地址已过期。",
+                http_status=_extract_http_status(exc),
+                expired_at=expired_at,
+            ) from exc
+        logger.warning(
+            "结果对象上传地址刷新失败，回退使用任务消息中的上传地址。artifact_type=%s bucket=%s object_key=%s error=%s",
+            artifact_target.artifact_type,
+            artifact_target.bucket,
+            artifact_target.object_key,
+            exc,
+        )
+        return artifact_target.upload_url, artifact_target.content_type
+
+
+def _request_artifact_upload_refresh(*, artifact_target: ArtifactUploadTarget) -> dict[str, Any]:
+    refresh_config = artifact_target.upload_url_refresh
+    if refresh_config is None:
+        raise ValueError("结果对象缺少 upload_url_refresh 配置。")
+    with httpx.Client(trust_env=False, timeout=30) as client:
+        response = client.post(
+            refresh_config.url,
+            json={"refresh_token": refresh_config.refresh_token},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("结果对象上传刷新响应必须是对象。")
+    return payload
+
+
+def _validate_artifact_upload_refresh_payload(
+    *,
+    artifact_target: ArtifactUploadTarget,
+    payload: dict[str, Any],
+) -> None:
+    artifact_type = str(payload.get("artifact_type", "")).strip()
+    if artifact_type and artifact_type != artifact_target.artifact_type:
+        raise ValueError("结果对象上传刷新响应 artifact_type 不匹配。")
+    bucket = str(payload.get("bucket", "")).strip()
+    if bucket and bucket != artifact_target.bucket:
+        raise ValueError("结果对象上传刷新响应 bucket 不匹配。")
+    object_key = str(payload.get("object_key", "")).strip()
+    if object_key and object_key != artifact_target.object_key:
+        raise ValueError("结果对象上传刷新响应 object_key 不匹配。")
+    content_type = str(payload.get("content_type", "")).strip()
+    if content_type and content_type != artifact_target.content_type:
+        raise ValueError("结果对象上传刷新响应 content_type 不匹配。")
+
+
+def _extract_http_status(exc: Exception) -> int | None:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    return None
 
 
 def _resolve_presigned_upload_expiry(*, upload_url: str) -> str | None:

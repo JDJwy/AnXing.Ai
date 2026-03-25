@@ -33,6 +33,12 @@ def test_task_scan_message_from_raw() -> None:
                     "object_key": "report.md",
                     "content_type": "text/markdown",
                     "upload_url": "https://example.com/upload",
+                    "upload_url_expires_in": 86400,
+                    "upload_url_refresh": {
+                        "method": "POST",
+                        "url": "https://example.com/internal/engines/artifacts/upload-url",
+                        "refresh_token": "refresh-token-1",
+                    },
                 }
             ],
             "engine_config": {
@@ -47,6 +53,12 @@ def test_task_scan_message_from_raw() -> None:
         == "event.specter_sourcecode_agent_engine.progress"
     )
     assert message.artifacts[0].artifact_type == "report"
+    assert message.artifacts[0].upload_url_expires_in == 86400
+    assert message.artifacts[0].upload_url_refresh is not None
+    assert (
+        message.artifacts[0].upload_url_refresh.refresh_token
+        == "refresh-token-1"
+    )
 
 
 def test_task_scan_message_requires_execution_id() -> None:

@@ -5,6 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+import app.specter_sourcecode_engine.task_handler as task_handler_module
 from app.specter_sourcecode_engine.config import (
     DEFAULT_RABBITMQ_URL,
     SpecterControlPlaneBridgeConfig,
@@ -39,7 +40,47 @@ def _build_config(tmp_path: Path) -> SpecterControlPlaneBridgeConfig:
     )
 
 
-def _build_task_message() -> TaskScanMessage:
+def _build_task_message(
+    *,
+    with_refresh: bool = False,
+    report_upload_url: str = "https://example.com/upload/report",
+    finding_upload_url: str = "https://example.com/upload/csv",
+) -> TaskScanMessage:
+    report_artifact: dict[str, object] = {
+        "artifact_type": "report",
+        "bucket": "reports",
+        "object_key": "penetration_test_report.md",
+        "content_type": "text/markdown",
+        "upload_url": report_upload_url,
+    }
+    finding_artifact: dict[str, object] = {
+        "artifact_type": "finding_index",
+        "bucket": "reports",
+        "object_key": "vulnerabilities.csv",
+        "content_type": "text/csv",
+        "upload_url": finding_upload_url,
+    }
+    if with_refresh:
+        report_artifact.update(
+            {
+                "upload_url_expires_in": 86400,
+                "upload_url_refresh": {
+                    "method": "POST",
+                    "url": "https://example.com/internal/engines/artifacts/upload-url",
+                    "refresh_token": "refresh-report-token",
+                },
+            }
+        )
+        finding_artifact.update(
+            {
+                "upload_url_expires_in": 86400,
+                "upload_url_refresh": {
+                    "method": "POST",
+                    "url": "https://example.com/internal/engines/artifacts/upload-url",
+                    "refresh_token": "refresh-finding-token",
+                },
+            }
+        )
     return TaskScanMessage.from_raw(
         {
             "message_id": "msg-1",
@@ -55,22 +96,7 @@ def _build_task_message() -> TaskScanMessage:
                 "exchange": "engine.event.exchange",
                 "routing_key": "event.specter_sourcecode_agent_engine",
             },
-            "artifacts": [
-                {
-                    "artifact_type": "report",
-                    "bucket": "reports",
-                    "object_key": "penetration_test_report.md",
-                    "content_type": "text/markdown",
-                    "upload_url": "https://example.com/upload/report",
-                },
-                {
-                    "artifact_type": "finding_index",
-                    "bucket": "reports",
-                    "object_key": "vulnerabilities.csv",
-                    "content_type": "text/csv",
-                    "upload_url": "https://example.com/upload/csv",
-                },
-            ],
+            "artifacts": [report_artifact, finding_artifact],
             "engine_config": {
                 "instruction": "Focus on auth",
                 "scan_mode": "standard",
@@ -227,6 +253,99 @@ def test_upload_artifacts_records_failures_without_raising(monkeypatch, tmp_path
         "ARTIFACT_UPLOAD_HTTP_ERROR",
     ]
     assert emitter.events == []
+
+
+def test_upload_artifacts_uses_refreshed_upload_url(monkeypatch, tmp_path) -> None:
+    config = _build_config(tmp_path)
+    config.workdir.mkdir(parents=True, exist_ok=True)
+    handler = TaskHandler(config=config)
+    task_message = _build_task_message(with_refresh=True)
+    emitter = RecordingEmitter()
+    _, _, run_dir = _prepare_handle_environment(tmp_path)
+
+    refreshed_urls: list[str] = []
+
+    def fake_request_artifact_upload_refresh(*, artifact_target):
+        refreshed_url = f"{artifact_target.upload_url}/refreshed"
+        refreshed_urls.append(refreshed_url)
+        return {
+            "artifact_type": artifact_target.artifact_type,
+            "bucket": artifact_target.bucket,
+            "object_key": artifact_target.object_key,
+            "content_type": artifact_target.content_type,
+            "upload_url": refreshed_url,
+            "expires_in": 86400,
+        }
+
+    uploaded_urls: list[str] = []
+
+    def fake_upload_artifact(*, upload_url: str, file_path: Path, content_type: str) -> None:
+        uploaded_urls.append(upload_url)
+
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._request_artifact_upload_refresh",
+        fake_request_artifact_upload_refresh,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._upload_artifact",
+        fake_upload_artifact,
+    )
+
+    summary = handler._upload_artifacts(
+        task_message=task_message,
+        run_dir=run_dir,
+        workdir=tmp_path / "workdir",
+        emitter=emitter,
+    )
+
+    assert summary["uploaded_count"] == 2
+    assert uploaded_urls == refreshed_urls
+
+
+def test_resolve_artifact_upload_request_falls_back_to_original_url(monkeypatch) -> None:
+    artifact_target = _build_task_message(with_refresh=True).artifacts[0]
+
+    def fake_request_artifact_upload_refresh(*, artifact_target):
+        raise _build_upload_http_error(artifact_target.upload_url_refresh.url)
+
+    monkeypatch.setattr(
+        task_handler_module,
+        "_request_artifact_upload_refresh",
+        fake_request_artifact_upload_refresh,
+    )
+
+    upload_url, content_type = task_handler_module._resolve_artifact_upload_request(
+        artifact_target=artifact_target
+    )
+
+    assert upload_url == artifact_target.upload_url
+    assert content_type == artifact_target.content_type
+
+
+def test_resolve_artifact_upload_request_raises_when_refresh_fails_and_original_url_expired(
+    monkeypatch,
+) -> None:
+    artifact_target = _build_task_message(
+        with_refresh=True,
+        report_upload_url=(
+            "https://example.com/upload/report"
+            "?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60"
+        ),
+    ).artifacts[0]
+
+    def fake_request_artifact_upload_refresh(*, artifact_target):
+        raise _build_upload_http_error(artifact_target.upload_url_refresh.url)
+
+    monkeypatch.setattr(
+        task_handler_module,
+        "_request_artifact_upload_refresh",
+        fake_request_artifact_upload_refresh,
+    )
+
+    with pytest.raises(task_handler_module.ArtifactUploadRefreshFailedError):
+        task_handler_module._resolve_artifact_upload_request(
+            artifact_target=artifact_target
+        )
 
 
 @pytest.mark.asyncio

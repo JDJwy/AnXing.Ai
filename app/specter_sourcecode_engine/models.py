@@ -64,6 +64,34 @@ class EventCallbackConfig:
 
 
 @dataclass(frozen=True)
+class ArtifactUploadRefreshConfig:
+    """结果对象上传地址刷新配置。"""
+
+    method: str
+    url: str
+    refresh_token: str
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "ArtifactUploadRefreshConfig":
+        method = str(raw.get("method", "POST")).strip().upper() or "POST"
+        if method != "POST":
+            raise ValueError("结果对象 upload_url_refresh.method 目前只支持 POST。")
+        return cls(
+            method=method,
+            url=_require_non_empty_str(
+                raw,
+                "url",
+                display_name="artifacts[].upload_url_refresh.url",
+            ),
+            refresh_token=_require_non_empty_str(
+                raw,
+                "refresh_token",
+                display_name="artifacts[].upload_url_refresh.refresh_token",
+            ),
+        )
+
+
+@dataclass(frozen=True)
 class ArtifactUploadTarget:
     """结果对象上传目标。"""
 
@@ -72,6 +100,8 @@ class ArtifactUploadTarget:
     object_key: str
     content_type: str
     upload_url: str
+    upload_url_expires_in: int | None = None
+    upload_url_refresh: ArtifactUploadRefreshConfig | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -79,12 +109,20 @@ class ArtifactUploadTarget:
         upload_url = str(raw.get("upload_url", "")).strip()
         if not upload_url:
             raise ValueError("结果对象缺少 upload_url。")
+        refresh_config = raw.get("upload_url_refresh")
+        expires_in = raw.get("upload_url_expires_in")
         return cls(
             artifact_type=str(raw.get("artifact_type", "report")).strip() or "report",
             bucket=str(raw.get("bucket", "")).strip(),
             object_key=str(raw.get("object_key", "")).strip(),
             content_type=str(raw.get("content_type", "application/octet-stream")).strip(),
             upload_url=upload_url,
+            upload_url_expires_in=expires_in if isinstance(expires_in, int) else None,
+            upload_url_refresh=(
+                ArtifactUploadRefreshConfig.from_raw(refresh_config)
+                if isinstance(refresh_config, dict)
+                else None
+            ),
             metadata=raw.get("metadata", {}) if isinstance(raw.get("metadata"), dict) else {},
         )
 
