@@ -68,3 +68,23 @@ def test_control_plane_tracer_emits_progress_and_findings() -> None:
     assert len(finding_events) == 1
     assert finding_events[0]["payload"]["code_location"] == "app.py:12"
     assert finding_events[0]["payload"]["references"] == ["CWE-89"]
+
+
+def test_control_plane_tracer_omits_missing_poc_payload() -> None:
+    publisher = RecordingPublisher()
+    emitter = TaskEventEmitter(task_message=_build_task_message(), publisher=publisher)
+    tracer = ControlPlaneTracer(run_name="exec-1", emitter=emitter)
+
+    tracer.add_vulnerability_report(
+        title="Missing PoC",
+        severity="medium",
+        description="没有提供 PoC 内容",
+        poc_description=None,
+        poc_script_code=None,
+    )
+
+    payloads = [item["payload"] for item in publisher.published]
+    finding_events = [item for item in payloads if item["event_type"] == "finding_detected"]
+
+    assert len(finding_events) == 1
+    assert finding_events[0]["payload"]["poc"] is None

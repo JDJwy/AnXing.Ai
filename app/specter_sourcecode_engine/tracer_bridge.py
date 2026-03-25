@@ -340,7 +340,13 @@ def _build_finding_excerpt(report: dict[str, Any], *, max_length: int = 200) -> 
 
 
 def _join_non_empty_sections(*parts: Any) -> str:
-    values = [str(part).strip() for part in parts if str(part).strip()]
+    values = []
+    for part in parts:
+        if part is None:
+            continue
+        text = str(part).strip()
+        if text:
+            values.append(text)
     return "\n\n".join(values)
 
 
