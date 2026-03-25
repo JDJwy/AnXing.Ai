@@ -1,0 +1,15 @@
+rabbitmq:
+  url: amqp://specter:specter@127.0.0.1:15673/engine_bus
+
+task:
+  exchange: engine.task.exchange
+  queue: engine.task.specter_sourcecode_agent_engine
+  routing_key: task.scan.specter_sourcecode_agent_engine
+  cancel_queue: engine.task.cancel.specter_sourcecode_agent_engine
+  cancel_routing_key: task.cancel.specter_sourcecode_agent_engine
+
+event:
+  exchange: engine.event.exchange
+
+workdir: ./.specter_cp_bridge
+poll_interval_sec: 1.0

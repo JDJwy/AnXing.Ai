@@ -2,6 +2,13 @@ FROM kalilinux/kali-rolling:latest
 
 LABEL description="AI Agent Penetration Testing Environment with Comprehensive Automated Tools"
 
+ARG GO_MODULE_PROXY=https://goproxy.cn|direct
+ARG HTTPX_VERSION=v1.9.0
+ARG KATANA_VERSION=v1.5.0
+ARG CVEMAP_VERSION=v1.0.0
+ARG GOSPIDER_VERSION=v1.1.6
+ARG INTERACTSH_VERSION=v1.3.1
+
 RUN apt-get update && \
     apt-get install -y kali-archive-keyring sudo && \
     apt-get update && \
@@ -79,11 +86,33 @@ RUN curl -sSL https://install.python-poetry.org | POETRY_HOME=/opt/poetry python
 USER pentester
 WORKDIR /tmp
 
-RUN go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest && \
-    go install -v github.com/projectdiscovery/katana/cmd/katana@latest && \
-    go install -v github.com/projectdiscovery/cvemap/cmd/vulnx@latest && \
-    go install -v github.com/jaeles-project/gospider@latest && \
-    go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest
+ENV GO111MODULE=on \
+    GOPROXY=${GO_MODULE_PROXY}
+
+RUN set -eux; \
+    retry_go_install() { \
+        tool="$1"; \
+        attempt=1; \
+        while [ "$attempt" -le 3 ]; do \
+            echo "开始安装 Go 工具: ${tool}，第 ${attempt} 次尝试"; \
+            if go install -v "${tool}"; then \
+                echo "Go 工具安装成功: ${tool}"; \
+                return 0; \
+            fi; \
+            if [ "$attempt" -eq 3 ]; then \
+                echo "Go 工具安装失败，已达到最大重试次数: ${tool}"; \
+                return 1; \
+            fi; \
+            echo "Go 工具安装失败，5 秒后重试: ${tool}"; \
+            attempt=$((attempt + 1)); \
+            sleep 5; \
+        done; \
+    }; \
+    retry_go_install github.com/projectdiscovery/httpx/cmd/httpx@${HTTPX_VERSION} && \
+    retry_go_install github.com/projectdiscovery/katana/cmd/katana@${KATANA_VERSION} && \
+    retry_go_install github.com/projectdiscovery/cvemap/cmd/vulnx@${CVEMAP_VERSION} && \
+    retry_go_install github.com/jaeles-project/gospider@${GOSPIDER_VERSION} && \
+    retry_go_install github.com/projectdiscovery/interactsh/cmd/interactsh-client@${INTERACTSH_VERSION}
 
 RUN nuclei -update-templates
 

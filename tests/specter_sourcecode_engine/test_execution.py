@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from app.specter_sourcecode_engine.execution import execute_scan_request
+from app.specter_sourcecode_engine.models import ScanExecutionRequest
+
+
+class RecordingTracer:
+    def __init__(self) -> None:
+        self.scan_config: dict | None = None
+        self.vulnerability_found_callback = None
+        self.final_scan_result = "# done"
+        self.last_llm_tool_calls = None
+        self.last_tool_results = None
+        self.stages: list[tuple[str, dict]] = []
+        self.cleaned = False
+
+    def set_scan_config(self, config: dict) -> None:
+        self.scan_config = config
+
+    def notify_stage(self, stage: str, payload: dict) -> None:
+        self.stages.append((stage, payload))
+
+    def cleanup(self) -> None:
+        self.cleaned = True
+
+
+def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
+    request = ScanExecutionRequest(
+        run_name="exec-1",
+        targets_info=[
+            {
+                "type": "local_code",
+                "details": {
+                    "target_path": "/tmp/source",
+                    "workspace_subdir": "source",
+                },
+                "original": "/tmp/source",
+            }
+        ],
+        scan_mode="standard",
+        instruction="Focus on auth",
+        local_sources=[
+            {
+                "source_path": "/tmp/source",
+                "workspace_subdir": "source",
+            }
+        ],
+        max_iterations=42,
+        non_interactive=True,
+    )
+    tracer = RecordingTracer()
+    captured: dict[str, object] = {}
+
+    def fake_config_get(name: str) -> str | None:
+        values = {
+            "specter_preserve_sandbox_container": "true",
+            "rag_auto_index": "true",
+            "rag_build_mode": "force",
+        }
+        return values.get(name)
+
+    async def fake_build_scan_rag(**kwargs):
+        captured["rag_kwargs"] = kwargs
+        return {
+            "enabled": True,
+            "indexed_files": 3,
+            "indexed_chunks": 7,
+            "collection_name": "scan_exec_1",
+            "embedding_provider": "openai",
+            "embedding_model": "text-embedding-3-large",
+            "embedding_mode": "remote",
+            "rag_health_status": "healthy",
+            "rag_policy": "rag_first",
+            "workspace_roots": ["/workspace/source"],
+        }
+
+    class FakeLLMConfig:
+        def __init__(self, *, scan_mode: str) -> None:
+            captured["scan_mode"] = scan_mode
+
+    class FakeSpecterAgent:
+        def __init__(self, config: dict) -> None:
+            captured["agent_config"] = config
+
+        async def execute_scan(self, scan_config: dict) -> dict:
+            captured["scan_config"] = scan_config
+            return {"success": True}
+
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.Config.get", fake_config_get)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.LLMConfig", FakeLLMConfig)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.SpecterAgent", FakeSpecterAgent)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.build_scan_rag", fake_build_scan_rag)
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.set_global_tracer",
+        lambda current: captured.setdefault("global_tracer", current),
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.cleanup_runtime",
+        lambda: captured.setdefault("cleanup_runtime", True),
+    )
+
+    execute_scan_request(request, tracer=tracer)
+
+    assert captured["scan_mode"] == "standard"
+    assert captured["agent_config"]["max_iterations"] == 42
+    assert captured["agent_config"]["local_sources"] == request.local_sources
+    assert captured["scan_config"]["scan_id"] == "exec-1"
+    assert captured["scan_config"]["rag_summary"]["enabled"] is True
+    assert captured["rag_kwargs"]["build_mode"] == "force"
+    assert tracer.scan_config["rag_summary"]["collection_name"] == "scan_exec_1"
+    assert ("building_rag", {"message": "开始构建 AST RAG 知识库", "source_count": 1, "build_mode": "force"}) in tracer.stages
+    assert ("running_scan", {"message": "开始执行扫描任务"}) in tracer.stages
+    assert tracer.cleaned is True
+    assert captured["cleanup_runtime"] is True
