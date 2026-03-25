@@ -69,6 +69,7 @@ class LLM:
         self.config = config
         self.agent_name = agent_name
         self.agent_id: str | None = None
+        self._active_skills: list[str] = list(config.skills or [])
         self._total_stats = RequestStats()
         _LLM_INSTANCES.add(self)
         self.memory_compressor = MemoryCompressor(model_name=config.model_name)
@@ -86,7 +87,7 @@ class LLM:
             self._reasoning_effort = "high"
 
     def _load_system_prompt(self, agent_name: str | None) -> str:
-        return render_system_prompt(agent_name, self.config)
+        return render_system_prompt(agent_name, self.config, skill_names_override=self._active_skills)
 
     def set_agent_identity(self, agent_name: str | None, agent_id: str | None) -> None:
         if agent_name:
@@ -99,6 +100,24 @@ class LLM:
 
     def set_log_delta_messages(self, messages: list[dict[str, Any]] | None) -> None:
         self._log_delta_messages = messages
+
+    def add_skills(self, skill_names: list[str]) -> list[str]:
+        added: list[str] = []
+        for skill_name in skill_names:
+            if not skill_name or skill_name in self._active_skills:
+                continue
+            self._active_skills.append(skill_name)
+            added.append(skill_name)
+
+        if not added:
+            return []
+
+        updated_prompt = self._load_system_prompt(self.agent_name)
+        if updated_prompt:
+            self.system_prompt = updated_prompt
+            self.config.skills = list(self._active_skills)
+
+        return added
 
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
         messages = self._prepare_messages(conversation_history)

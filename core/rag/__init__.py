@@ -8,6 +8,7 @@ from .indexer import (
 from .manager import (
     build_scan_rag,
     ensure_scan_rag,
+    ensure_scan_rag_health,
     get_rag_summary,
     get_retriever_for_scan,
     has_scan_rag,
@@ -29,6 +30,7 @@ __all__ = [
     "SourceMapping",
     "build_scan_rag",
     "ensure_scan_rag",
+    "ensure_scan_rag_health",
     "get_rag_summary",
     "get_retriever_for_scan",
     "has_scan_rag",

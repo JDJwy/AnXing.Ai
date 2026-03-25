@@ -58,7 +58,20 @@ def _sample_sections(text: str, width: int = 120) -> tuple[str, str, str]:
     )
 
 
-def render_system_prompt(agent_name: str | None, llm_config: Any) -> str:
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item in seen:
+            continue
+        deduped.append(item)
+        seen.add(item)
+    return deduped
+
+
+def render_system_prompt(
+    agent_name: str | None, llm_config: Any, skill_names_override: list[str] | None = None
+) -> str:
     if not agent_name:
         return ""
 
@@ -77,11 +90,18 @@ def render_system_prompt(agent_name: str | None, llm_config: Any) -> str:
 
         tools_prompt = get_tools_prompt()
 
-        skills_to_load = [
-            *list(llm_config.skills or []),
-            "techniques/code_rag",
-            f"scan_modes/{llm_config.scan_mode}",
-        ]
+        base_skills = (
+            list(skill_names_override)
+            if skill_names_override is not None
+            else list(llm_config.skills or [])
+        )
+        skills_to_load = _dedupe_preserve_order(
+            [
+                *base_skills,
+                "techniques/code_rag",
+                f"scan_modes/{llm_config.scan_mode}",
+            ]
+        )
         logger.debug(
             "事件=prompt_skills_request 说明=请求加载技能 字段=skills_to_load=%s,scan_mode=%s",
             skills_to_load,

@@ -5,12 +5,14 @@ import json
 import logging
 import math
 import os
+import random
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from .embeddings import EmbeddingService
 from .indexer import ChromaVectorStore, VectorStore
+from .lexical import LexicalDocument, LexicalSearcher
 
 
 logger = logging.getLogger(__name__)
@@ -57,11 +59,18 @@ class CodeRetriever:
         vector_store: VectorStore | None = None,
         persist_directory: str | None = None,
         api_key: str | None = None,
+        backend: str = "vector",
+        lexical_documents: list[LexicalDocument] | None = None,
     ) -> None:
         self.collection_name = collection_name
+        self.backend = (backend or "vector").strip().lower()
         self._provided_embedding_service = embedding_service
         self.embedding_service = embedding_service
         self._api_key = api_key
+        self.lexical_documents = lexical_documents or []
+        self.lexical_searcher = (
+            LexicalSearcher(self.lexical_documents) if self.backend == "lexical" else None
+        )
         if vector_store is not None:
             self.vector_store = vector_store
         else:
@@ -73,6 +82,9 @@ class CodeRetriever:
 
     async def initialize(self) -> None:
         if self._initialized:
+            return
+        if self.backend == "lexical":
+            self._initialized = True
             return
         await self.vector_store.initialize()
         stored = self.vector_store.get_embedding_config()
@@ -96,22 +108,31 @@ class CodeRetriever:
             self.embedding_service = EmbeddingService()
         self._initialized = True
 
-    async def evaluate_rag_health(self, sample_size: int = 200) -> dict[str, Any]:
+    async def evaluate_rag_health(
+        self,
+        sample_size: int = 200,
+        include_smoke: bool = True,
+    ) -> dict[str, Any]:
         """
-        Evaluate retrieval quality with vector statistics and smoke tests.
+        Evaluate retrieval quality with staged health checks.
 
-        Returns:
-            dict with status in {healthy,degraded,disabled} and metrics.
+        Stage A: vector/lexical quality metrics.
+        Stage B: smoke tests (optional; can be deferred).
         """
         await self.initialize()
+        if self.backend == "lexical":
+            return await self._evaluate_lexical_health(include_smoke=include_smoke)
+
         chunk_count = await self.vector_store.get_count()
         if chunk_count <= 0:
             return {
                 "status": "disabled",
+                "backend": "vector",
                 "chunk_count": 0,
                 "zero_ratio": 1.0,
                 "unique_ratio": 0.0,
                 "avg_norm": 0.0,
+                "dimension_consistent": True,
                 "smoke_pass_rate": 0.0,
                 "smoke_hit1_rate": 0.0,
                 "smoke_hit3_rate": 0.0,
@@ -125,9 +146,42 @@ class CodeRetriever:
 
         sample = await self._peek_collection(min(sample_size, chunk_count))
         embeddings = sample.get("embeddings", [])
-        metadatas = sample.get("metadatas", [])
+        metadatas = await self._sample_metadatas(min(sample_size, chunk_count))
+        zero_ratio, unique_ratio, avg_norm, dimension_consistent = self._vector_quality_metrics(embeddings)
+        stage_a_status = self._classify_vector_stage_a(
+            chunk_count=chunk_count,
+            zero_ratio=zero_ratio,
+            unique_ratio=unique_ratio,
+            avg_norm=avg_norm,
+            dimension_consistent=dimension_consistent,
+        )
+        if not include_smoke or stage_a_status == "disabled":
+            recommendation = (
+                "disable_rag_tools"
+                if stage_a_status == "disabled"
+                else "prefer_non_rag_after_cross_check"
+            )
+            return {
+                "status": stage_a_status,
+                "backend": "vector",
+                "chunk_count": chunk_count,
+                "zero_ratio": zero_ratio,
+                "unique_ratio": unique_ratio,
+                "avg_norm": avg_norm,
+                "dimension_consistent": dimension_consistent,
+                "smoke_pass_rate": 0.0,
+                "smoke_hit1_rate": 0.0,
+                "smoke_hit3_rate": 0.0,
+                "smoke_hit5_rate": 0.0,
+                "smoke_top_k": 5,
+                "smoke_total": 0,
+                "smoke_passed": 0,
+                "smoke_details": [],
+                "smoke_error": None,
+                "recommendation": recommendation,
+                "reason": "vector_stage_a_failed" if stage_a_status == "disabled" else None,
+            }
 
-        zero_ratio, unique_ratio, avg_norm = self._vector_quality_metrics(embeddings)
         try:
             smoke = await self._run_smoke_tests(metadatas, top_k=5, max_cases=30)
         except Exception as exc:  # noqa: BLE001
@@ -160,11 +214,12 @@ class CodeRetriever:
         }[status]
         return {
             "status": status,
+            "backend": "vector",
             "chunk_count": chunk_count,
             "zero_ratio": zero_ratio,
             "unique_ratio": unique_ratio,
             "avg_norm": avg_norm,
-            # Backward compatible field: use Hit@3 as smoke pass rate.
+            "dimension_consistent": dimension_consistent,
             "smoke_pass_rate": smoke_hit3_rate,
             "smoke_hit1_rate": smoke.get("hit1_rate", 0.0),
             "smoke_hit3_rate": smoke_hit3_rate,
@@ -178,6 +233,7 @@ class CodeRetriever:
             "smoke_details": smoke["details"],
             "smoke_error": smoke.get("error"),
             "recommendation": recommendation,
+            "reason": "vector_or_smoke_failed" if status == "disabled" else None,
         }
 
     async def _peek_collection(self, limit: int) -> dict[str, Any]:
@@ -192,20 +248,53 @@ class CodeRetriever:
             logger.warning("RAG 健康检查读取样本失败: %s", exc)
             return {"embeddings": [], "metadatas": []}
 
+    async def _sample_metadatas(self, limit: int) -> list[dict[str, Any]]:
+        if limit <= 0:
+            return []
+        if self.backend == "lexical":
+            pool = [doc.metadata for doc in self.lexical_documents]
+            if len(pool) <= limit:
+                return pool
+            return random.sample(pool, limit)
+        collection = getattr(self.vector_store, "_collection", None)
+        if collection is None:
+            return []
+        try:
+            data = await asyncio.to_thread(collection.get, include=["metadatas"])
+            metadatas = data.get("metadatas", []) or []
+            if len(metadatas) <= limit:
+                return metadatas
+            return random.sample(metadatas, limit)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("RAG 健康检查随机采样失败，回退 peek: %s", exc)
+            peek = await self._peek_collection(limit)
+            return peek.get("metadatas", []) or []
+
     @staticmethod
-    def _vector_quality_metrics(embeddings: Any) -> tuple[float, float, float]:
+    def _vector_quality_metrics(embeddings: Any) -> tuple[float, float, float, bool]:
         if embeddings is None:
-            return 1.0, 0.0, 0.0
+            return 1.0, 0.0, 0.0, True
         try:
             total = len(embeddings)
         except TypeError:
-            return 1.0, 0.0, 0.0
+            return 1.0, 0.0, 0.0, True
         if total == 0:
-            return 1.0, 0.0, 0.0
+            return 1.0, 0.0, 0.0, True
         norms: list[float] = []
         zero_count = 0
         fingerprints: set[str] = set()
+        expected_dim: int | None = None
+        dimension_consistent = True
         for vector in embeddings:
+            try:
+                vector_dim = len(vector)
+            except TypeError:
+                dimension_consistent = False
+                continue
+            if expected_dim is None:
+                expected_dim = vector_dim
+            elif vector_dim != expected_dim:
+                dimension_consistent = False
             norm = math.sqrt(sum(value * value for value in vector))
             norms.append(norm)
             if norm < 1e-8:
@@ -215,8 +304,109 @@ class CodeRetriever:
             fingerprints.add(rounded)
         zero_ratio = zero_count / total
         unique_ratio = len(fingerprints) / total
-        avg_norm = sum(norms) / total
-        return zero_ratio, unique_ratio, avg_norm
+        avg_norm = (sum(norms) / len(norms)) if norms else 0.0
+        return zero_ratio, unique_ratio, avg_norm, dimension_consistent
+
+    @staticmethod
+    def _classify_vector_stage_a(
+        *,
+        chunk_count: int,
+        zero_ratio: float,
+        unique_ratio: float,
+        avg_norm: float,
+        dimension_consistent: bool,
+    ) -> str:
+        if chunk_count <= 0:
+            return "disabled"
+        if not dimension_consistent:
+            return "disabled"
+        if zero_ratio >= 0.8:
+            return "disabled"
+        if avg_norm < 1e-8:
+            return "disabled"
+        if unique_ratio <= 0.01:
+            return "disabled"
+        return "pending_smoke"
+
+    async def _evaluate_lexical_health(self, *, include_smoke: bool) -> dict[str, Any]:
+        chunk_count = len(self.lexical_documents)
+        if chunk_count <= 0:
+            return {
+                "status": "disabled",
+                "backend": "lexical",
+                "chunk_count": 0,
+                "zero_ratio": 0.0,
+                "unique_ratio": 0.0,
+                "avg_norm": 0.0,
+                "dimension_consistent": True,
+                "smoke_pass_rate": 0.0,
+                "smoke_hit1_rate": 0.0,
+                "smoke_hit3_rate": 0.0,
+                "smoke_hit5_rate": 0.0,
+                "smoke_total": 0,
+                "smoke_passed": 0,
+                "smoke_top_k": 5,
+                "reason": "empty_lexical_index",
+                "recommendation": "disable_rag_tools",
+            }
+        metadatas = [doc.metadata for doc in self.lexical_documents]
+        if not include_smoke:
+            return {
+                "status": "pending_smoke",
+                "backend": "lexical",
+                "chunk_count": chunk_count,
+                "zero_ratio": 0.0,
+                "unique_ratio": 1.0,
+                "avg_norm": 1.0,
+                "dimension_consistent": True,
+                "smoke_pass_rate": 0.0,
+                "smoke_hit1_rate": 0.0,
+                "smoke_hit3_rate": 0.0,
+                "smoke_hit5_rate": 0.0,
+                "smoke_top_k": 5,
+                "smoke_total": 0,
+                "smoke_passed": 0,
+                "smoke_details": [],
+                "smoke_error": None,
+                "recommendation": "prefer_non_rag_after_cross_check",
+                "reason": None,
+            }
+        smoke = await self._run_smoke_tests(metadatas, top_k=5, max_cases=30)
+        smoke_hit3_rate = smoke.get("hit3_rate", smoke.get("pass_rate", 0.0))
+        if smoke_hit3_rate < 0.15:
+            status = "disabled"
+        elif smoke_hit3_rate >= 0.5:
+            status = "healthy"
+        else:
+            status = "degraded"
+        recommendation = {
+            "healthy": "force_rag",
+            "degraded": "prefer_non_rag_after_cross_check",
+            "disabled": "disable_rag_tools",
+        }[status]
+        return {
+            "status": status,
+            "backend": "lexical",
+            "chunk_count": chunk_count,
+            "zero_ratio": 0.0,
+            "unique_ratio": 1.0,
+            "avg_norm": 1.0,
+            "dimension_consistent": True,
+            "smoke_pass_rate": smoke_hit3_rate,
+            "smoke_hit1_rate": smoke.get("hit1_rate", 0.0),
+            "smoke_hit3_rate": smoke_hit3_rate,
+            "smoke_hit5_rate": smoke.get("hit5_rate", 0.0),
+            "smoke_top_k": smoke.get("top_k", 5),
+            "smoke_total": smoke["total"],
+            "smoke_passed": smoke["passed"],
+            "smoke_hit1_passed": smoke.get("hit1_passed", 0),
+            "smoke_hit3_passed": smoke.get("hit3_passed", smoke.get("passed", 0)),
+            "smoke_hit5_passed": smoke.get("hit5_passed", 0),
+            "smoke_details": smoke["details"],
+            "smoke_error": smoke.get("error"),
+            "recommendation": recommendation,
+            "reason": "lexical_smoke_failed" if status == "disabled" else None,
+        }
 
     async def _run_smoke_tests(
         self,
@@ -336,7 +526,11 @@ class CodeRetriever:
         if not buckets:
             return []
 
-        # Stratified round-robin sampling across language/filetype buckets.
+        rng = random.Random()
+        for bucket in buckets.values():
+            rng.shuffle(bucket)
+
+        # Stratified round-robin sampling across language/filetype buckets with randomized buckets.
         ordered_keys = sorted(buckets.keys())
         cases: list[dict[str, str]] = []
         offset = 0
@@ -369,18 +563,34 @@ class CodeRetriever:
 
     @staticmethod
     def _first_match_rank(expected_path: str, candidate_paths: list[str]) -> int | None:
+        strict_rank: int | None = None
+        basename_rank: int | None = None
         for rank, candidate in enumerate(candidate_paths, start=1):
-            if CodeRetriever._path_matches_expected(expected_path, candidate):
-                return rank
+            tier = CodeRetriever._path_match_tier(expected_path, candidate)
+            if tier >= 2 and strict_rank is None:
+                strict_rank = rank
+            elif tier == 1 and basename_rank is None:
+                basename_rank = rank
+        if strict_rank is not None:
+            return strict_rank
+        if basename_rank is not None:
+            # Basename-only matches are weaker; apply a small rank penalty.
+            return basename_rank + 2
         return None
 
     @staticmethod
-    def _path_matches_expected(expected_path: str, candidate_path: str) -> bool:
+    def _path_match_tier(expected_path: str, candidate_path: str) -> int:
         if not candidate_path:
-            return False
+            return 0
         if candidate_path == expected_path:
-            return True
-        return os.path.basename(expected_path) in candidate_path
+            return 3
+        expected_norm = os.path.normpath(expected_path)
+        candidate_norm = os.path.normpath(candidate_path)
+        if expected_norm == candidate_norm:
+            return 2
+        if os.path.basename(expected_norm) == os.path.basename(candidate_norm):
+            return 1
+        return 0
 
     async def retrieve(
         self,
@@ -392,6 +602,52 @@ class CodeRetriever:
         min_score: float = 0.0,
     ) -> list[RetrievalResult]:
         await self.initialize()
+        if self.backend == "lexical":
+            if self.lexical_searcher is None:
+                return []
+            raw_results = self.lexical_searcher.search(
+                query=query,
+                top_k=max(top_k * 2, top_k),
+                filter_file_path=filter_file_path,
+                filter_language=filter_language,
+                filter_chunk_type=filter_chunk_type,
+            )
+            results: list[RetrievalResult] = []
+            for item in raw_results:
+                metadata = item.get("metadata", {})
+                score = float(item.get("score", 0.0))
+                if score < min_score:
+                    continue
+                security_indicators = metadata.get("security_indicators", [])
+                if isinstance(security_indicators, str):
+                    try:
+                        security_indicators = json.loads(security_indicators)
+                    except json.JSONDecodeError:
+                        security_indicators = []
+                results.append(
+                    RetrievalResult(
+                        chunk_id=str(item.get("chunk_id", "")),
+                        content=str(item.get("content", "")),
+                        file_path=metadata.get("file_path", ""),
+                        language=metadata.get("language", "text"),
+                        chunk_type=metadata.get("chunk_type", "unknown"),
+                        line_start=int(metadata.get("line_start", 0) or 0),
+                        line_end=int(metadata.get("line_end", 0) or 0),
+                        score=score,
+                        name=metadata.get("name"),
+                        parent_name=metadata.get("parent_name"),
+                        signature=metadata.get("signature"),
+                        security_indicators=(
+                            list(security_indicators) if isinstance(security_indicators, list) else []
+                        ),
+                        metadata=metadata,
+                    )
+                )
+            results.sort(
+                key=lambda item: (item.score, len(item.security_indicators)),
+                reverse=True,
+            )
+            return results[:top_k]
         if self.embedding_service is None:
             return []
         query_embedding = await self.embedding_service.embed(query)
@@ -553,13 +809,19 @@ class CodeRetriever:
         return await self.retrieve(query=query, top_k=top_k)
 
     async def get_count(self) -> int:
+        if self.backend == "lexical":
+            return len(self.lexical_documents)
         await self.initialize()
         return await self.vector_store.get_count()
 
     def get_collection_embedding_config(self) -> dict[str, Any]:
+        if self.backend == "lexical":
+            return {"provider": "lexical", "model": "bm25"}
         return self.vector_store.get_embedding_config()
 
     async def infer_collection_embedding_config(self) -> dict[str, Any]:
+        if self.backend == "lexical":
+            return {"provider": "lexical", "model": "bm25"}
         await self.initialize()
         config = self.vector_store.get_embedding_config()
         if config:

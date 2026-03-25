@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.rag import get_rag_summary, get_retriever_for_scan
+from core.rag import ensure_scan_rag_health, get_rag_summary, get_retriever_for_scan
 from core.ops_signal.scan_journal import get_global_tracer
 from core.capability_hub.capability_registry import register_tool
 
@@ -24,15 +24,32 @@ async def _get_retriever_or_error() -> tuple[Any | None, dict[str, Any] | None, 
         return None, {"error": "RAG is unavailable because no active scan_id was found."}, None
     summary = get_rag_summary(scan_id) or {}
     rag_status = (summary.get("rag_health_status") or "").lower()
+    rag_disabled_reason = summary.get("rag_disabled_reason")
     if rag_status == "disabled":
+        if rag_disabled_reason in {
+            "embedding_unavailable",
+            "embedding_auth_failed",
+            "embedding_network_error",
+            "embedding_rate_limited",
+        }:
+            disabled_error = (
+                "RAG is disabled for this scan because embedding provider is unavailable "
+                f"(reason={rag_disabled_reason}). "
+                "Use read_file/grep/terminal workflows."
+            )
+        elif rag_disabled_reason == "build_cooldown_active":
+            disabled_error = (
+                "RAG build is cooling down after consecutive failures. "
+                "Use read_file/grep/terminal workflows."
+            )
+        else:
+            disabled_error = (
+                "RAG is disabled for this scan because vector-quality and retrieval-smoke "
+                "checks failed. Use read_file/grep/terminal workflows."
+            )
         return (
             None,
-            {
-                "error": (
-                    "RAG is disabled for this scan because vector-quality and retrieval-smoke "
-                    "checks failed. Use read_file/grep/terminal workflows."
-                )
-            },
+            {"error": disabled_error},
             summary,
         )
     retriever = get_retriever_for_scan(scan_id)
@@ -47,6 +64,22 @@ async def _get_retriever_or_error() -> tuple[Any | None, dict[str, Any] | None, 
             },
             summary,
         )
+    if rag_status == "pending_smoke":
+        updated = await ensure_scan_rag_health(scan_id)
+        if updated:
+            summary = updated
+            rag_status = (summary.get("rag_health_status") or "").lower()
+        if rag_status == "disabled":
+            return (
+                None,
+                {
+                    "error": (
+                        "RAG is disabled for this scan after smoke-test validation. "
+                        "Use read_file/grep/terminal workflows."
+                    )
+                },
+                summary,
+            )
     return retriever, None, summary
 
 
@@ -62,11 +95,27 @@ async def rag_health_check(
     health = summary.get("rag_health") or {}
     if not health:
         return {"error": "RAG health check unavailable: no health metrics found."}
+    rag_status = summary.get("rag_health_status")
+    if rag_status == "pending_smoke":
+        message = (
+            "RAG health check completed. Stage A passed (vector checks); "
+            "Stage B smoke test has not run yet and will trigger on first rag_query."
+        )
+    else:
+        message = "RAG health check completed."
     return {
-        "message": "RAG health check completed.",
-        "rag_health_status": summary.get("rag_health_status"),
+        "message": message,
+        "rag_health_status": rag_status,
         "rag_policy": summary.get("rag_policy"),
         "rag_force_usage": summary.get("rag_force_usage"),
+        "rag_build_outcome": summary.get("rag_build_outcome"),
+        "rag_backend": summary.get("rag_backend"),
+        "rag_disabled_reason": summary.get("rag_disabled_reason"),
+        "rag_smoke_note": (
+            "StageA passed; StageB pending and will run on first rag_query."
+            if rag_status == "pending_smoke"
+            else None
+        ),
         "rag_health": health,
     }
 

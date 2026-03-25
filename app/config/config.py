@@ -57,6 +57,11 @@ class Config:
     embedding_local_model = None
     embedding_local_api_key = None
     embedding_local_base_url = None
+    rag_embed_fail_fast = "true"
+    rag_embed_fail_threshold = "0.25"
+    rag_build_cooldown_seconds = "300"
+    rag_circuit_breaker_threshold = "3"
+    rag_hybrid_fallback_enabled = "true"
 
     # Runtime Configuration
     specter_image = "specter-sandbox-ubuntu:latest"
