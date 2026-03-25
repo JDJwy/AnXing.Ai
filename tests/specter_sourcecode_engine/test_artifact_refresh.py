@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import app.specter_sourcecode_engine.artifact_refresh as artifact_refresh_module
+import pytest
 from app.specter_sourcecode_engine.models import CANONICAL_ENGINE_TYPE, TaskScanMessage
 
 
@@ -20,7 +21,7 @@ class _FakeMethodFrame:
 
 
 class _FakeChannel:
-    def __init__(self) -> None:
+    def __init__(self, *, reply_correlation_id: str | None = None) -> None:
         self.exchange_declarations: list[dict[str, object]] = []
         self.queue_declarations: list[dict[str, object]] = []
         self.queue_bindings: list[dict[str, object]] = []
@@ -29,6 +30,7 @@ class _FakeChannel:
         self.nacked: list[dict[str, object]] = []
         self.confirm_delivery_enabled = False
         self._reply_messages: list[tuple[_FakeMethodFrame, _FakeBasicProperties, bytes]] = []
+        self._reply_correlation_id = reply_correlation_id
 
     def exchange_declare(self, *, exchange: str, exchange_type: str, durable: bool) -> None:
         self.exchange_declarations.append(
@@ -39,8 +41,22 @@ class _FakeChannel:
             }
         )
 
-    def queue_declare(self, *, queue: str, durable: bool):
-        self.queue_declarations.append({"queue": queue, "durable": durable})
+    def queue_declare(
+        self,
+        *,
+        queue: str,
+        durable: bool,
+        exclusive: bool = False,
+        auto_delete: bool = False,
+    ):
+        self.queue_declarations.append(
+            {
+                "queue": queue,
+                "durable": durable,
+                "exclusive": exclusive,
+                "auto_delete": auto_delete,
+            }
+        )
         return object()
 
     def queue_bind(self, *, exchange: str, queue: str, routing_key: str) -> None:
@@ -76,7 +92,7 @@ class _FakeChannel:
         )
         reply_payload = {
             "message_id": request_payload["message_id"],
-            "correlation_id": request_payload["correlation_id"],
+            "correlation_id": self._reply_correlation_id or request_payload["correlation_id"],
             "event_type": "artifact.upload_url.refresh.succeeded",
             "status": "succeeded",
             "task_id": request_payload["task_id"],
@@ -112,9 +128,9 @@ class _FakeChannel:
 
 
 class _FakeConnection:
-    def __init__(self, *, params) -> None:
+    def __init__(self, *, params, reply_correlation_id: str | None = None) -> None:
         self.params = params
-        self.channel_instance = _FakeChannel()
+        self.channel_instance = _FakeChannel(reply_correlation_id=reply_correlation_id)
         self.closed = False
 
     def channel(self) -> _FakeChannel:
@@ -138,11 +154,15 @@ class _FakePika:
     class exceptions:
         UnroutableError = RuntimeError
 
-    def __init__(self) -> None:
+    def __init__(self, *, reply_correlation_id: str | None = None) -> None:
         self.connections: list[_FakeConnection] = []
+        self._reply_correlation_id = reply_correlation_id
 
     def BlockingConnection(self, params) -> _FakeConnection:
-        connection = _FakeConnection(params=params)
+        connection = _FakeConnection(
+            params=params,
+            reply_correlation_id=self._reply_correlation_id,
+        )
         self.connections.append(connection)
         return connection
 
@@ -206,7 +226,7 @@ def test_request_artifact_upload_refresh_sends_mq_request_and_waits_for_reply(mo
 
     reply_payload = artifact_refresh_module.request_artifact_upload_refresh(
         rabbitmq_url="amqp://specter:specter@127.0.0.1:15673/engine_bus",
-        reply_queue="engine.task.artifact_refresh.specter_sourcecode_agent_engine",
+        reply_queue_prefix="engine.task.artifact_refresh.specter_sourcecode_agent_engine",
         task_message=task_message,
         artifact_target=artifact_target,
     )
@@ -230,15 +250,26 @@ def test_request_artifact_upload_refresh_sends_mq_request_and_waits_for_reply(mo
     ]
     assert channel.queue_declarations == [
         {
-            "queue": "engine.task.artifact_refresh.specter_sourcecode_agent_engine",
-            "durable": True,
+            "queue": (
+                "engine.task.artifact_refresh.specter_sourcecode_agent_engine."
+                f"{request_payload['correlation_id']}"
+            ),
+            "durable": False,
+            "exclusive": True,
+            "auto_delete": True,
         }
     ]
     assert channel.queue_bindings == [
         {
             "exchange": "engine.task.exchange",
-            "queue": "engine.task.artifact_refresh.specter_sourcecode_agent_engine",
-            "routing_key": "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine",
+            "queue": (
+                "engine.task.artifact_refresh.specter_sourcecode_agent_engine."
+                f"{request_payload['correlation_id']}"
+            ),
+            "routing_key": (
+                "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine."
+                f"{request_payload['correlation_id']}"
+            ),
         }
     ]
     assert channel.published_messages[0]["exchange"] == "engine.request.exchange"
@@ -252,10 +283,36 @@ def test_request_artifact_upload_refresh_sends_mq_request_and_waits_for_reply(mo
     assert request_payload["refresh_token"] == "refresh-report-token"
     assert request_payload["reply_to"] == {
         "exchange": "engine.task.exchange",
-        "routing_key": "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine",
+        "routing_key": (
+            "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine."
+            f"{request_payload['correlation_id']}"
+        ),
     }
     assert reply_payload["event_type"] == "artifact.upload_url.refresh.succeeded"
     assert reply_payload["correlation_id"] == request_payload["correlation_id"]
     assert reply_payload["refresh_token"] == "next-refresh-token"
+    assert channel.acked == [1]
+    assert channel.nacked == []
+
+
+def test_request_artifact_upload_refresh_fails_fast_on_unexpected_correlation(monkeypatch) -> None:
+    fake_pika = _FakePika(reply_correlation_id="corr-other-request")
+    monkeypatch.setattr(
+        artifact_refresh_module,
+        "import_pika",
+        lambda: fake_pika,
+    )
+    task_message = _build_task_message()
+    artifact_target = task_message.artifacts[0]
+
+    with pytest.raises(ValueError, match="correlation_id 不匹配"):
+        artifact_refresh_module.request_artifact_upload_refresh(
+            rabbitmq_url="amqp://specter:specter@127.0.0.1:15673/engine_bus",
+            reply_queue_prefix="engine.task.artifact_refresh.specter_sourcecode_agent_engine",
+            task_message=task_message,
+            artifact_target=artifact_target,
+        )
+
+    channel = fake_pika.connections[0].channel_instance
     assert channel.acked == [1]
     assert channel.nacked == []

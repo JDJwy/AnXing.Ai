@@ -23,7 +23,7 @@ _REPLY_POLL_INTERVAL_SEC = 0.2
 def request_artifact_upload_refresh(
     *,
     rabbitmq_url: str,
-    reply_queue: str,
+    reply_queue_prefix: str,
     task_message: TaskScanMessage,
     artifact_target: ArtifactUploadTarget,
 ) -> dict[str, Any]:
@@ -41,21 +41,27 @@ def request_artifact_upload_refresh(
     pika = import_pika()
     correlation_id = f"corr_{uuid.uuid4().hex}"
     message_id = f"msg_{uuid.uuid4().hex}"
+    isolated_reply_routing_key = _build_isolated_reply_routing_key(
+        base_routing_key=refresh_config.reply.routing_key,
+        correlation_id=correlation_id,
+    )
     request_payload = _build_request_payload(
         message_id=message_id,
         correlation_id=correlation_id,
+        reply_routing_key=isolated_reply_routing_key,
         task_message=task_message,
         artifact_target=artifact_target,
     )
     connection = pika.BlockingConnection(pika.URLParameters(rabbitmq_url))
     try:
         channel = connection.channel()
-        _declare_refresh_topology(
+        isolated_reply_queue = _declare_refresh_topology(
             channel=channel,
             request_exchange=refresh_config.request.exchange,
             reply_exchange=refresh_config.reply.exchange,
-            reply_queue=reply_queue,
-            reply_routing_key=refresh_config.reply.routing_key,
+            reply_queue_prefix=reply_queue_prefix,
+            reply_routing_key=isolated_reply_routing_key,
+            correlation_id=correlation_id,
         )
         _enable_publish_confirm_if_supported(channel=channel)
         body = json.dumps(request_payload, ensure_ascii=False).encode("utf-8")
@@ -79,12 +85,12 @@ def request_artifact_upload_refresh(
             correlation_id,
             refresh_config.request.exchange,
             refresh_config.request.routing_key,
-            reply_queue,
+            isolated_reply_queue,
         )
         reply_payload = _wait_for_refresh_reply(
             connection=connection,
             channel=channel,
-            reply_queue=reply_queue,
+            reply_queue=isolated_reply_queue,
             correlation_id=correlation_id,
             timeout_sec=refresh_config.request.timeout_sec,
         )
@@ -107,6 +113,7 @@ def _build_request_payload(
     *,
     message_id: str,
     correlation_id: str,
+    reply_routing_key: str,
     task_message: TaskScanMessage,
     artifact_target: ArtifactUploadTarget,
 ) -> dict[str, Any]:
@@ -126,7 +133,7 @@ def _build_request_payload(
         "requested_at": _format_timestamp(datetime.now(timezone.utc)),
         "reply_to": {
             "exchange": refresh_config.reply.exchange,
-            "routing_key": refresh_config.reply.routing_key,
+            "routing_key": reply_routing_key,
         },
     }
 
@@ -136,9 +143,14 @@ def _declare_refresh_topology(
     channel,
     request_exchange: str,
     reply_exchange: str,
-    reply_queue: str,
+    reply_queue_prefix: str,
     reply_routing_key: str,
-) -> None:
+    correlation_id: str,
+) -> str:
+    reply_queue = _build_isolated_reply_queue_name(
+        reply_queue_prefix=reply_queue_prefix,
+        correlation_id=correlation_id,
+    )
     channel.exchange_declare(
         exchange=request_exchange,
         exchange_type="topic",
@@ -149,12 +161,18 @@ def _declare_refresh_topology(
         exchange_type="topic",
         durable=True,
     )
-    channel.queue_declare(queue=reply_queue, durable=True)
+    channel.queue_declare(
+        queue=reply_queue,
+        durable=False,
+        exclusive=True,
+        auto_delete=True,
+    )
     channel.queue_bind(
         exchange=reply_exchange,
         queue=reply_queue,
         routing_key=reply_routing_key,
     )
+    return reply_queue
 
 
 def _enable_publish_confirm_if_supported(*, channel) -> None:
@@ -193,12 +211,11 @@ def _wait_for_refresh_reply(
             properties=properties,
         )
         if payload_correlation_id != correlation_id:
-            channel.basic_nack(
-                delivery_tag=method_frame.delivery_tag,
-                requeue=True,
+            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
+            raise ValueError(
+                "结果对象上传地址刷新回包 correlation_id 不匹配。"
+                f" expected={correlation_id} actual={payload_correlation_id}"
             )
-            time.sleep(min(_REPLY_POLL_INTERVAL_SEC, max(deadline - time.monotonic(), 0)))
-            continue
         channel.basic_ack(delivery_tag=method_frame.delivery_tag)
         return payload
     raise TimeoutError("等待结果对象上传地址刷新回包超时。")
@@ -221,6 +238,20 @@ def _extract_payload_correlation_id(*, payload: dict[str, Any], properties: Any 
     if correlation_id:
         return correlation_id
     return str(getattr(properties, "correlation_id", "")).strip()
+
+
+def _build_isolated_reply_routing_key(*, base_routing_key: str, correlation_id: str) -> str:
+    normalized_base = base_routing_key.strip()
+    if not normalized_base:
+        raise ValueError("结果对象上传地址刷新 reply routing_key 不能为空。")
+    return f"{normalized_base}.{correlation_id}"
+
+
+def _build_isolated_reply_queue_name(*, reply_queue_prefix: str, correlation_id: str) -> str:
+    normalized_prefix = reply_queue_prefix.strip()
+    if not normalized_prefix:
+        raise ValueError("结果对象上传地址刷新 reply queue 前缀不能为空。")
+    return f"{normalized_prefix}.{correlation_id}"
 
 
 def _format_timestamp(value: datetime) -> str:

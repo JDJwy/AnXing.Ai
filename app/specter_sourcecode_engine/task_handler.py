@@ -617,7 +617,7 @@ def _request_artifact_upload_refresh(
     if refresh_config.protocol == ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1:
         return request_artifact_upload_refresh_via_mq(
             rabbitmq_url=config.rabbitmq_url,
-            reply_queue=config.task_artifact_refresh_reply_queue,
+            reply_queue_prefix=config.task_artifact_refresh_reply_queue,
             task_message=task_message,
             artifact_target=artifact_target,
         )
