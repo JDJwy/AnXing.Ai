@@ -16,8 +16,12 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from app.specter_sourcecode_engine.artifact_refresh import (
+    request_artifact_upload_refresh as request_artifact_upload_refresh_via_mq,
+)
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
 from app.specter_sourcecode_engine.models import (
+    ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     ArtifactUploadTarget,
     ScanExecutionRequest,
     TaskScanMessage,
@@ -35,10 +39,12 @@ class ArtifactUploadRefreshFailedError(RuntimeError):
         self,
         message: str,
         *,
+        error_code: str | None = None,
         http_status: int | None = None,
         expired_at: str | None = None,
     ) -> None:
         super().__init__(message)
+        self.error_code = error_code
         self.http_status = http_status
         self.expired_at = expired_at
 
@@ -357,6 +363,8 @@ class TaskHandler:
                 continue
             try:
                 resolved_upload_url, resolved_content_type = _resolve_artifact_upload_request(
+                    config=self._config,
+                    task_message=task_message,
                     artifact_target=artifact_target
                 )
             except Exception as exc:
@@ -532,7 +540,7 @@ def _build_artifact_failure_from_exception(
     if isinstance(exc, ArtifactUploadRefreshFailedError):
         return _build_artifact_failure(
             artifact_target=artifact_target,
-            error_code="UPLOAD_URL_REFRESH_FAILED",
+            error_code=exc.error_code or "UPLOAD_URL_REFRESH_FAILED",
             error_message=str(exc),
             http_status=exc.http_status,
             expired_at=exc.expired_at,
@@ -552,33 +560,38 @@ def _build_artifact_failure_from_exception(
 
 def _resolve_artifact_upload_request(
     *,
+    config: SpecterControlPlaneBridgeConfig,
+    task_message: TaskScanMessage,
     artifact_target: ArtifactUploadTarget,
 ) -> tuple[str, str]:
     refresh_config = artifact_target.upload_url_refresh
     if refresh_config is None:
         return artifact_target.upload_url, artifact_target.content_type
     try:
-        refresh_payload = _request_artifact_upload_refresh(artifact_target=artifact_target)
-        _validate_artifact_upload_refresh_payload(
+        refresh_payload = _request_artifact_upload_refresh(
+            config=config,
+            task_message=task_message,
+            artifact_target=artifact_target,
+        )
+        refreshed_upload_url, refreshed_content_type = _resolve_artifact_upload_refresh_payload(
+            task_message=task_message,
             artifact_target=artifact_target,
             payload=refresh_payload,
         )
-        refreshed_upload_url = str(refresh_payload.get("upload_url", "")).strip()
-        if not refreshed_upload_url:
-            raise ValueError("结果对象上传刷新响应缺少 upload_url。")
         logger.info(
             "结果对象上传地址刷新完成。artifact_type=%s bucket=%s object_key=%s expires_in=%s",
             artifact_target.artifact_type,
             artifact_target.bucket,
             artifact_target.object_key,
-            refresh_payload.get("expires_in"),
+            refresh_payload.get("upload_url_expires_in", refresh_payload.get("expires_in")),
         )
-        return refreshed_upload_url, artifact_target.content_type
+        return refreshed_upload_url, refreshed_content_type
     except Exception as exc:
         expired_at = _resolve_presigned_upload_expiry(upload_url=artifact_target.upload_url)
         if expired_at is not None:
             raise ArtifactUploadRefreshFailedError(
                 "结果对象上传地址刷新失败，且原上传地址已过期。",
+                error_code=_extract_refresh_error_code(exc),
                 http_status=_extract_http_status(exc),
                 expired_at=expired_at,
             ) from exc
@@ -592,10 +605,22 @@ def _resolve_artifact_upload_request(
         return artifact_target.upload_url, artifact_target.content_type
 
 
-def _request_artifact_upload_refresh(*, artifact_target: ArtifactUploadTarget) -> dict[str, Any]:
+def _request_artifact_upload_refresh(
+    *,
+    config: SpecterControlPlaneBridgeConfig,
+    task_message: TaskScanMessage,
+    artifact_target: ArtifactUploadTarget,
+) -> dict[str, Any]:
     refresh_config = artifact_target.upload_url_refresh
     if refresh_config is None:
         raise ValueError("结果对象缺少 upload_url_refresh 配置。")
+    if refresh_config.protocol == ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1:
+        return request_artifact_upload_refresh_via_mq(
+            rabbitmq_url=config.rabbitmq_url,
+            reply_queue=config.task_artifact_refresh_reply_queue,
+            task_message=task_message,
+            artifact_target=artifact_target,
+        )
     with httpx.Client(trust_env=False, timeout=30) as client:
         response = client.post(
             refresh_config.url,
@@ -608,11 +633,70 @@ def _request_artifact_upload_refresh(*, artifact_target: ArtifactUploadTarget) -
     return payload
 
 
+def _resolve_artifact_upload_refresh_payload(
+    *,
+    task_message: TaskScanMessage,
+    artifact_target: ArtifactUploadTarget,
+    payload: dict[str, Any],
+) -> tuple[str, str]:
+    refresh_config = artifact_target.upload_url_refresh
+    if refresh_config is None:
+        raise ValueError("结果对象缺少 upload_url_refresh 配置。")
+    if refresh_config.protocol == ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1:
+        _validate_artifact_upload_refresh_payload(
+            task_message=task_message,
+            artifact_target=artifact_target,
+            payload=payload,
+        )
+        assert refresh_config.reply is not None
+        event_type = str(payload.get("event_type", "")).strip()
+        status = str(payload.get("status", "")).strip()
+        if event_type == refresh_config.reply.failure_event_type:
+            if status and status != "failed":
+                raise ValueError("结果对象上传刷新失败回包 status 不匹配。")
+            error_payload = payload.get("error")
+            if not isinstance(error_payload, dict):
+                raise ValueError("结果对象上传刷新失败回包缺少 error 对象。")
+            raise ArtifactUploadRefreshFailedError(
+                str(error_payload.get("message", "")).strip() or "结果对象上传地址刷新失败。",
+                error_code=(
+                    str(error_payload.get("code", "")).strip() or "UPLOAD_URL_REFRESH_FAILED"
+                ),
+            )
+        if event_type != refresh_config.reply.success_event_type:
+            raise ValueError("结果对象上传刷新回包 event_type 不受支持。")
+        if status and status != "succeeded":
+            raise ValueError("结果对象上传刷新成功回包 status 不匹配。")
+        refreshed_refresh_token = str(payload.get("refresh_token", "")).strip()
+        if not refreshed_refresh_token:
+            raise ValueError("结果对象上传刷新成功回包缺少 refresh_token。")
+
+    _validate_artifact_upload_refresh_payload(
+        task_message=task_message,
+        artifact_target=artifact_target,
+        payload=payload,
+    )
+    refreshed_upload_url = str(payload.get("upload_url", "")).strip()
+    if not refreshed_upload_url:
+        raise ValueError("结果对象上传刷新响应缺少 upload_url。")
+    return refreshed_upload_url, artifact_target.content_type
+
+
 def _validate_artifact_upload_refresh_payload(
     *,
+    task_message: TaskScanMessage,
     artifact_target: ArtifactUploadTarget,
     payload: dict[str, Any],
 ) -> None:
+    task_id = str(payload.get("task_id", "")).strip()
+    if task_id and task_id != task_message.task_id:
+        raise ValueError("结果对象上传刷新响应 task_id 不匹配。")
+    session_id = str(payload.get("session_id", "")).strip()
+    if session_id and session_id != task_message.session_id:
+        raise ValueError("结果对象上传刷新响应 session_id 不匹配。")
+    execution_id = str(payload.get("execution_id", "")).strip()
+    if execution_id and execution_id != task_message.execution_id:
+        raise ValueError("结果对象上传刷新响应 execution_id 不匹配。")
     artifact_type = str(payload.get("artifact_type", "")).strip()
     if artifact_type and artifact_type != artifact_target.artifact_type:
         raise ValueError("结果对象上传刷新响应 artifact_type 不匹配。")
@@ -630,6 +714,12 @@ def _validate_artifact_upload_refresh_payload(
 def _extract_http_status(exc: Exception) -> int | None:
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code
+    return None
+
+
+def _extract_refresh_error_code(exc: Exception) -> str | None:
+    if isinstance(exc, ArtifactUploadRefreshFailedError):
+        return exc.error_code
     return None
 
 

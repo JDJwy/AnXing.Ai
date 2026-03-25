@@ -326,6 +326,15 @@ class TaskConsumer:
             queue=self._config.task_cancel_queue,
             routing_key=self._config.task_cancel_routing_key,
         )
+        channel.queue_declare(
+            queue=self._config.task_artifact_refresh_reply_queue,
+            durable=True,
+        )
+        channel.queue_bind(
+            exchange=self._config.task_exchange,
+            queue=self._config.task_artifact_refresh_reply_queue,
+            routing_key=self._config.task_artifact_refresh_reply_routing_key,
+        )
 
     def run_forever(self) -> None:
         self._ensure_main_connection()
