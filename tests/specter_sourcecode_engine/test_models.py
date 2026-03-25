@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.specter_sourcecode_engine.models import (
+    ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     CANONICAL_ENGINE_TYPE,
     TaskCancelMessage,
     TaskScanMessage,
@@ -35,9 +36,20 @@ def test_task_scan_message_from_raw() -> None:
                     "upload_url": "https://example.com/upload",
                     "upload_url_expires_in": 86400,
                     "upload_url_refresh": {
-                        "method": "POST",
-                        "url": "https://example.com/internal/engines/artifacts/upload-url",
+                        "protocol": "mq_request_reply.v1",
                         "refresh_token": "refresh-token-1",
+                        "request": {
+                            "event_type": "artifact.upload_url.refresh.request",
+                            "exchange": "engine.request.exchange",
+                            "routing_key": "artifact.upload_url.refresh.request",
+                            "timeout_sec": 120,
+                        },
+                        "reply": {
+                            "success_event_type": "artifact.upload_url.refresh.succeeded",
+                            "failure_event_type": "artifact.upload_url.refresh.failed",
+                            "exchange": "engine.task.exchange",
+                            "routing_key": "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine",
+                        },
                     },
                 }
             ],
@@ -56,8 +68,22 @@ def test_task_scan_message_from_raw() -> None:
     assert message.artifacts[0].upload_url_expires_in == 86400
     assert message.artifacts[0].upload_url_refresh is not None
     assert (
+        message.artifacts[0].upload_url_refresh.protocol
+        == ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1
+    )
+    assert (
         message.artifacts[0].upload_url_refresh.refresh_token
         == "refresh-token-1"
+    )
+    assert message.artifacts[0].upload_url_refresh.request is not None
+    assert (
+        message.artifacts[0].upload_url_refresh.request.routing_key
+        == "artifact.upload_url.refresh.request"
+    )
+    assert message.artifacts[0].upload_url_refresh.reply is not None
+    assert (
+        message.artifacts[0].upload_url_refresh.reply.routing_key
+        == "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine"
     )
 
 

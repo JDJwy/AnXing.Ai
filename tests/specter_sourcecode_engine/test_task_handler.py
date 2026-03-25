@@ -34,6 +34,10 @@ def _build_config(tmp_path: Path) -> SpecterControlPlaneBridgeConfig:
         task_routing_key="task.scan.specter_sourcecode_agent_engine",
         task_cancel_queue="engine.task.cancel.specter_sourcecode_agent_engine",
         task_cancel_routing_key="task.cancel.specter_sourcecode_agent_engine",
+        task_artifact_refresh_reply_queue="engine.task.artifact_refresh.specter_sourcecode_agent_engine",
+        task_artifact_refresh_reply_routing_key=(
+            "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine"
+        ),
         event_exchange="engine.event.exchange",
         workdir=tmp_path / "bridge-workdir",
         poll_interval_sec=0.1,
@@ -65,9 +69,20 @@ def _build_task_message(
             {
                 "upload_url_expires_in": 86400,
                 "upload_url_refresh": {
-                    "method": "POST",
-                    "url": "https://example.com/internal/engines/artifacts/upload-url",
+                    "protocol": "mq_request_reply.v1",
                     "refresh_token": "refresh-report-token",
+                    "request": {
+                        "event_type": "artifact.upload_url.refresh.request",
+                        "exchange": "engine.request.exchange",
+                        "routing_key": "artifact.upload_url.refresh.request",
+                        "timeout_sec": 120,
+                    },
+                    "reply": {
+                        "success_event_type": "artifact.upload_url.refresh.succeeded",
+                        "failure_event_type": "artifact.upload_url.refresh.failed",
+                        "exchange": "engine.task.exchange",
+                        "routing_key": "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine",
+                    },
                 },
             }
         )
@@ -75,9 +90,20 @@ def _build_task_message(
             {
                 "upload_url_expires_in": 86400,
                 "upload_url_refresh": {
-                    "method": "POST",
-                    "url": "https://example.com/internal/engines/artifacts/upload-url",
+                    "protocol": "mq_request_reply.v1",
                     "refresh_token": "refresh-finding-token",
+                    "request": {
+                        "event_type": "artifact.upload_url.refresh.request",
+                        "exchange": "engine.request.exchange",
+                        "routing_key": "artifact.upload_url.refresh.request",
+                        "timeout_sec": 120,
+                    },
+                    "reply": {
+                        "success_event_type": "artifact.upload_url.refresh.succeeded",
+                        "failure_event_type": "artifact.upload_url.refresh.failed",
+                        "exchange": "engine.task.exchange",
+                        "routing_key": "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine",
+                    },
                 },
             }
         )
@@ -265,16 +291,22 @@ def test_upload_artifacts_uses_refreshed_upload_url(monkeypatch, tmp_path) -> No
 
     refreshed_urls: list[str] = []
 
-    def fake_request_artifact_upload_refresh(*, artifact_target):
+    def fake_request_artifact_upload_refresh(*, config, task_message, artifact_target):
         refreshed_url = f"{artifact_target.upload_url}/refreshed"
         refreshed_urls.append(refreshed_url)
         return {
+            "task_id": task_message.task_id,
+            "session_id": task_message.session_id,
+            "execution_id": task_message.execution_id,
+            "event_type": "artifact.upload_url.refresh.succeeded",
+            "status": "succeeded",
             "artifact_type": artifact_target.artifact_type,
             "bucket": artifact_target.bucket,
             "object_key": artifact_target.object_key,
             "content_type": artifact_target.content_type,
             "upload_url": refreshed_url,
-            "expires_in": 86400,
+            "upload_url_expires_in": 86400,
+            "refresh_token": f"next-{artifact_target.artifact_type}-token",
         }
 
     uploaded_urls: list[str] = []
@@ -303,10 +335,12 @@ def test_upload_artifacts_uses_refreshed_upload_url(monkeypatch, tmp_path) -> No
 
 
 def test_resolve_artifact_upload_request_falls_back_to_original_url(monkeypatch) -> None:
-    artifact_target = _build_task_message(with_refresh=True).artifacts[0]
+    config = _build_config(Path("/tmp"))
+    task_message = _build_task_message(with_refresh=True)
+    artifact_target = task_message.artifacts[0]
 
-    def fake_request_artifact_upload_refresh(*, artifact_target):
-        raise _build_upload_http_error(artifact_target.upload_url_refresh.url)
+    def fake_request_artifact_upload_refresh(*, config, task_message, artifact_target):
+        raise RuntimeError("refresh failed")
 
     monkeypatch.setattr(
         task_handler_module,
@@ -315,6 +349,8 @@ def test_resolve_artifact_upload_request_falls_back_to_original_url(monkeypatch)
     )
 
     upload_url, content_type = task_handler_module._resolve_artifact_upload_request(
+        config=config,
+        task_message=task_message,
         artifact_target=artifact_target
     )
 
@@ -325,16 +361,29 @@ def test_resolve_artifact_upload_request_falls_back_to_original_url(monkeypatch)
 def test_resolve_artifact_upload_request_raises_when_refresh_fails_and_original_url_expired(
     monkeypatch,
 ) -> None:
-    artifact_target = _build_task_message(
+    config = _build_config(Path("/tmp"))
+    task_message = _build_task_message(
         with_refresh=True,
         report_upload_url=(
             "https://example.com/upload/report"
             "?X-Amz-Date=20200101T000000Z&X-Amz-Expires=60"
         ),
-    ).artifacts[0]
+    )
+    artifact_target = task_message.artifacts[0]
 
-    def fake_request_artifact_upload_refresh(*, artifact_target):
-        raise _build_upload_http_error(artifact_target.upload_url_refresh.url)
+    def fake_request_artifact_upload_refresh(*, config, task_message, artifact_target):
+        return {
+            "task_id": task_message.task_id,
+            "session_id": task_message.session_id,
+            "execution_id": task_message.execution_id,
+            "event_type": "artifact.upload_url.refresh.failed",
+            "status": "failed",
+            "artifact_type": artifact_target.artifact_type,
+            "error": {
+                "code": "ARTIFACT_UPLOAD_REFRESH_UNAVAILABLE",
+                "message": "当前执行已结束，不能再刷新结果对象上传地址。",
+            },
+        }
 
     monkeypatch.setattr(
         task_handler_module,
@@ -342,10 +391,13 @@ def test_resolve_artifact_upload_request_raises_when_refresh_fails_and_original_
         fake_request_artifact_upload_refresh,
     )
 
-    with pytest.raises(task_handler_module.ArtifactUploadRefreshFailedError):
+    with pytest.raises(task_handler_module.ArtifactUploadRefreshFailedError) as exc_info:
         task_handler_module._resolve_artifact_upload_request(
+            config=config,
+            task_message=task_message,
             artifact_target=artifact_target
         )
+    assert exc_info.value.error_code == "ARTIFACT_UPLOAD_REFRESH_UNAVAILABLE"
 
 
 @pytest.mark.asyncio
