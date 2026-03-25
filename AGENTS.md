@@ -108,19 +108,23 @@ The agent must follow a branch-based, PR-driven workflow.
 1. `main` is the release branch, and `dev` is the integration branch.
 2. All work must be done on short-lived task branches created from `dev`.
 3. Do not use long-lived personal branches.
-4. After each meaningful code change, create a local commit.
-5. Do not leave code changes uncommitted unless explicitly instructed.
-6. Do not rewrite commit history unless explicitly instructed.
-7. Push only task branches during normal development.
-8. Do not push directly to `dev` or `main` unless explicitly instructed.
-9. All changes into `dev` must go through a PR from a task branch.
-10. Do not merge PRs unless explicitly instructed, or unless repository policy clearly allows it.
-11. Do not merge broken, incomplete, or conflicting code.
-12. Promote code to `main` only through `dev` -> `main`, unless explicitly instructed otherwise for a hotfix.
-13. If a hotfix is merged into `main`, the equivalent change must also be applied back to `dev`.
-14. Do not resolve merge conflicts, rebase conflicts, or similar integration conflicts independently.
-15. If a conflict occurs, report it to the user and wait for direction before proceeding.
-16. All user-visible git and collaboration text must be written in Chinese, including commit messages, PR titles, PR descriptions, PR comments, review text, and merge messages.
+4. Task branch names must clearly match the task they carry.
+5. If the current branch name does not match the task or is no longer appropriate, create a new short-lived branch from `dev` before continuing.
+6. After each meaningful code change, create a local commit.
+7. Do not leave code changes uncommitted unless explicitly instructed.
+8. Do not rewrite commit history unless explicitly instructed.
+9. Push only task branches during normal development.
+10. Do not push directly to `dev` or `main` unless explicitly instructed.
+11. All changes into `dev` must go through a PR from a task branch.
+12. Unless the user explicitly instructs otherwise, the agent must stop after opening the PR and wait for Codex review or other requested review flow.
+13. Do not merge PRs independently once the PR has been submitted for review.
+14. Do not merge broken, incomplete, or conflicting code.
+15. Promote code to `main` only through `dev` -> `main`, unless explicitly instructed otherwise for a hotfix.
+16. If a hotfix is merged into `main`, the equivalent change must also be applied back to `dev`.
+17. Do not resolve merge conflicts, rebase conflicts, or similar integration conflicts independently.
+18. If a conflict occurs, report it to the user and wait for direction before proceeding.
+19. Delete local and remote task branches promptly once they are safely no longer needed, so branch state stays clean.
+20. All user-visible git and collaboration text must be written in Chinese, including commit messages, PR titles, PR descriptions, PR comments, review text, and merge messages.
 
 ## 8. Language Policy
 
