@@ -105,8 +105,6 @@ If payload shape, prompt behavior, or tool contracts change and tests are left b
 
 The agent must follow a branch-based, PR-driven workflow.
 
-If any existing git workflow rule conflicts with a newer rule added later in this file or explicitly provided by the user for current collaboration, the newer rule takes precedence.
-
 1. `main` is the release branch, and `dev` is the integration branch.
 2. All work must be done on short-lived task branches created from `dev`.
 3. Do not use long-lived personal branches.
