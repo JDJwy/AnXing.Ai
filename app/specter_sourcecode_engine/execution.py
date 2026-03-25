@@ -67,6 +67,11 @@ def execute_scan_request(
     if rag_summary is not None:
         scan_config["rag_summary"] = rag_summary
         active_tracer.set_scan_config(scan_config)
+    _emit_scan_retrieval_mode_log(
+        tracer=active_tracer,
+        rag_summary=rag_summary,
+        has_local_sources=bool(request.local_sources),
+    )
 
     try:
         _notify_tracer_stage(active_tracer, "running_scan", message="开始执行扫描任务")
@@ -164,11 +169,17 @@ def _prepare_rag_summary(
                 source_count=len(request.local_sources),
                 build_mode=rag_build_mode,
             )
+            rag_log_state: dict[str, Any] = {}
+
+            def rag_event_callback(event: dict[str, Any]) -> None:
+                _emit_rag_event_log(tracer=tracer, event=event, state=rag_log_state)
+
             rag_summary = asyncio.run(
                 build_scan_rag(
                     scan_id=request.run_name,
                     local_sources=request.local_sources,
                     build_mode=rag_build_mode,
+                    rag_event_callback=rag_event_callback,
                 )
             )
             logger.info(
@@ -182,6 +193,7 @@ def _prepare_rag_summary(
                 rag_summary.get("rag_health_status"),
                 rag_summary.get("rag_policy"),
             )
+            _emit_rag_summary_log(tracer=tracer, rag_summary=rag_summary)
             if rag_summary.get("rag_health_status") == "degraded":
                 logger.warning(
                     "事件=rag_degraded 说明=RAG质量降级需交叉验证 字段=health=%s,policy=%s",
@@ -197,6 +209,13 @@ def _prepare_rag_summary(
             return rag_summary
         except Exception:
             logger.exception("事件=rag_index_failed 说明=AST RAG知识库构建失败")
+            _emit_tracer_progress_log(
+                tracer,
+                stage="building_rag",
+                level="error",
+                code="rag_index_build_failed",
+                message="RAG 构建失败，已回退为非 RAG 扫描路径。",
+            )
             return {
                 "enabled": False,
                 "reason": "index_build_failed",
@@ -212,6 +231,18 @@ def _prepare_rag_summary(
             "AST RAG auto indexing is disabled by RAG_AUTO_INDEX."
             if not rag_auto_index
             else "AST RAG auto indexing is disabled by RAG_BUILD_MODE=off."
+        )
+        _emit_tracer_progress_log(
+            tracer,
+            stage="building_rag",
+            level="info",
+            code=reason,
+            message=(
+                "RAG 构建已关闭，系统将直接使用源码直查模式。"
+                if reason == "build_mode_off"
+                else "RAG 自动索引已禁用，系统将直接使用源码直查模式。"
+            ),
+            meta={"reason": reason, "raw_message": message},
         )
         return {
             "enabled": False,
@@ -248,3 +279,233 @@ def _notify_tracer_stage(tracer: Tracer, stage: str, **payload: Any) -> None:
     notifier = getattr(tracer, "notify_stage", None)
     if callable(notifier):
         notifier(stage, payload)
+
+
+def _emit_tracer_progress_log(
+    tracer: Tracer,
+    *,
+    stage: str,
+    message: str,
+    level: str = "info",
+    code: str | None = None,
+    category: str = "rag",
+    meta: dict[str, Any] | None = None,
+) -> None:
+    emitter = getattr(tracer, "emit_progress_log", None)
+    if callable(emitter):
+        emitter(
+            stage=stage,
+            message=message,
+            level=level,
+            code=code,
+            category=category,
+            meta=meta,
+        )
+
+
+def _rag_user_log_verbosity() -> str:
+    value = (Config.get("rag_user_log_verbosity") or "user").strip().lower()
+    if value not in {"user", "debug"}:
+        return "user"
+    return value
+
+
+def _format_failure_percent(value: Any) -> str:
+    try:
+        ratio = float(value)
+    except (TypeError, ValueError):
+        return "n/a"
+    ratio = max(0.0, min(ratio, 1.0))
+    return f"{ratio * 100:.1f}%"
+
+
+def _resolve_rag_user_state(rag_summary: dict[str, Any] | None) -> str:
+    if not isinstance(rag_summary, dict):
+        return "DISABLED"
+    if not bool(rag_summary.get("enabled")):
+        return "DISABLED"
+    health = str(rag_summary.get("rag_health_status") or "").strip().lower()
+    if health == "healthy":
+        return "READY"
+    if health in {"pending_smoke", "degraded"}:
+        return "DEGRADED"
+    if health == "disabled":
+        return "DISABLED"
+    return "DEGRADED"
+
+
+def _emit_scan_retrieval_mode_log(
+    *,
+    tracer: Tracer,
+    rag_summary: dict[str, Any] | None,
+    has_local_sources: bool,
+) -> None:
+    if not has_local_sources:
+        return
+    user_state = _resolve_rag_user_state(rag_summary)
+    message = "本次扫描模式：源码直查（未启用 RAG）"
+    level = "info"
+    code = "scan_mode_source_only"
+    if user_state == "READY":
+        message = "本次扫描模式：RAG优先"
+        code = "scan_mode_rag_first"
+    elif user_state == "DEGRADED":
+        message = "本次扫描模式：RAG+源码直查（交叉验证）"
+        level = "warning"
+        code = "scan_mode_hybrid_cross_check"
+    elif isinstance(rag_summary, dict):
+        reason = str(rag_summary.get("reason") or "unavailable")
+        message = "本次扫描模式：源码直查（RAG不可用）"
+        code = f"scan_mode_source_only_{reason}"
+    _emit_tracer_progress_log(
+        tracer,
+        stage="running_scan",
+        level=level,
+        code=code,
+        category="runtime",
+        message=message,
+    )
+
+
+def _emit_rag_event_log(
+    *,
+    tracer: Tracer,
+    event: dict[str, Any],
+    state: dict[str, Any] | None = None,
+) -> None:
+    verbosity = _rag_user_log_verbosity()
+    state = state if isinstance(state, dict) else {}
+    event_name = str(event.get("event") or "").strip().lower()
+    if event_name == "embedding_batch_failed":
+        if verbosity == "user":
+            if state.get("batch_failed_notice_emitted"):
+                return
+            state["batch_failed_notice_emitted"] = True
+            _emit_tracer_progress_log(
+                tracer,
+                stage="building_rag",
+                level="warning",
+                code="rag_embedding_batch_failed",
+                message="RAG 嵌入出现异常，系统正在继续构建并自动降噪处理。",
+                meta=event,
+            )
+            return
+        batch = event.get("batch")
+        total_batches = event.get("total_batches")
+        reason = event.get("reason") or "embedding_unavailable"
+        status_code = event.get("status_code") or "n/a"
+        action = event.get("action") or "continue"
+        message = (
+            f"RAG批处理失败：batch {batch}/{total_batches}，"
+            f"reason={reason}，status={status_code}，action={action}"
+        )
+        _emit_tracer_progress_log(
+            tracer,
+            stage="building_rag",
+            level="warning",
+            code=str(reason),
+            message=message,
+            meta=event,
+        )
+        return
+    if event_name == "embedding_batch_summary":
+        if verbosity == "user":
+            failed_batches = int(event.get("failed_batches") or 0)
+            if failed_batches <= 0:
+                return
+            action = str(event.get("action") or "continue")
+            failure_percent = _format_failure_percent(event.get("failure_rate"))
+            failed_chunks = event.get("failed_chunks")
+            total_chunks = event.get("total_chunks")
+            if action == "abort":
+                message = "RAG 构建已中止，系统将自动切换为源码直查模式继续扫描。"
+                level = "error"
+                code = "rag_build_aborted_source_fallback"
+            else:
+                message = (
+                    "RAG 构建中出现部分嵌入失败："
+                    f"{failed_chunks}/{total_chunks}（约 {failure_percent}）。"
+                )
+                level = "warning"
+                code = "rag_embedding_partial_failure"
+            _emit_tracer_progress_log(
+                tracer,
+                stage="building_rag",
+                level=level,
+                code=code,
+                message=message,
+                meta=event,
+            )
+            return
+        failed_batches = event.get("failed_batches")
+        total_batches = event.get("total_batches")
+        failure_rate = event.get("failure_rate")
+        reason = event.get("reason") or "embedding_unavailable"
+        action = event.get("action") or "continue"
+        first_error_code = event.get("first_error_code") or "n/a"
+        message = (
+            f"RAG聚合摘要：failed_batches={failed_batches}/{total_batches}，"
+            f"failure_rate={failure_rate}，reason={reason}，"
+            f"first_error_code={first_error_code}，action={action}"
+        )
+        level = "error" if str(action) == "abort" else "warning"
+        _emit_tracer_progress_log(
+            tracer,
+            stage="building_rag",
+            level=level,
+            code=f"rag_{action}",
+            message=message,
+            meta=event,
+        )
+
+
+def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> None:
+    health = str(rag_summary.get("rag_health_status") or "unknown").lower()
+    policy = str(rag_summary.get("rag_policy") or "n/a")
+    indexed_files = rag_summary.get("indexed_files")
+    indexed_chunks = rag_summary.get("indexed_chunks")
+    embedding_mode = rag_summary.get("embedding_mode")
+    failure_percent = _format_failure_percent(rag_summary.get("embedding_failure_rate"))
+    failed_chunks = int(rag_summary.get("embedding_failed_chunks") or 0)
+    user_state = _resolve_rag_user_state(rag_summary)
+    if user_state == "READY":
+        message = (
+            "RAG 已就绪：将优先使用 RAG 检索。"
+            f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段。"
+        )
+        level = "info"
+        code = "rag_ready"
+    elif user_state == "DEGRADED":
+        failure_fragment = ""
+        if failed_chunks > 0 and failure_percent != "n/a":
+            failure_fragment = f"，嵌入失败约 {failure_percent}"
+        message = (
+            "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
+            f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
+            f"{failure_fragment}。"
+        )
+        level = "warning"
+        code = "rag_degraded"
+    else:
+        message = "RAG 不可用：已自动切换为源码直查模式，扫描将继续执行。"
+        if failed_chunks > 0:
+            message += f"本次嵌入失败约 {failure_percent}。"
+        level = "warning"
+        code = "rag_disabled"
+    _emit_tracer_progress_log(
+        tracer,
+        stage="building_rag",
+        level=level,
+        code=code,
+        message=message,
+        meta={
+            "health": health,
+            "policy": policy,
+            "indexed_files": indexed_files,
+            "indexed_chunks": indexed_chunks,
+            "embedding_mode": embedding_mode,
+            "failed_chunks": failed_chunks,
+            "failure_rate": rag_summary.get("embedding_failure_rate"),
+            "user_state": user_state,
+        },
+    )

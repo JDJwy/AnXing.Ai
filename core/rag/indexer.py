@@ -87,6 +87,15 @@ EXCLUDE_FILES = {
 }
 
 
+def _dispatch_rag_event(rag_event_callback: Any | None, event: dict[str, Any]) -> None:
+    if not callable(rag_event_callback):
+        return
+    try:
+        rag_event_callback(event)
+    except Exception:  # noqa: BLE001
+        logger.debug("RAG event callback failed in indexer layer.", exc_info=True)
+
+
 @dataclass
 class SourceMapping:
     source_path: str
@@ -442,6 +451,7 @@ class CodeIndexer:
         progress_callback: Any | None = None,
         embedding_progress_callback: Any | None = None,
         storage_progress_callback: Any | None = None,
+        rag_event_callback: Any | None = None,
         cancel_check: Any | None = None,
     ) -> IndexingProgress:
         normalized_mode = (build_mode or "auto").strip().lower()
@@ -459,6 +469,7 @@ class CodeIndexer:
                 progress_callback=progress_callback,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
+                rag_event_callback=rag_event_callback,
                 cancel_check=cancel_check,
             )
         if needs_rebuild and self._is_structural_rebuild_reason(rebuild_reason):
@@ -469,6 +480,7 @@ class CodeIndexer:
                 progress_callback=progress_callback,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
+                rag_event_callback=rag_event_callback,
                 cancel_check=cancel_check,
             )
         if needs_rebuild:
@@ -482,6 +494,7 @@ class CodeIndexer:
             progress_callback=progress_callback,
             embedding_progress_callback=embedding_progress_callback,
             storage_progress_callback=storage_progress_callback,
+            rag_event_callback=rag_event_callback,
             cancel_check=cancel_check,
         )
 
@@ -501,6 +514,7 @@ class CodeIndexer:
         progress_callback: Any | None = None,
         embedding_progress_callback: Any | None = None,
         storage_progress_callback: Any | None = None,
+        rag_event_callback: Any | None = None,
         cancel_check: Any | None = None,
     ) -> IndexingProgress:
         progress = IndexingProgress()
@@ -544,6 +558,7 @@ class CodeIndexer:
                 chunks,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
+                rag_event_callback=rag_event_callback,
                 cancel_check=cancel_check,
             )
             progress.indexed_chunks = indexed_count
@@ -571,6 +586,7 @@ class CodeIndexer:
         progress_callback: Any | None = None,
         embedding_progress_callback: Any | None = None,
         storage_progress_callback: Any | None = None,
+        rag_event_callback: Any | None = None,
         cancel_check: Any | None = None,
     ) -> IndexingProgress:
         progress = IndexingProgress()
@@ -630,6 +646,7 @@ class CodeIndexer:
                 changed_chunks,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
+                rag_event_callback=rag_event_callback,
                 cancel_check=cancel_check,
             )
             progress.indexed_chunks = indexed_count
@@ -658,6 +675,7 @@ class CodeIndexer:
         chunks: list[CodeChunk],
         embedding_progress_callback: Any | None = None,
         storage_progress_callback: Any | None = None,
+        rag_event_callback: Any | None = None,
         cancel_check: Any | None = None,
     ) -> tuple[int, int, float]:
         unique_chunks: list[CodeChunk] = []
@@ -686,6 +704,7 @@ class CodeIndexer:
                 batch_size=batch_size,
                 progress_callback=embedding_progress_callback,
                 cancel_check=cancel_check,
+                rag_event_callback=rag_event_callback,
             )
         except EmbeddingUnavailableError as exc:
             logger.error(
@@ -698,6 +717,20 @@ class CodeIndexer:
                 exc.failure_rate,
                 exc.first_error_code or "n/a",
                 exc.reason,
+            )
+            _dispatch_rag_event(
+                rag_event_callback,
+                {
+                    "event": "embedding_batch_summary",
+                    "action": "abort",
+                    "total_batches": exc.total_batches,
+                    "failed_batches": exc.failed_batches,
+                    "failure_rate": exc.failure_rate,
+                    "failed_chunks": exc.failed_chunks,
+                    "total_chunks": exc.total_chunks,
+                    "reason": exc.reason,
+                    "first_error_code": exc.first_error_code,
+                },
             )
             raise
 
@@ -715,6 +748,20 @@ class CodeIndexer:
                 batch_result.failure_reason or "embedding_unavailable",
                 batch_result.failed_chunks,
                 batch_result.total_chunks,
+            )
+            _dispatch_rag_event(
+                rag_event_callback,
+                {
+                    "event": "embedding_batch_summary",
+                    "action": "continue",
+                    "total_batches": batch_result.total_batches,
+                    "failed_batches": batch_result.failed_batches,
+                    "failure_rate": batch_result.failure_rate,
+                    "failed_chunks": batch_result.failed_chunks,
+                    "total_chunks": batch_result.total_chunks,
+                    "reason": batch_result.failure_reason or "embedding_unavailable",
+                    "first_error_code": batch_result.first_error_code,
+                },
             )
 
         success_chunks = [unique_chunks[idx] for idx in batch_result.success_indices]

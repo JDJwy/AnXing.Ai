@@ -181,6 +181,35 @@ class ControlPlaneTracer(Tracer):
             base_payload.update(payload)
         self._emitter.publish(event_type="progress", payload=base_payload)
 
+    def emit_progress_log(
+        self,
+        *,
+        stage: str,
+        message: str,
+        level: str = "info",
+        code: str | None = None,
+        category: str = "runtime",
+        progress: int | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """发送可直接在前端展示的进度日志事件。"""
+        normalized_message = str(message or "").strip()
+        if not normalized_message:
+            return
+        payload: dict[str, Any] = {
+            "stage": stage,
+            "message": normalized_message,
+            "level": str(level or "info").strip().lower() or "info",
+            "category": str(category or "runtime").strip().lower() or "runtime",
+        }
+        if code:
+            payload["code"] = str(code).strip()
+        if isinstance(progress, int):
+            payload["progress"] = max(0, min(progress, 100))
+        if isinstance(meta, dict) and meta:
+            payload["meta"] = _build_object_payload(meta)
+        self._emitter.publish(event_type="progress", payload=payload)
+
     def log_agent_creation(
         self, agent_id: str, name: str, task: str, parent_id: str | None = None
     ) -> None:

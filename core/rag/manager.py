@@ -68,6 +68,7 @@ async def build_scan_rag(
     progress_callback: Any | None = None,
     embedding_progress_callback: Any | None = None,
     storage_progress_callback: Any | None = None,
+    rag_event_callback: Any | None = None,
 ) -> dict[str, Any]:
     normalized_build_mode = _normalize_build_mode(build_mode, force_rebuild)
     if normalized_build_mode == "off":
@@ -165,6 +166,7 @@ async def build_scan_rag(
                 progress_callback=progress_callback,
                 embedding_progress_callback=embedding_progress_callback,
                 storage_progress_callback=storage_progress_callback,
+                rag_event_callback=rag_event_callback,
             )
             retriever = CodeRetriever(
                 collection_name=collection_name,
@@ -749,6 +751,7 @@ async def ensure_scan_rag(
     progress_callback: Any | None = None,
     embedding_progress_callback: Any | None = None,
     storage_progress_callback: Any | None = None,
+    rag_event_callback: Any | None = None,
 ) -> dict[str, Any]:
     if has_scan_rag(scan_id):
         summary = get_rag_summary(scan_id)
@@ -759,4 +762,5 @@ async def ensure_scan_rag(
         progress_callback=progress_callback,
         embedding_progress_callback=embedding_progress_callback,
         storage_progress_callback=storage_progress_callback,
+        rag_event_callback=rag_event_callback,
     )
