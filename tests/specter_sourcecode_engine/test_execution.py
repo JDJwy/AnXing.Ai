@@ -148,6 +148,6 @@ def test_emit_rag_summary_log_uses_lexical_fallback_message(monkeypatch) -> None
     assert tracer.logs[-1]["code"] == "rag_degraded"
     assert (
         tracer.logs[-1]["message"]
-        == "RAG 构建已降级：已索引 0 个文件 / 1934 个片段，嵌入失败约25.9%（超过25.0%阈值），"
+        == "RAG 构建已降级：已索引 0 个文件 / 1934 个片段，嵌入失败约25.9%（超过25%阈值），"
         "已退出本次向量RAG构建，将使用词法检索（BM25-like）+源码直查交叉验证。"
     )

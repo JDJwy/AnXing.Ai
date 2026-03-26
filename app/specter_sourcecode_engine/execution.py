@@ -481,7 +481,10 @@ def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> Non
         if rag_backend == "lexical" and failed_chunks > 0 and failure_percent != "n/a":
             threshold_fragment = ""
             if failure_threshold_percent != "n/a":
-                threshold_fragment = f"（超过{failure_threshold_percent}阈值）"
+                threshold_display = failure_threshold_percent
+                if threshold_display.endswith(".0%"):
+                    threshold_display = threshold_display[:-3] + "%"
+                threshold_fragment = f"（超过{threshold_display}阈值）"
             message = (
                 "RAG 构建已降级："
                 f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段，"
