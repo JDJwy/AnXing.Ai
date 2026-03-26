@@ -278,6 +278,8 @@ class TaskHandler:
             if isinstance(engine_config.get("sandbox"), dict)
             else {}
         )
+        rag_config = engine_config.get("rag", {}) if isinstance(engine_config.get("rag"), dict) else {}
+        rag_enabled = rag_config.get("enabled") if isinstance(rag_config.get("enabled"), bool) else None
         overrides = {
             "SPECTER_LLM": _optional_str(llm_config.get("model_name")),
             "LLM_API_KEY": _optional_str(llm_config.get("api_key")),
@@ -297,6 +299,12 @@ class TaskHandler:
                 sandbox_config.get("connect_timeout_sec")
             ),
             "SPECTER_SANDBOX_MODE": _optional_bool_str(sandbox_config.get("sandbox_mode")),
+            "RAG_AUTO_INDEX": _optional_bool_str(rag_enabled),
+            "RAG_BUILD_MODE": (
+                "auto"
+                if rag_enabled is True
+                else ("off" if rag_enabled is False else None)
+            ),
         }
         return {key: value for key, value in overrides.items() if value is not None}
 
