@@ -462,10 +462,12 @@ def _emit_rag_event_log(
 def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> None:
     health = str(rag_summary.get("rag_health_status") or "unknown").lower()
     policy = str(rag_summary.get("rag_policy") or "n/a")
+    rag_backend = str(rag_summary.get("rag_backend") or "").strip().lower()
     indexed_files = rag_summary.get("indexed_files")
     indexed_chunks = rag_summary.get("indexed_chunks")
     embedding_mode = rag_summary.get("embedding_mode")
     failure_percent = _format_failure_percent(rag_summary.get("embedding_failure_rate"))
+    failure_threshold_percent = _format_failure_percent(Config.get("rag_embed_fail_threshold"))
     failed_chunks = int(rag_summary.get("embedding_failed_chunks") or 0)
     user_state = _resolve_rag_user_state(rag_summary)
     if user_state == "READY":
@@ -476,14 +478,25 @@ def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> Non
         level = "info"
         code = "rag_ready"
     elif user_state == "DEGRADED":
-        failure_fragment = ""
-        if failed_chunks > 0 and failure_percent != "n/a":
-            failure_fragment = f"，嵌入失败约 {failure_percent}"
-        message = (
-            "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
-            f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
-            f"{failure_fragment}。"
-        )
+        if rag_backend == "lexical" and failed_chunks > 0 and failure_percent != "n/a":
+            threshold_fragment = ""
+            if failure_threshold_percent != "n/a":
+                threshold_fragment = f"（超过{failure_threshold_percent}阈值）"
+            message = (
+                "RAG 构建已降级："
+                f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段，"
+                f"嵌入失败约{failure_percent}{threshold_fragment}，"
+                "已退出本次向量RAG构建，将使用词法检索（BM25-like）+源码直查交叉验证。"
+            )
+        else:
+            failure_fragment = ""
+            if failed_chunks > 0 and failure_percent != "n/a":
+                failure_fragment = f"，嵌入失败约{failure_percent}"
+            message = (
+                "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
+                f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
+                f"{failure_fragment}。"
+            )
         level = "warning"
         code = "rag_degraded"
     else:
