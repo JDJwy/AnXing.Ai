@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from app.specter_sourcecode_engine.execution import execute_scan_request
 from app.specter_sourcecode_engine.models import ScanExecutionRequest
 
@@ -12,6 +14,7 @@ class RecordingTracer:
         self.last_llm_tool_calls = None
         self.last_tool_results = None
         self.stages: list[tuple[str, dict]] = []
+        self.progress_logs: list[dict] = []
         self.cleaned = False
 
     def set_scan_config(self, config: dict) -> None:
@@ -19,6 +22,9 @@ class RecordingTracer:
 
     def notify_stage(self, stage: str, payload: dict) -> None:
         self.stages.append((stage, payload))
+
+    def emit_progress_log(self, **payload) -> None:
+        self.progress_logs.append(payload)
 
     def cleanup(self) -> None:
         self.cleaned = True
@@ -61,6 +67,22 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
 
     async def fake_build_scan_rag(**kwargs):
         captured["rag_kwargs"] = kwargs
+        progress_callback = kwargs.get("progress_callback")
+        if callable(progress_callback):
+            progress_callback(
+                SimpleNamespace(
+                    processed_files=1,
+                    total_files=2,
+                    current_file="src/main.py",
+                    total_chunks=12,
+                )
+            )
+        embedding_progress_callback = kwargs.get("embedding_progress_callback")
+        if callable(embedding_progress_callback):
+            embedding_progress_callback(6, 12)
+        storage_progress_callback = kwargs.get("storage_progress_callback")
+        if callable(storage_progress_callback):
+            storage_progress_callback(12, 12)
         return {
             "enabled": True,
             "indexed_files": 3,
@@ -107,6 +129,13 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
     assert captured["scan_config"]["scan_id"] == "exec-1"
     assert captured["scan_config"]["rag_summary"]["enabled"] is True
     assert captured["rag_kwargs"]["build_mode"] == "force"
+    assert callable(captured["rag_kwargs"]["progress_callback"])
+    assert callable(captured["rag_kwargs"]["embedding_progress_callback"])
+    assert callable(captured["rag_kwargs"]["storage_progress_callback"])
+    progress_codes = {item.get("code") for item in tracer.progress_logs}
+    assert "rag_indexing_progress" in progress_codes
+    assert "rag_embedding_progress" in progress_codes
+    assert "rag_storage_progress" in progress_codes
     assert tracer.scan_config["rag_summary"]["collection_name"] == "scan_exec_1"
     assert ("building_rag", {"message": "开始构建 AST RAG 知识库", "source_count": 1, "build_mode": "force"}) in tracer.stages
     assert ("running_scan", {"message": "开始执行扫描任务"}) in tracer.stages

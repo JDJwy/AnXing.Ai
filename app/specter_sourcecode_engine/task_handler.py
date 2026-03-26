@@ -273,6 +273,16 @@ class TaskHandler:
     def _build_env_overrides(self, *, task_message: TaskScanMessage) -> dict[str, str]:
         engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
         llm_config = engine_config.get("llm", {}) if isinstance(engine_config.get("llm"), dict) else {}
+        embedding_config = (
+            engine_config.get("embedding", {})
+            if isinstance(engine_config.get("embedding"), dict)
+            else {}
+        )
+        perplexity_config = (
+            engine_config.get("perplexity", {})
+            if isinstance(engine_config.get("perplexity"), dict)
+            else {}
+        )
         sandbox_config = (
             engine_config.get("sandbox", {})
             if isinstance(engine_config.get("sandbox"), dict)
@@ -290,6 +300,11 @@ class TaskHandler:
             "SPECTER_MEMORY_COMPRESSOR_TIMEOUT": _optional_str(
                 llm_config.get("memory_compressor_timeout_sec")
             ),
+            "EMBEDDING_PROVIDER": _optional_str(embedding_config.get("provider")),
+            "EMBEDDING_MODEL": _optional_str(embedding_config.get("model")),
+            "EMBEDDING_BASE_URL": _optional_str(embedding_config.get("api_base")),
+            "EMBEDDING_API_KEY": _optional_str(embedding_config.get("api_key")),
+            "PERPLEXITY_API_KEY": _optional_str(perplexity_config.get("api_key")),
             "SPECTER_IMAGE": _optional_str(sandbox_config.get("image")),
             "SPECTER_RUNTIME_BACKEND": _optional_str(sandbox_config.get("backend")),
             "SPECTER_SANDBOX_EXECUTION_TIMEOUT": _optional_str(

@@ -133,6 +133,13 @@ def _build_task_message(
                     "api_key": "secret",
                     "api_base": "https://example.com/v1",
                 },
+                "embedding": {
+                    "provider": "openai",
+                    "model": "text-embedding-3-small",
+                    "api_base": "https://example.com/embed",
+                    "api_key": "embedding-secret",
+                },
+                "perplexity": {"api_key": "perplexity-secret"},
                 "event_policy": {"heartbeat_interval_sec": 0},
                 "rag": {"enabled": rag_enabled} if rag_enabled is not None else {},
             },
@@ -184,6 +191,11 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     assert env_overrides["SPECTER_LLM"] == "openai/gpt-5"
     assert env_overrides["LLM_API_KEY"] == "secret"
     assert env_overrides["LLM_API_BASE"] == "https://example.com/v1"
+    assert env_overrides["EMBEDDING_PROVIDER"] == "openai"
+    assert env_overrides["EMBEDDING_MODEL"] == "text-embedding-3-small"
+    assert env_overrides["EMBEDDING_BASE_URL"] == "https://example.com/embed"
+    assert env_overrides["EMBEDDING_API_KEY"] == "embedding-secret"
+    assert env_overrides["PERPLEXITY_API_KEY"] == "perplexity-secret"
 
 
 def test_build_env_overrides_disables_rag_when_rag_enabled_is_false(tmp_path) -> None:
