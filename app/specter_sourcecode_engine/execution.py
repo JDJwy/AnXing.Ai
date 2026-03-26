@@ -343,6 +343,9 @@ def _emit_scan_retrieval_mode_log(
     if not has_local_sources:
         return
     user_state = _resolve_rag_user_state(rag_summary)
+    rag_backend = ""
+    if isinstance(rag_summary, dict):
+        rag_backend = str(rag_summary.get("rag_backend") or "").strip().lower()
     message = "本次扫描模式：源码直查（未启用 RAG）"
     level = "info"
     code = "scan_mode_source_only"
@@ -350,9 +353,13 @@ def _emit_scan_retrieval_mode_log(
         message = "本次扫描模式：RAG优先"
         code = "scan_mode_rag_first"
     elif user_state == "DEGRADED":
-        message = "本次扫描模式：RAG+源码直查（交叉验证）"
+        if rag_backend == "lexical":
+            message = "本次扫描模式：词法检索（BM25-like）+源码直查（交叉验证）"
+            code = "scan_mode_lexical_cross_check"
+        else:
+            message = "本次扫描模式：RAG+源码直查（交叉验证）"
+            code = "scan_mode_hybrid_cross_check"
         level = "warning"
-        code = "scan_mode_hybrid_cross_check"
     elif isinstance(rag_summary, dict):
         reason = str(rag_summary.get("reason") or "unavailable")
         message = "本次扫描模式：源码直查（RAG不可用）"
