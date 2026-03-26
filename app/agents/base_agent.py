@@ -21,6 +21,7 @@ from core.sandbox import SandboxInitializationError
 from core.capability_hub import process_tool_invocations
 from core.foundation.resource_paths import get_specter_resource_path
 
+from .iteration_budget import SharedIterationBudget
 from .state import AgentState
 
 
@@ -75,6 +76,14 @@ class BaseAgent(metaclass=AgentMeta):
                 agent_name="Root Agent",
                 max_iterations=self.max_iterations,
             )
+
+        shared_budget = config.get("shared_iteration_budget")
+        if isinstance(shared_budget, SharedIterationBudget):
+            self.shared_iteration_budget = shared_budget
+        else:
+            self.shared_iteration_budget = SharedIterationBudget(limit=int(self.state.max_iterations))
+        self.max_iterations = self.shared_iteration_budget.limit
+        self.state.max_iterations = self.shared_iteration_budget.limit
 
         self.llm = LLM(self.llm_config, agent_name=self.agent_name)
 
@@ -161,6 +170,32 @@ class BaseAgent(metaclass=AgentMeta):
         if self.state.parent_id is None and agents_graph_actions._root_agent_id is None:
             agents_graph_actions._root_agent_id = self.state.agent_id
 
+    def _consume_shared_iteration_budget(self, tracer: Optional["Tracer"]) -> bool:
+        snapshot = self.shared_iteration_budget.consume()
+        if snapshot.granted:
+            self.state.update_context("global_iteration", snapshot.used)
+            self.state.update_context("global_iteration_remaining", snapshot.remaining)
+            return True
+
+        logger.info(
+            "事件=agent_iteration_budget_exhausted 说明=共享轮数预算耗尽 字段=agent_id=%s,agent_name=%s,limit=%s",
+            self.state.agent_id,
+            self.state.agent_name,
+            snapshot.limit,
+        )
+        if not self.state.completed:
+            self.state.set_completed(
+                self.state.final_result
+                or {
+                    "success": True,
+                    "message": "已达到全局最大迭代次数，任务正常结束。",
+                    "max_iterations": snapshot.limit,
+                }
+            )
+        if tracer:
+            tracer.update_agent_status(self.state.agent_id, "completed")
+        return False
+
     async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         from core.ops_signal.scan_journal import get_global_tracer
 
@@ -191,6 +226,12 @@ class BaseAgent(metaclass=AgentMeta):
 
             if self.state.llm_failed:
                 await self._wait_for_input()
+                continue
+
+            if not self._consume_shared_iteration_budget(tracer):
+                if self.non_interactive:
+                    return self.state.final_result or {}
+                await self._enter_waiting_state(tracer, task_completed=True)
                 continue
 
             self.state.increment_iteration()
@@ -286,8 +327,40 @@ class BaseAgent(metaclass=AgentMeta):
                     await self._enter_waiting_state(tracer, error_occurred=True)
                     continue
 
+    def _try_fast_finish_waiting_when_budget_exhausted(self) -> bool:
+        if not self.non_interactive:
+            return False
+        if self.state.parent_id is not None:
+            return False
+
+        snapshot = self.shared_iteration_budget.snapshot()
+        if snapshot.granted:
+            return False
+
+        self.state.resume_from_waiting()
+        if not self.state.completed:
+            self.state.set_completed(
+                self.state.final_result
+                or {
+                    "success": True,
+                    "message": "已达到全局最大迭代次数，任务正常结束。",
+                    "max_iterations": snapshot.limit,
+                }
+            )
+
+        logger.info(
+            "事件=agent_waiting_budget_exhausted 说明=等待态检测到共享轮数预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s",
+            self.state.agent_id,
+            self.state.agent_name,
+            snapshot.limit,
+        )
+        return True
+
     async def _wait_for_input(self) -> None:
         if self._force_stop:
+            return
+
+        if self._try_fast_finish_waiting_when_budget_exhausted():
             return
 
         if self.state.has_waiting_timeout():
