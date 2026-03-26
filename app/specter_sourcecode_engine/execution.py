@@ -343,6 +343,9 @@ def _emit_scan_retrieval_mode_log(
     if not has_local_sources:
         return
     user_state = _resolve_rag_user_state(rag_summary)
+    rag_backend = ""
+    if isinstance(rag_summary, dict):
+        rag_backend = str(rag_summary.get("rag_backend") or "").strip().lower()
     message = "本次扫描模式：源码直查（未启用 RAG）"
     level = "info"
     code = "scan_mode_source_only"
@@ -350,9 +353,13 @@ def _emit_scan_retrieval_mode_log(
         message = "本次扫描模式：RAG优先"
         code = "scan_mode_rag_first"
     elif user_state == "DEGRADED":
-        message = "本次扫描模式：RAG+源码直查（交叉验证）"
+        if rag_backend == "lexical":
+            message = "本次扫描模式：词法检索（BM25-like）+源码直查（交叉验证）"
+            code = "scan_mode_lexical_cross_check"
+        else:
+            message = "本次扫描模式：RAG+源码直查（交叉验证）"
+            code = "scan_mode_hybrid_cross_check"
         level = "warning"
-        code = "scan_mode_hybrid_cross_check"
     elif isinstance(rag_summary, dict):
         reason = str(rag_summary.get("reason") or "unavailable")
         message = "本次扫描模式：源码直查（RAG不可用）"
@@ -462,10 +469,12 @@ def _emit_rag_event_log(
 def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> None:
     health = str(rag_summary.get("rag_health_status") or "unknown").lower()
     policy = str(rag_summary.get("rag_policy") or "n/a")
+    rag_backend = str(rag_summary.get("rag_backend") or "").strip().lower()
     indexed_files = rag_summary.get("indexed_files")
     indexed_chunks = rag_summary.get("indexed_chunks")
     embedding_mode = rag_summary.get("embedding_mode")
     failure_percent = _format_failure_percent(rag_summary.get("embedding_failure_rate"))
+    failure_threshold_percent = _format_failure_percent(Config.get("rag_embed_fail_threshold"))
     failed_chunks = int(rag_summary.get("embedding_failed_chunks") or 0)
     user_state = _resolve_rag_user_state(rag_summary)
     if user_state == "READY":
@@ -476,14 +485,28 @@ def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> Non
         level = "info"
         code = "rag_ready"
     elif user_state == "DEGRADED":
-        failure_fragment = ""
-        if failed_chunks > 0 and failure_percent != "n/a":
-            failure_fragment = f"，嵌入失败约 {failure_percent}"
-        message = (
-            "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
-            f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
-            f"{failure_fragment}。"
-        )
+        if rag_backend == "lexical" and failed_chunks > 0 and failure_percent != "n/a":
+            threshold_fragment = ""
+            if failure_threshold_percent != "n/a":
+                threshold_display = failure_threshold_percent
+                if threshold_display.endswith(".0%"):
+                    threshold_display = threshold_display[:-3] + "%"
+                threshold_fragment = f"（超过{threshold_display}阈值）"
+            message = (
+                "RAG 构建已降级："
+                f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段，"
+                f"嵌入失败约{failure_percent}{threshold_fragment}，"
+                "已退出本次向量RAG构建，将使用词法检索（BM25-like）+源码直查交叉验证。"
+            )
+        else:
+            failure_fragment = ""
+            if failed_chunks > 0 and failure_percent != "n/a":
+                failure_fragment = f"，嵌入失败约{failure_percent}"
+            message = (
+                "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
+                f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
+                f"{failure_fragment}。"
+            )
         level = "warning"
         code = "rag_degraded"
     else:

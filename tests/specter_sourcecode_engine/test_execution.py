@@ -112,3 +112,116 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
     assert ("running_scan", {"message": "开始执行扫描任务"}) in tracer.stages
     assert tracer.cleaned is True
     assert captured["cleanup_runtime"] is True
+
+
+def test_emit_rag_summary_log_uses_lexical_fallback_message(monkeypatch) -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.Config.get",
+        lambda name: "0.25" if name == "rag_embed_fail_threshold" else None,
+    )
+
+    tracer = ProgressTracer()
+    execution_module._emit_rag_summary_log(
+        tracer=tracer,
+        rag_summary={
+            "enabled": True,
+            "rag_backend": "lexical",
+            "rag_health_status": "pending_smoke",
+            "rag_policy": "prefer_non_rag_after_cross_check",
+            "indexed_files": 0,
+            "indexed_chunks": 1934,
+            "embedding_failure_rate": 0.259,
+            "embedding_failed_chunks": 500,
+        },
+    )
+
+    assert tracer.logs
+    assert tracer.logs[-1]["code"] == "rag_degraded"
+    assert (
+        tracer.logs[-1]["message"]
+        == "RAG 构建已降级：已索引 0 个文件 / 1934 个片段，嵌入失败约25.9%（超过25%阈值），"
+        "已退出本次向量RAG构建，将使用词法检索（BM25-like）+源码直查交叉验证。"
+    )
+
+
+def test_emit_scan_mode_log_for_vector_degraded() -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    tracer = ProgressTracer()
+    execution_module._emit_scan_retrieval_mode_log(
+        tracer=tracer,
+        rag_summary={
+            "enabled": True,
+            "rag_health_status": "degraded",
+            "rag_backend": "vector",
+        },
+        has_local_sources=True,
+    )
+
+    assert tracer.logs[-1]["message"] == "本次扫描模式：RAG+源码直查（交叉验证）"
+    assert tracer.logs[-1]["code"] == "scan_mode_hybrid_cross_check"
+
+
+def test_emit_scan_mode_log_for_lexical_degraded() -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    tracer = ProgressTracer()
+    execution_module._emit_scan_retrieval_mode_log(
+        tracer=tracer,
+        rag_summary={
+            "enabled": True,
+            "rag_health_status": "pending_smoke",
+            "rag_backend": "lexical",
+        },
+        has_local_sources=True,
+    )
+
+    assert tracer.logs[-1]["message"] == "本次扫描模式：词法检索（BM25-like）+源码直查（交叉验证）"
+    assert tracer.logs[-1]["code"] == "scan_mode_lexical_cross_check"
+
+
+def test_emit_scan_mode_log_for_disabled() -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    tracer = ProgressTracer()
+    execution_module._emit_scan_retrieval_mode_log(
+        tracer=tracer,
+        rag_summary={
+            "enabled": False,
+            "reason": "vector_or_smoke_failed",
+        },
+        has_local_sources=True,
+    )
+
+    assert tracer.logs[-1]["message"] == "本次扫描模式：源码直查（RAG不可用）"
+    assert tracer.logs[-1]["code"] == "scan_mode_source_only_vector_or_smoke_failed"
