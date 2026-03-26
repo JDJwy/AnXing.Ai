@@ -327,8 +327,40 @@ class BaseAgent(metaclass=AgentMeta):
                     await self._enter_waiting_state(tracer, error_occurred=True)
                     continue
 
+    def _try_fast_finish_waiting_when_budget_exhausted(self) -> bool:
+        if not self.non_interactive:
+            return False
+        if self.state.parent_id is not None:
+            return False
+
+        snapshot = self.shared_iteration_budget.snapshot()
+        if snapshot.granted:
+            return False
+
+        self.state.resume_from_waiting()
+        if not self.state.completed:
+            self.state.set_completed(
+                self.state.final_result
+                or {
+                    "success": True,
+                    "message": "已达到全局最大迭代次数，任务正常结束。",
+                    "max_iterations": snapshot.limit,
+                }
+            )
+
+        logger.info(
+            "事件=agent_waiting_budget_exhausted 说明=等待态检测到共享轮数预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s",
+            self.state.agent_id,
+            self.state.agent_name,
+            snapshot.limit,
+        )
+        return True
+
     async def _wait_for_input(self) -> None:
         if self._force_stop:
+            return
+
+        if self._try_fast_finish_waiting_when_budget_exhausted():
             return
 
         if self.state.has_waiting_timeout():
