@@ -225,13 +225,25 @@ def create_agent(
                     "agent_id": None,
                 }
 
-        from app.agents import SpecterAgent
+        from app.agents import SharedIterationBudget, SpecterAgent
         from app.agents.state import AgentState
         from core.ai_gateway.config import LLMConfig
 
-        state = AgentState(task=task, agent_name=name, parent_id=parent_id, max_iterations=300)
-
         parent_agent = _agent_instances.get(parent_id)
+        shared_budget = None
+        max_iterations = 300
+        if parent_agent and isinstance(getattr(parent_agent, "shared_iteration_budget", None), SharedIterationBudget):
+            shared_budget = parent_agent.shared_iteration_budget
+            max_iterations = shared_budget.limit
+        elif parent_agent and hasattr(parent_agent, "state"):
+            max_iterations = int(getattr(parent_agent.state, "max_iterations", 300))
+
+        state = AgentState(
+            task=task,
+            agent_name=name,
+            parent_id=parent_id,
+            max_iterations=max_iterations,
+        )
 
         timeout = None
         scan_mode = "deep"
@@ -247,6 +259,8 @@ def create_agent(
             "llm_config": llm_config,
             "state": state,
         }
+        if shared_budget is not None:
+            agent_config["shared_iteration_budget"] = shared_budget
         if parent_agent and hasattr(parent_agent, "non_interactive"):
             agent_config["non_interactive"] = parent_agent.non_interactive
 
