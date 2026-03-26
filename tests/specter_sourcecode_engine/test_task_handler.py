@@ -49,6 +49,7 @@ def _build_task_message(
     with_refresh: bool = False,
     report_upload_url: str = "https://example.com/upload/report",
     finding_upload_url: str = "https://example.com/upload/csv",
+    rag_enabled: bool | None = None,
 ) -> TaskScanMessage:
     report_artifact: dict[str, object] = {
         "artifact_type": "report",
@@ -133,6 +134,7 @@ def _build_task_message(
                     "api_base": "https://example.com/v1",
                 },
                 "event_policy": {"heartbeat_interval_sec": 0},
+                "rag": {"enabled": rag_enabled} if rag_enabled is not None else {},
             },
         }
     )
@@ -182,6 +184,26 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     assert env_overrides["SPECTER_LLM"] == "openai/gpt-5"
     assert env_overrides["LLM_API_KEY"] == "secret"
     assert env_overrides["LLM_API_BASE"] == "https://example.com/v1"
+
+
+def test_build_env_overrides_disables_rag_when_rag_enabled_is_false(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(rag_enabled=False)
+
+    env_overrides = handler._build_env_overrides(task_message=task_message)
+
+    assert env_overrides["RAG_AUTO_INDEX"] == "false"
+    assert env_overrides["RAG_BUILD_MODE"] == "off"
+
+
+def test_build_env_overrides_enables_rag_when_rag_enabled_is_true(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(rag_enabled=True)
+
+    env_overrides = handler._build_env_overrides(task_message=task_message)
+
+    assert env_overrides["RAG_AUTO_INDEX"] == "true"
+    assert env_overrides["RAG_BUILD_MODE"] == "auto"
 
 
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
