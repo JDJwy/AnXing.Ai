@@ -174,11 +174,33 @@ def _prepare_rag_summary(
             def rag_event_callback(event: dict[str, Any]) -> None:
                 _emit_rag_event_log(tracer=tracer, event=event, state=rag_log_state)
 
+            def rag_index_progress_callback(progress: Any) -> None:
+                _emit_rag_file_progress(tracer=tracer, progress=progress, state=rag_log_state)
+
+            def rag_embedding_progress_callback(processed: int, total: int) -> None:
+                _emit_rag_embedding_progress(
+                    tracer=tracer,
+                    processed=processed,
+                    total=total,
+                    state=rag_log_state,
+                )
+
+            def rag_storage_progress_callback(processed: int, total: int) -> None:
+                _emit_rag_storage_progress(
+                    tracer=tracer,
+                    processed=processed,
+                    total=total,
+                    state=rag_log_state,
+                )
+
             rag_summary = asyncio.run(
                 build_scan_rag(
                     scan_id=request.run_name,
                     local_sources=request.local_sources,
                     build_mode=rag_build_mode,
+                    progress_callback=rag_index_progress_callback,
+                    embedding_progress_callback=rag_embedding_progress_callback,
+                    storage_progress_callback=rag_storage_progress_callback,
                     rag_event_callback=rag_event_callback,
                 )
             )
@@ -289,6 +311,7 @@ def _emit_tracer_progress_log(
     level: str = "info",
     code: str | None = None,
     category: str = "rag",
+    progress: int | None = None,
     meta: dict[str, Any] | None = None,
 ) -> None:
     emitter = getattr(tracer, "emit_progress_log", None)
@@ -299,6 +322,7 @@ def _emit_tracer_progress_log(
             level=level,
             code=code,
             category=category,
+            progress=progress,
             meta=meta,
         )
 
@@ -371,6 +395,145 @@ def _emit_scan_retrieval_mode_log(
         code=code,
         category="runtime",
         message=message,
+    )
+
+
+def _compute_phase_progress(
+    *,
+    processed: int,
+    total: int,
+    start: int,
+    end: int,
+) -> int:
+    if total <= 0:
+        return start
+    bounded_processed = max(0, min(processed, total))
+    ratio = bounded_processed / total
+    return start + int((end - start) * ratio)
+
+
+def _should_emit_rag_phase_progress(
+    *,
+    state: dict[str, Any],
+    key: str,
+    processed: int,
+    total: int,
+) -> bool:
+    if total <= 0:
+        return False
+    bounded_processed = max(0, min(processed, total))
+    threshold = max(1, total // 20)
+    last_value = int(state.get(key, 0))
+    if bounded_processed >= total or bounded_processed - last_value >= threshold:
+        state[key] = bounded_processed
+        return True
+    return False
+
+
+def _emit_rag_file_progress(
+    *,
+    tracer: Tracer,
+    progress: Any,
+    state: dict[str, Any],
+) -> None:
+    processed_files = int(getattr(progress, "processed_files", 0) or 0)
+    total_files = int(getattr(progress, "total_files", 0) or 0)
+    if not _should_emit_rag_phase_progress(
+        state=state,
+        key="rag_file_progress_last",
+        processed=processed_files,
+        total=total_files,
+    ):
+        return
+    current_file = str(getattr(progress, "current_file", "") or "").strip()
+    total_chunks = int(getattr(progress, "total_chunks", 0) or 0)
+    message = f"RAG 索引进度：已处理源码文件 {processed_files}/{total_files}"
+    if current_file:
+        message += f"，当前文件 {current_file}"
+    progress_value = _compute_phase_progress(
+        processed=processed_files,
+        total=total_files,
+        start=20,
+        end=28,
+    )
+    _emit_tracer_progress_log(
+        tracer,
+        stage="building_rag",
+        level="info",
+        code="rag_indexing_progress",
+        category="rag",
+        message=message,
+        progress=progress_value,
+        meta={
+            "processed_files": processed_files,
+            "total_files": total_files,
+            "current_file": current_file,
+            "queued_chunks": total_chunks,
+        },
+    )
+
+
+def _emit_rag_embedding_progress(
+    *,
+    tracer: Tracer,
+    processed: int,
+    total: int,
+    state: dict[str, Any],
+) -> None:
+    if not _should_emit_rag_phase_progress(
+        state=state,
+        key="rag_embedding_progress_last",
+        processed=processed,
+        total=total,
+    ):
+        return
+    progress_value = _compute_phase_progress(
+        processed=processed,
+        total=total,
+        start=28,
+        end=35,
+    )
+    _emit_tracer_progress_log(
+        tracer,
+        stage="building_rag",
+        level="info",
+        code="rag_embedding_progress",
+        category="rag",
+        message=f"RAG 向量化进度：已生成嵌入 {processed}/{total}",
+        progress=progress_value,
+        meta={"processed_chunks": processed, "total_chunks": total},
+    )
+
+
+def _emit_rag_storage_progress(
+    *,
+    tracer: Tracer,
+    processed: int,
+    total: int,
+    state: dict[str, Any],
+) -> None:
+    if not _should_emit_rag_phase_progress(
+        state=state,
+        key="rag_storage_progress_last",
+        processed=processed,
+        total=total,
+    ):
+        return
+    progress_value = _compute_phase_progress(
+        processed=processed,
+        total=total,
+        start=35,
+        end=39,
+    )
+    _emit_tracer_progress_log(
+        tracer,
+        stage="building_rag",
+        level="info",
+        code="rag_storage_progress",
+        category="rag",
+        message=f"RAG 入库进度：已写入向量 {processed}/{total}",
+        progress=progress_value,
+        meta={"stored_chunks": processed, "total_chunks": total},
     )
 
 
