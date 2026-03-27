@@ -20,6 +20,7 @@ class Config:
     ollama_api_base = None
     specter_reasoning_effort = "high"
     specter_llm_max_retries = "5"
+    specter_empty_response_no_action_limit = "3"
     specter_memory_compressor_timeout = "30"
     llm_timeout = "300"
     specter_mock_llm = "false"
