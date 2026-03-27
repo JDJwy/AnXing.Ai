@@ -1,4 +1,5 @@
 import html
+import json
 import re
 from typing import Any
 
@@ -107,6 +108,53 @@ def parse_tool_invocations(content: str) -> list[dict[str, Any]] | None:
     return tool_invocations if tool_invocations else None
 
 
+def parse_native_tool_invocations(message: Any) -> list[dict[str, Any]]:
+    """从原生响应结构中提取工具调用，统一为 engine 内部格式。"""
+    invocations: list[dict[str, Any]] = []
+    for tool_call in _ensure_list(_read_attr(message, "tool_calls") or []):
+        invocation = _normalize_native_tool_call(tool_call)
+        if invocation is not None:
+            invocations.append(invocation)
+
+    function_call = _read_attr(message, "function_call")
+    invocation = _normalize_native_tool_call(function_call)
+    if invocation is not None:
+        invocations.append(invocation)
+    return invocations
+
+
+def extract_native_refusal_text(message: Any) -> str:
+    """提取模型拒答文本，避免被误判为空响应。"""
+    refusal = _read_attr(message, "refusal")
+    if isinstance(refusal, str):
+        return refusal.strip()
+    if isinstance(refusal, list):
+        parts: list[str] = []
+        for item in refusal:
+            text = _read_attr(item, "text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+        return "\n".join(parts).strip()
+    return ""
+
+
+def merge_tool_invocations(
+    preferred: list[dict[str, Any]] | None,
+    fallback: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """合并两组工具调用并去重，优先保留 preferred。"""
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for collection in (preferred or [], fallback or []):
+        for item in collection:
+            key = _tool_invocation_key(item)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    return merged or None
+
+
 def fix_incomplete_tool_call(content: str) -> str:
     """Fix incomplete tool calls by adding missing closing tag.
 
@@ -119,6 +167,26 @@ def fix_incomplete_tool_call(content: str) -> str:
         content = content.rstrip()
         content = content + "function>" if content.endswith("</") else content + "\n</function>"
     return content
+
+
+def parse_tool_arguments(raw_args: Any) -> dict[str, Any]:
+    """把工具参数统一为字典，兼容 JSON 字符串与对象。"""
+    if isinstance(raw_args, dict):
+        return raw_args
+    if raw_args is None:
+        return {}
+    if isinstance(raw_args, str):
+        text = raw_args.strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return {"_raw_arguments": text}
+        if isinstance(parsed, dict):
+            return parsed
+        return {"_arguments": parsed}
+    return {"_arguments": raw_args}
 
 
 def format_tool_call(tool_name: str, args: dict[str, Any]) -> str:
@@ -158,3 +226,45 @@ def clean_content(content: str) -> str:
     cleaned = re.sub(r"\n\s*\n", "\n\n", cleaned)
 
     return cleaned.strip()
+
+
+def _read_attr(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _ensure_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _normalize_native_tool_call(raw_call: Any) -> dict[str, Any] | None:
+    if raw_call is None:
+        return None
+    function_part = _read_attr(raw_call, "function", raw_call)
+    tool_name = _read_attr(function_part, "name") or _read_attr(raw_call, "name")
+    if not isinstance(tool_name, str) or not tool_name.strip():
+        return None
+    raw_args = _read_attr(function_part, "arguments")
+    if raw_args is None:
+        raw_args = _read_attr(raw_call, "arguments")
+    return {
+        "toolName": tool_name.strip(),
+        "args": parse_tool_arguments(raw_args),
+    }
+
+
+def _tool_invocation_key(item: dict[str, Any]) -> str:
+    tool_name = str(item.get("toolName") or item.get("tool_name") or "")
+    args = item.get("args")
+    try:
+        args_key = json.dumps(args, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        args_key = str(args)
+    return f"{tool_name}::{args_key}"
