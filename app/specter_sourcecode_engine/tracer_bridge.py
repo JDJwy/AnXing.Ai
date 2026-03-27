@@ -30,6 +30,9 @@ UNTHROTTLED_EVENT_TYPES = {
     "artifact_ready",
     "task_completed",
     "task_failed",
+    "agent_created",
+    "tool_called",
+    "tool_result",
 }
 STAGE_PROGRESS = {
     "building_rag": 20,
@@ -37,6 +40,8 @@ STAGE_PROGRESS = {
     "writing_reports": 80,
 }
 _FINDING_METHOD_MAX_LENGTH = 16
+_TOOL_RESULT_JSON_MAX_CHARS = 4000
+_PROGRESS_SAMPLE_INTERVAL_SEC = 0.25
 
 
 class TaskEventEmitter:
@@ -68,45 +73,103 @@ class TaskEventEmitter:
         )
         self._window_started_at = self._monotonic_clock()
         self._window_emitted_events = 0
+        self._last_progress_emitted_at: float | None = None
+        self._pending_progress_payload: dict[str, Any] | None = None
         logger.info(
-            "任务事件发射器已初始化。execution_id=%s session_id=%s detail_level=%s max_events_per_second=%s callback_exchange=%s callback_routing_key=%s",
+            "任务事件发射器已初始化。execution_id=%s session_id=%s detail_level=%s max_events_per_second=%s progress_sample_interval_sec=%s callback_exchange=%s callback_routing_key=%s",
             self._task_message.execution_id,
             self._task_message.session_id,
             self._detail_level,
             self._max_events_per_second,
+            _PROGRESS_SAMPLE_INTERVAL_SEC,
             self._task_message.callback.exchange,
             self._task_message.callback.routing_key,
         )
 
     def publish(self, *, event_type: str, payload: dict[str, Any]) -> None:
         with self._lock:
-            should_emit, reason = self._check_emit_policy(event_type=event_type)
-            next_seq = self._seq + 1
-            if not should_emit:
-                logger.info(
-                    "事件因策略被跳过。execution_id=%s session_id=%s event_type=%s reason=%s next_seq=%s detail_level=%s max_events_per_second=%s",
-                    self._task_message.execution_id,
-                    self._task_message.session_id,
-                    event_type,
-                    reason,
-                    next_seq,
-                    self._detail_level,
-                    self._max_events_per_second,
+            now = self._monotonic_clock()
+            prepared_events: list[dict[str, Any]] = []
+
+            pending_progress_payload = self._take_flushable_progress_payload(
+                now=now,
+                trigger_event_type=event_type,
+            )
+            if pending_progress_payload is not None:
+                pending_prepared = self._prepare_event_locked(
+                    event_type="progress",
+                    payload=pending_progress_payload,
+                    now=now,
+                    from_pending=True,
                 )
+                if pending_prepared is not None:
+                    prepared_events.append(pending_prepared)
+
+            prepared = self._prepare_event_locked(
+                event_type=event_type,
+                payload=payload,
+                now=now,
+                from_pending=False,
+            )
+            if prepared is None:
                 return
-            self._seq = next_seq
-            seq = self._seq
-            raw_event = {
-                "event_id": f"evt_{uuid4().hex}",
-                "task_id": self._task_message.task_id,
-                "session_id": self._task_message.session_id,
-                "execution_id": self._task_message.execution_id,
-                "seq": seq,
-                "event_type": event_type,
-                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                "payload": payload,
-            }
+            prepared_events.append(prepared)
+
+        for event in prepared_events:
+            self._publish_prepared_event(event=event)
+
+    def _prepare_event_locked(
+        self,
+        *,
+        event_type: str,
+        payload: dict[str, Any],
+        now: float,
+        from_pending: bool,
+    ) -> dict[str, Any] | None:
+        payload_to_emit = payload
+        if event_type == "progress":
+            prepared_progress_payload = self._prepare_progress_payload_for_emit(
+                payload=payload,
+                now=now,
+                from_pending=from_pending,
+            )
+            if prepared_progress_payload is None:
+                return None
+            payload_to_emit = prepared_progress_payload
+
+        should_emit, reason = self._check_emit_policy(event_type=event_type)
+        next_seq = self._seq + 1
+        if not should_emit:
+            self._log_skip_event(event_type=event_type, reason=reason, next_seq=next_seq)
+            return None
+
+        self._seq = next_seq
+        seq = self._seq
+        raw_event = {
+            "event_id": f"evt_{uuid4().hex}",
+            "task_id": self._task_message.task_id,
+            "session_id": self._task_message.session_id,
+            "execution_id": self._task_message.execution_id,
+            "seq": seq,
+            "event_type": event_type,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "payload": payload_to_emit,
+        }
         routing_key = self._task_message.callback.routing_key_for(event_type)
+        return {
+            "event_type": event_type,
+            "payload": payload_to_emit,
+            "seq": seq,
+            "raw_event": raw_event,
+            "routing_key": routing_key,
+        }
+
+    def _publish_prepared_event(self, *, event: dict[str, Any]) -> None:
+        raw_event = event["raw_event"]
+        event_type = event["event_type"]
+        seq = event["seq"]
+        payload = event["payload"]
+        routing_key = event["routing_key"]
         logger.info(
             "准备发送引擎事件。execution_id=%s session_id=%s event_type=%s seq=%s event_id=%s routing_key=%s payload_keys=%s",
             self._task_message.execution_id,
@@ -132,12 +195,80 @@ class TaskEventEmitter:
             routing_key,
         )
 
+    def _log_skip_event(self, *, event_type: str, reason: str, next_seq: int) -> None:
+        logger.info(
+            "事件因策略被跳过。execution_id=%s session_id=%s event_type=%s reason=%s next_seq=%s detail_level=%s max_events_per_second=%s",
+            self._task_message.execution_id,
+            self._task_message.session_id,
+            event_type,
+            reason,
+            next_seq,
+            self._detail_level,
+            self._max_events_per_second,
+        )
+
+    def _take_flushable_progress_payload(
+        self, *, now: float, trigger_event_type: str
+    ) -> dict[str, Any] | None:
+        if trigger_event_type == "progress":
+            return None
+        if self._pending_progress_payload is None:
+            return None
+        if (
+            self._last_progress_emitted_at is not None
+            and now - self._last_progress_emitted_at < _PROGRESS_SAMPLE_INTERVAL_SEC
+        ):
+            return None
+        payload = self._pending_progress_payload
+        self._pending_progress_payload = None
+        self._last_progress_emitted_at = now
+        return payload
+
+    def _prepare_progress_payload_for_emit(
+        self,
+        *,
+        payload: dict[str, Any],
+        now: float,
+        from_pending: bool,
+    ) -> dict[str, Any] | None:
+        if from_pending:
+            return payload
+
+        if (
+            self._last_progress_emitted_at is not None
+            and now - self._last_progress_emitted_at < _PROGRESS_SAMPLE_INTERVAL_SEC
+        ):
+            merged_payload = (
+                {**self._pending_progress_payload, **payload}
+                if self._pending_progress_payload is not None
+                else dict(payload)
+            )
+            self._pending_progress_payload = merged_payload
+            self._log_skip_event(
+                event_type="progress",
+                reason="progress_sampled",
+                next_seq=self._seq + 1,
+            )
+            return None
+
+        if self._pending_progress_payload is not None:
+            merged_payload = {**self._pending_progress_payload, **payload}
+            self._pending_progress_payload = None
+        else:
+            merged_payload = payload
+        self._last_progress_emitted_at = now
+        return merged_payload
+
     def _check_emit_policy(self, *, event_type: str) -> tuple[bool, str]:
         if self._detail_level == "minimal":
             if event_type not in MINIMAL_EVENT_TYPES:
                 return False, "detail_level=minimal"
+            if event_type == "progress":
+                return True, "emit"
             if not self._passes_rate_limit(event_type=event_type):
                 return False, "rate_limit"
+            return True, "emit"
+        if event_type == "progress":
             return True, "emit"
         if not self._passes_rate_limit(event_type=event_type):
             return False, "rate_limit"
@@ -254,7 +385,7 @@ class ControlPlaneTracer(Tracer):
                 "tool_name": tool_execution.get("tool_name"),
                 "status": status,
                 "result_summary": _summarize_payload(result),
-                "result_json": _build_object_payload(result),
+                "result_json": _build_tool_result_payload(result),
                 "finished_at": tool_execution.get("completed_at"),
             },
         )
@@ -337,15 +468,19 @@ def _summarize_payload(payload: Any, *, max_length: int = 500) -> str:
     return f"{content[:max_length]}..."
 
 
-def _build_object_payload(value: Any) -> dict[str, Any] | None:
+def _build_object_payload(value: Any, *, max_text_length: int | None = None) -> dict[str, Any] | None:
     def _sanitize_json_value(item: Any) -> Any:
-        if item is None or isinstance(item, str | int | float | bool):
+        if item is None:
+            return None
+        if isinstance(item, str):
+            return _truncate_text(item, max_text_length=max_text_length)
+        if isinstance(item, int | float | bool):
             return item
         if isinstance(item, dict):
             return {str(key): _sanitize_json_value(child) for key, child in item.items()}
         if isinstance(item, list | tuple):
             return [_sanitize_json_value(child) for child in item]
-        return str(item)
+        return _truncate_text(str(item), max_text_length=max_text_length)
 
     if value is None:
         return None
@@ -353,9 +488,24 @@ def _build_object_payload(value: Any) -> dict[str, Any] | None:
         return {str(key): _sanitize_json_value(child) for key, child in value.items()}
     if isinstance(value, list | tuple):
         return {"value": [_sanitize_json_value(child) for child in value]}
-    if isinstance(value, str | int | float | bool):
+    if isinstance(value, str):
+        return {"value": _truncate_text(value, max_text_length=max_text_length)}
+    if isinstance(value, int | float | bool):
         return {"value": value}
-    return {"text": str(value)}
+    return {"text": _truncate_text(str(value), max_text_length=max_text_length)}
+
+
+def _build_tool_result_payload(result: Any) -> dict[str, Any] | None:
+    return _build_object_payload(result, max_text_length=_TOOL_RESULT_JSON_MAX_CHARS)
+
+
+def _truncate_text(value: str, *, max_text_length: int | None) -> str:
+    if max_text_length is None or max_text_length <= 0:
+        return value
+    if len(value) <= max_text_length:
+        return value
+    truncated_chars = len(value) - max_text_length
+    return f"{value[:max_text_length]}...[truncated {truncated_chars} chars]"
 
 
 def _build_finding_excerpt(report: dict[str, Any], *, max_length: int = 200) -> str | None:
