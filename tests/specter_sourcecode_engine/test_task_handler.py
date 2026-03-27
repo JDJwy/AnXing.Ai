@@ -52,6 +52,10 @@ def _build_task_message(
     report_upload_url: str = "https://example.com/upload/report",
     finding_upload_url: str = "https://example.com/upload/csv",
     rag_enabled: bool | None = None,
+    rag_source_identity: str | None = None,
+    input_bucket: str = "",
+    input_object_key: str = "",
+    input_sha256: str = "",
 ) -> TaskScanMessage:
     report_artifact: dict[str, object] = {
         "artifact_type": "report",
@@ -110,6 +114,12 @@ def _build_task_message(
                 },
             }
         )
+    rag_config: dict[str, object] = {}
+    if rag_enabled is not None:
+        rag_config["enabled"] = rag_enabled
+    if rag_source_identity is not None:
+        rag_config["source_identity"] = rag_source_identity
+
     return TaskScanMessage.from_raw(
         {
             "message_id": "msg-1",
@@ -119,7 +129,9 @@ def _build_task_message(
             "engine_type": CANONICAL_ENGINE_TYPE,
             "input": {
                 "download_url": "https://example.com/source.zip",
-                "sha256": "",
+                "bucket": input_bucket,
+                "object_key": input_object_key,
+                "sha256": input_sha256,
             },
             "callback": {
                 "exchange": "engine.event.exchange",
@@ -143,7 +155,7 @@ def _build_task_message(
                 },
                 "perplexity": {"api_key": "perplexity-secret"},
                 "event_policy": {"heartbeat_interval_sec": 0},
-                "rag": {"enabled": rag_enabled} if rag_enabled is not None else {},
+                "rag": rag_config,
             },
         }
     )
@@ -218,6 +230,44 @@ def test_build_env_overrides_enables_rag_when_rag_enabled_is_true(tmp_path) -> N
 
     assert env_overrides["RAG_AUTO_INDEX"] == "true"
     assert env_overrides["RAG_BUILD_MODE"] == "auto"
+
+
+def test_build_scan_request_uses_explicit_rag_source_identity(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(rag_source_identity="tenant/proj/target@v1")
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
+
+    assert request.local_sources == [
+        {
+            "source_path": str(source_root),
+            "workspace_subdir": "source",
+            "source_identity": "tenant/proj/target@v1",
+        }
+    ]
+
+
+def test_build_scan_request_derives_rag_source_identity_from_input_spec(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(
+        input_bucket="sources",
+        input_object_key="demo/project/source.zip",
+        input_sha256="ABCDEF1234",
+    )
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
+
+    assert request.local_sources == [
+        {
+            "source_path": str(source_root),
+            "workspace_subdir": "source",
+            "source_identity": "sources/demo/project/source.zip@abcdef1234",
+        }
+    ]
 
 
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
