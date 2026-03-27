@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import hashlib
 import logging
 import os
@@ -137,6 +138,10 @@ class TaskHandler:
                 workdir=workdir,
                 emitter=emitter,
             )
+            _write_terminal_marker(
+                run_name=task_message.execution_id,
+                status="SUCCEEDED",
+            )
             emitter.publish(
                 event_type="task_completed",
                 payload=_build_task_completed_payload(
@@ -164,6 +169,12 @@ class TaskHandler:
                 emitter=emitter,
             )
             exit_code = exc.code if isinstance(exc.code, int) else 1
+            _write_terminal_marker(
+                run_name=task_message.execution_id,
+                status="FAILED",
+                error_code="SPECTER_SOURCECODE_SCAN_EXITED",
+                message=f"扫描进程以退出码 {exit_code} 结束。",
+            )
             logger.exception(
                 "源码扫描任务退出失败。execution_id=%s exit_code=%s",
                 task_message.execution_id,
@@ -188,6 +199,12 @@ class TaskHandler:
                 run_dir=run_dir,
                 workdir=workdir,
                 emitter=emitter,
+            )
+            _write_terminal_marker(
+                run_name=task_message.execution_id,
+                status="FAILED",
+                error_code="SPECTER_SOURCECODE_TASK_FAILED",
+                message=str(exc),
             )
             logger.exception(
                 "源码扫描任务处理失败。execution_id=%s session_id=%s task_id=%s",
@@ -514,6 +531,40 @@ class TaskHandler:
 
 def _resolve_run_dir(*, run_name: str) -> Path:
     return Path.cwd() / "reports" / run_name
+
+
+def _resolve_terminal_marker_path(*, run_name: str) -> Path:
+    """返回执行终态标记路径。"""
+
+    return _resolve_run_dir(run_name=run_name) / ".terminal_state.json"
+
+
+def _write_terminal_marker(
+    *,
+    run_name: str,
+    status: str,
+    error_code: str | None = None,
+    message: str | None = None,
+) -> None:
+    """写入执行终态标记，供重投判重快速收口。"""
+
+    marker_path = _resolve_terminal_marker_path(run_name=run_name)
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "run_name": run_name,
+        "status": status,
+        "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    if error_code:
+        payload["error_code"] = error_code
+    if message:
+        payload["message"] = message
+    temp_path = marker_path.with_suffix(f"{marker_path.suffix}.tmp")
+    temp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temp_path.replace(marker_path)
 
 
 def _empty_artifact_upload_summary() -> dict[str, Any]:

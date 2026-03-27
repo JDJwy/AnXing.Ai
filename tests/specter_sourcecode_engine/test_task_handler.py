@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -545,3 +546,108 @@ async def test_handle_preserves_scan_failure_when_artifact_upload_also_fails(
     failed_payload = next(payload for event_type, payload in emitter.events if event_type == "task_failed")
     assert failed_payload["message"] == "scan boom"
     assert failed_payload["artifact_uploads"]["failed_count"] == 2
+
+
+def _read_terminal_marker(*, run_dir: Path) -> dict:
+    marker_path = run_dir / ".terminal_state.json"
+    return json.loads(marker_path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_handle_writes_success_terminal_marker(monkeypatch, tmp_path) -> None:
+    config = _build_config(tmp_path)
+    config.workdir.mkdir(parents=True, exist_ok=True)
+    handler = TaskHandler(config=config)
+    task_message = _build_task_message()
+    emitter = RecordingEmitter()
+    archive_path, source_root, run_dir = _prepare_handle_environment(tmp_path)
+
+    async def immediate_to_thread(func, /, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler.asyncio.to_thread",
+        immediate_to_thread,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._download_input_archive",
+        lambda *, download_url, destination: archive_path,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._verify_input_archive",
+        lambda *, archive_path, expected_sha256, expected_size: None,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._extract_input_archive",
+        lambda *, archive_path, destination: source_root,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._resolve_run_dir",
+        lambda *, run_name: run_dir,
+    )
+    monkeypatch.setattr(
+        handler,
+        "_run_scan",
+        lambda *, task_message, source_root, tracer: None,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._upload_artifact",
+        lambda *, upload_url, file_path, content_type: None,
+    )
+
+    await handler.handle(task_message=task_message, emitter=emitter)
+
+    marker = _read_terminal_marker(run_dir=run_dir)
+    assert marker["run_name"] == task_message.execution_id
+    assert marker["status"] == "SUCCEEDED"
+
+
+@pytest.mark.asyncio
+async def test_handle_writes_failed_terminal_marker(monkeypatch, tmp_path) -> None:
+    config = _build_config(tmp_path)
+    config.workdir.mkdir(parents=True, exist_ok=True)
+    handler = TaskHandler(config=config)
+    task_message = _build_task_message()
+    emitter = RecordingEmitter()
+    archive_path, source_root, run_dir = _prepare_handle_environment(tmp_path)
+
+    async def immediate_to_thread(func, /, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler.asyncio.to_thread",
+        immediate_to_thread,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._download_input_archive",
+        lambda *, download_url, destination: archive_path,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._verify_input_archive",
+        lambda *, archive_path, expected_sha256, expected_size: None,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._extract_input_archive",
+        lambda *, archive_path, destination: source_root,
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._resolve_run_dir",
+        lambda *, run_name: run_dir,
+    )
+
+    def fake_run_scan(*, task_message, source_root, tracer) -> None:
+        raise RuntimeError("scan boom")
+
+    monkeypatch.setattr(handler, "_run_scan", fake_run_scan)
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.task_handler._upload_artifact",
+        lambda *, upload_url, file_path, content_type: None,
+    )
+
+    with pytest.raises(RuntimeError, match="scan boom"):
+        await handler.handle(task_message=task_message, emitter=emitter)
+
+    marker = _read_terminal_marker(run_dir=run_dir)
+    assert marker["run_name"] == task_message.execution_id
+    assert marker["status"] == "FAILED"
+    assert marker["error_code"] == "SPECTER_SOURCECODE_TASK_FAILED"
