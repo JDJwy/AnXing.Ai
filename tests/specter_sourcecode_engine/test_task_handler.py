@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -226,15 +227,22 @@ def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
     source_root.mkdir()
     tracer = object()
     captured: dict[str, object] = {}
+    preflight_env: dict[str, str | None] = {}
 
     def fake_execute_scan_request(request: ScanExecutionRequest, *, tracer) -> None:
         captured["request"] = request
         captured["tracer"] = tracer
 
+    def fake_run_llm_preflight(*, execution_id: str) -> None:
+        captured["preflight_execution_id"] = execution_id
+        preflight_env["SPECTER_LLM"] = os.getenv("SPECTER_LLM")
+        preflight_env["LLM_API_BASE"] = os.getenv("LLM_API_BASE")
+
     monkeypatch.setattr(
         "app.specter_sourcecode_engine.execution.execute_scan_request",
         fake_execute_scan_request,
     )
+    monkeypatch.setattr(handler, "_run_llm_preflight", fake_run_llm_preflight)
 
     handler._run_scan(
         task_message=task_message,
@@ -247,6 +255,36 @@ def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
     assert request.run_name == "exec-1"
     assert request.targets_info[0]["details"]["target_path"] == str(source_root)
     assert captured["tracer"] is tracer
+    assert captured["preflight_execution_id"] == "exec-1"
+    assert preflight_env["SPECTER_LLM"] == "openai/gpt-5"
+    assert preflight_env["LLM_API_BASE"] == "https://example.com/v1"
+
+
+def test_run_llm_preflight_uses_current_env(monkeypatch, tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    captured: dict[str, object] = {}
+
+    def fake_preflight(*, model_name: str, timeout_sec: int, api_key, api_base):
+        captured["model_name"] = model_name
+        captured["timeout_sec"] = timeout_sec
+        captured["api_key"] = api_key
+        captured["api_base"] = api_base
+        return "stream"
+
+    monkeypatch.setenv("SPECTER_LLM", "openai/gpt-5.2")
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.setenv("LLM_API_BASE", "https://example.com/v1")
+    monkeypatch.setenv("LLM_TIMEOUT", "40")
+    monkeypatch.setattr("core.ai_gateway.client.run_llm_preflight_check", fake_preflight)
+
+    handler._run_llm_preflight(execution_id="exec-1")
+
+    assert captured == {
+        "model_name": "openai/gpt-5.2",
+        "timeout_sec": 40,
+        "api_key": "k",
+        "api_base": "https://example.com/v1",
+    }
 
 
 def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:
