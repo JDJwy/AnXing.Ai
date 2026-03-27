@@ -59,12 +59,12 @@ Do not treat `cli/` as the runtime host for control-plane worker behavior.
 
 The only API contract that may be referenced and maintained for frontend/control-plane compatibility is:
 
-- `/opt/software/Specter-master/openapi.yaml`
+- `../Specter-web/openapi.yaml`
 
 Rules:
 
 1. Do not create or maintain an engine-local OpenAPI copy.
-2. If maintenance or optimization work changes engine-emitted payloads or integration behavior, align to `/opt/software/Specter-master/openapi.yaml`.
+2. If maintenance or optimization work changes engine-emitted payloads or integration behavior, align to `../Specter-web/openapi.yaml`.
 3. Prefer payload structure changes over inventing new presentation-only formats.
 
 ## 4. Prompt and Capability Design Rules
@@ -143,7 +143,7 @@ Implementation output must follow these rules:
 For ongoing maintenance, optimization, or compatibility work, prefer this order:
 
 1. identify whether the task is engine-core maintenance/optimization or control-plane compatibility maintenance
-2. if an external contract may be affected, confirm the required shape from `/opt/software/Specter-master/openapi.yaml`
+2. if an external contract may be affected, confirm the required shape from `../Specter-web/openapi.yaml`
 3. keep control-plane bridge concerns concentrated in `app/specter_sourcecode_engine/`, and keep engine-generic maintenance in the narrowest appropriate engine module
 4. implement the narrowest change that improves the target behavior without broadening ownership boundaries
 5. avoid broad `core/capability_hub/`, `cli/`, or `docker/` churn unless it is technically necessary
