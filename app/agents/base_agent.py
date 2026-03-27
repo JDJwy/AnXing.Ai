@@ -22,7 +22,7 @@ from core.sandbox import SandboxInitializationError
 from core.capability_hub import process_tool_invocations
 from core.foundation.resource_paths import get_specter_resource_path
 
-from .iteration_budget import SharedIterationBudget
+from .iteration_budget import IterationBudgetSnapshot, SharedIterationBudget
 from .state import AgentState
 
 
@@ -171,18 +171,21 @@ class BaseAgent(metaclass=AgentMeta):
         if self.state.parent_id is None and agents_graph_actions._root_agent_id is None:
             agents_graph_actions._root_agent_id = self.state.agent_id
 
-    def _consume_shared_iteration_budget(self, tracer: Optional["Tracer"]) -> bool:
+    def _consume_shared_iteration_budget(self, tracer: Optional["Tracer"]) -> IterationBudgetSnapshot:
         snapshot = self.shared_iteration_budget.consume()
         if snapshot.granted:
             self.state.update_context("global_iteration", snapshot.used)
+            self.state.update_context("global_iteration_limit", snapshot.limit)
             self.state.update_context("global_iteration_remaining", snapshot.remaining)
-            return True
+            return snapshot
 
         logger.info(
-            "事件=agent_iteration_budget_exhausted 说明=共享轮数预算耗尽 字段=agent_id=%s,agent_name=%s,limit=%s",
+            "事件=agent_iteration_budget_exhausted 说明=共享轮数预算耗尽 字段=agent_id=%s,agent_name=%s,limit=%s,used=%s,remaining=%s",
             self.state.agent_id,
             self.state.agent_name,
             snapshot.limit,
+            snapshot.used,
+            snapshot.remaining,
         )
         if not self.state.completed:
             self.state.set_completed(
@@ -195,7 +198,26 @@ class BaseAgent(metaclass=AgentMeta):
             )
         if tracer:
             tracer.update_agent_status(self.state.agent_id, "completed")
-        return False
+        return snapshot
+
+    def _log_iteration_entry(self, *, snapshot: IterationBudgetSnapshot) -> None:
+        if self.state.parent_id is None:
+            logger.info(
+                "事件=agent_loop 说明=主agent进入第%d轮迭代 字段=global_iteration=%s,global_iteration_limit=%s,global_iteration_remaining=%s",
+                self.state.iteration,
+                snapshot.used,
+                snapshot.limit,
+                snapshot.remaining,
+            )
+            return
+        logger.info(
+            "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s,global_iteration=%s,global_iteration_limit=%s,global_iteration_remaining=%s",
+            self.state.iteration,
+            self.state.agent_name,
+            snapshot.used,
+            snapshot.limit,
+            snapshot.remaining,
+        )
 
     async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         from core.ops_signal.scan_journal import get_global_tracer
@@ -229,21 +251,15 @@ class BaseAgent(metaclass=AgentMeta):
                 await self._wait_for_input()
                 continue
 
-            if not self._consume_shared_iteration_budget(tracer):
+            budget_snapshot = self._consume_shared_iteration_budget(tracer)
+            if not budget_snapshot.granted:
                 if self.non_interactive:
                     return self.state.final_result or {}
                 await self._enter_waiting_state(tracer, task_completed=True)
                 continue
 
             self.state.increment_iteration()
-            if self.state.parent_id is None:
-                logger.info("事件=agent_loop 说明=主agent进入第%d轮迭代", self.state.iteration)
-            else:
-                logger.info(
-                    "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s",
-                    self.state.iteration,
-                    self.state.agent_name,
-                )
+            self._log_iteration_entry(snapshot=budget_snapshot)
 
             if (
                 self.state.is_approaching_max_iterations()
@@ -350,10 +366,12 @@ class BaseAgent(metaclass=AgentMeta):
             )
 
         logger.info(
-            "事件=agent_waiting_budget_exhausted 说明=等待态检测到共享轮数预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s",
+            "事件=agent_waiting_budget_exhausted 说明=等待态检测到共享轮数预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s,used=%s,remaining=%s",
             self.state.agent_id,
             self.state.agent_name,
             snapshot.limit,
+            snapshot.used,
+            snapshot.remaining,
         )
         return True
 
