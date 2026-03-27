@@ -182,6 +182,90 @@ def test_emit_rag_summary_log_uses_lexical_fallback_message(monkeypatch) -> None
     )
 
 
+def test_emit_rag_file_progress_only_emits_first_and_last_file() -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    tracer = ProgressTracer()
+    state: dict[str, int] = {}
+    total_files = 133
+
+    execution_module._emit_rag_file_progress(
+        tracer=tracer,
+        progress=SimpleNamespace(
+            processed_files=1,
+            total_files=total_files,
+            current_file="/workspace/source/first.py",
+            total_chunks=10,
+        ),
+        state=state,
+    )
+    execution_module._emit_rag_file_progress(
+        tracer=tracer,
+        progress=SimpleNamespace(
+            processed_files=6,
+            total_files=total_files,
+            current_file="/workspace/source/middle.py",
+            total_chunks=20,
+        ),
+        state=state,
+    )
+    execution_module._emit_rag_file_progress(
+        tracer=tracer,
+        progress=SimpleNamespace(
+            processed_files=133,
+            total_files=total_files,
+            current_file="/workspace/source/last.py",
+            total_chunks=30,
+        ),
+        state=state,
+    )
+
+    assert len(tracer.logs) == 2
+    assert tracer.logs[0]["message"] == "RAG 索引进度：已处理源码文件 1/133，当前文件 /workspace/source/first.py"
+    assert tracer.logs[1]["message"] == "RAG 索引进度：已处理源码文件 133/133，当前文件 /workspace/source/last.py"
+    assert tracer.logs[0]["meta"]["processed_files"] == 1
+    assert tracer.logs[1]["meta"]["processed_files"] == 133
+
+
+def test_emit_rag_summary_log_uses_updated_degraded_copy_for_vector_mode() -> None:
+    from app.specter_sourcecode_engine import execution as execution_module
+
+    class ProgressTracer:
+        def __init__(self) -> None:
+            self.logs: list[dict] = []
+
+        def emit_progress_log(self, **payload) -> None:
+            self.logs.append(payload)
+
+    tracer = ProgressTracer()
+    execution_module._emit_rag_summary_log(
+        tracer=tracer,
+        rag_summary={
+            "enabled": True,
+            "rag_backend": "vector",
+            "rag_health_status": "degraded",
+            "rag_policy": "prefer_cross_check",
+            "indexed_files": 133,
+            "indexed_chunks": 0,
+            "embedding_failure_rate": 0.0,
+            "embedding_failed_chunks": 0,
+        },
+    )
+
+    assert tracer.logs[-1]["code"] == "rag_degraded"
+    assert (
+        tracer.logs[-1]["message"]
+        == "RAG 可用质量需要模型调用工具验证：本次将使用 RAG+源码直查交叉验证。已索引 133 个文件 / 0 个片段。"
+    )
+
+
 def test_emit_scan_mode_log_for_vector_degraded() -> None:
     from app.specter_sourcecode_engine import execution as execution_module
 

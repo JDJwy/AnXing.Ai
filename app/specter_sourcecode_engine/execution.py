@@ -438,20 +438,19 @@ def _emit_rag_file_progress(
 ) -> None:
     processed_files = int(getattr(progress, "processed_files", 0) or 0)
     total_files = int(getattr(progress, "total_files", 0) or 0)
-    if not _should_emit_rag_phase_progress(
-        state=state,
-        key="rag_file_progress_last",
-        processed=processed_files,
-        total=total_files,
-    ):
+    if total_files <= 0:
         return
+    bounded_processed = max(0, min(processed_files, total_files))
+    if bounded_processed not in {1, total_files}:
+        return
+    state["rag_file_progress_last"] = bounded_processed
     current_file = str(getattr(progress, "current_file", "") or "").strip()
     total_chunks = int(getattr(progress, "total_chunks", 0) or 0)
-    message = f"RAG 索引进度：已处理源码文件 {processed_files}/{total_files}"
+    message = f"RAG 索引进度：已处理源码文件 {bounded_processed}/{total_files}"
     if current_file:
         message += f"，当前文件 {current_file}"
     progress_value = _compute_phase_progress(
-        processed=processed_files,
+        processed=bounded_processed,
         total=total_files,
         start=20,
         end=28,
@@ -465,7 +464,7 @@ def _emit_rag_file_progress(
         message=message,
         progress=progress_value,
         meta={
-            "processed_files": processed_files,
+            "processed_files": bounded_processed,
             "total_files": total_files,
             "current_file": current_file,
             "queued_chunks": total_chunks,
@@ -666,7 +665,7 @@ def _emit_rag_summary_log(*, tracer: Tracer, rag_summary: dict[str, Any]) -> Non
             if failed_chunks > 0 and failure_percent != "n/a":
                 failure_fragment = f"，嵌入失败约{failure_percent}"
             message = (
-                "RAG 可用但质量降级：本次将使用 RAG+源码直查交叉验证。"
+                "RAG 可用质量需要模型调用工具验证：本次将使用 RAG+源码直查交叉验证。"
                 f"已索引 {indexed_files} 个文件 / {indexed_chunks} 个片段"
                 f"{failure_fragment}。"
             )
