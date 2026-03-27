@@ -22,7 +22,7 @@ from core.sandbox import SandboxInitializationError
 from core.capability_hub import process_tool_invocations
 from core.foundation.resource_paths import get_specter_resource_path
 
-from .iteration_budget import IterationBudgetSnapshot, SharedIterationBudget
+from .iteration_budget import SharedIterationBudget, SharedIterationCounter
 from .state import AgentState
 
 
@@ -85,6 +85,11 @@ class BaseAgent(metaclass=AgentMeta):
             self.shared_iteration_budget = SharedIterationBudget(limit=int(self.state.max_iterations))
         self.max_iterations = self.shared_iteration_budget.limit
         self.state.max_iterations = self.shared_iteration_budget.limit
+        shared_counter = config.get("shared_iteration_counter")
+        if isinstance(shared_counter, SharedIterationCounter):
+            self.shared_iteration_counter = shared_counter
+        else:
+            self.shared_iteration_counter = SharedIterationCounter()
 
         self.llm = LLM(self.llm_config, agent_name=self.agent_name)
 
@@ -171,53 +176,33 @@ class BaseAgent(metaclass=AgentMeta):
         if self.state.parent_id is None and agents_graph_actions._root_agent_id is None:
             agents_graph_actions._root_agent_id = self.state.agent_id
 
-    def _consume_shared_iteration_budget(self, tracer: Optional["Tracer"]) -> IterationBudgetSnapshot:
+    def _consume_agent_iteration_budget(self, tracer: Optional["Tracer"]) -> bool:
         snapshot = self.shared_iteration_budget.consume()
         if snapshot.granted:
-            self.state.update_context("global_iteration", snapshot.used)
-            self.state.update_context("global_iteration_limit", snapshot.limit)
+            counter_snapshot = self.shared_iteration_counter.consume()
+            self.state.update_context("global_iteration", counter_snapshot.value)
             self.state.update_context("global_iteration_remaining", snapshot.remaining)
-            return snapshot
+            self.state.update_context("agent_iteration_remaining", snapshot.remaining)
+            return True
 
         logger.info(
-            "事件=agent_iteration_budget_exhausted 说明=共享轮数预算耗尽 字段=agent_id=%s,agent_name=%s,limit=%s,used=%s,remaining=%s",
+            "事件=agent_iteration_budget_exhausted 说明=当前agent迭代预算耗尽 字段=agent_id=%s,agent_name=%s,limit=%s",
             self.state.agent_id,
             self.state.agent_name,
             snapshot.limit,
-            snapshot.used,
-            snapshot.remaining,
         )
         if not self.state.completed:
             self.state.set_completed(
                 self.state.final_result
                 or {
                     "success": True,
-                    "message": "已达到全局最大迭代次数，任务正常结束。",
+                    "message": "已达到当前agent最大迭代次数，任务正常结束。",
                     "max_iterations": snapshot.limit,
                 }
             )
         if tracer:
             tracer.update_agent_status(self.state.agent_id, "completed")
-        return snapshot
-
-    def _log_iteration_entry(self, *, snapshot: IterationBudgetSnapshot) -> None:
-        if self.state.parent_id is None:
-            logger.info(
-                "事件=agent_loop 说明=主agent进入第%d轮迭代 字段=global_iteration=%s,global_iteration_limit=%s,global_iteration_remaining=%s",
-                self.state.iteration,
-                snapshot.used,
-                snapshot.limit,
-                snapshot.remaining,
-            )
-            return
-        logger.info(
-            "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s,global_iteration=%s,global_iteration_limit=%s,global_iteration_remaining=%s",
-            self.state.iteration,
-            self.state.agent_name,
-            snapshot.used,
-            snapshot.limit,
-            snapshot.remaining,
-        )
+        return False
 
     async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         from core.ops_signal.scan_journal import get_global_tracer
@@ -251,15 +236,14 @@ class BaseAgent(metaclass=AgentMeta):
                 await self._wait_for_input()
                 continue
 
-            budget_snapshot = self._consume_shared_iteration_budget(tracer)
-            if not budget_snapshot.granted:
+            if not self._consume_agent_iteration_budget(tracer):
                 if self.non_interactive:
                     return self.state.final_result or {}
                 await self._enter_waiting_state(tracer, task_completed=True)
                 continue
 
             self.state.increment_iteration()
-            self._log_iteration_entry(snapshot=budget_snapshot)
+            self._log_iteration_start()
 
             if (
                 self.state.is_approaching_max_iterations()
@@ -360,20 +344,38 @@ class BaseAgent(metaclass=AgentMeta):
                 self.state.final_result
                 or {
                     "success": True,
-                    "message": "已达到全局最大迭代次数，任务正常结束。",
+                    "message": "已达到当前agent最大迭代次数，任务正常结束。",
                     "max_iterations": snapshot.limit,
                 }
             )
 
         logger.info(
-            "事件=agent_waiting_budget_exhausted 说明=等待态检测到共享轮数预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s,used=%s,remaining=%s",
+            "事件=agent_waiting_budget_exhausted 说明=等待态检测到当前agent迭代预算耗尽，触发快速收口 字段=agent_id=%s,agent_name=%s,limit=%s",
             self.state.agent_id,
             self.state.agent_name,
             snapshot.limit,
-            snapshot.used,
-            snapshot.remaining,
         )
         return True
+
+    def _log_iteration_start(self) -> None:
+        global_iteration_raw = self.state.context.get("global_iteration", 0)
+        try:
+            global_iteration = int(global_iteration_raw)
+        except (TypeError, ValueError):
+            global_iteration = 0
+        if self.state.parent_id is None:
+            logger.info(
+                "事件=agent_loop 说明=主agent进入第%d轮迭代 字段=累计总轮次=%s",
+                self.state.iteration,
+                global_iteration,
+            )
+        else:
+            logger.info(
+                "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s,累计总轮次=%s",
+                self.state.iteration,
+                self.state.agent_name,
+                global_iteration,
+            )
 
     async def _wait_for_input(self) -> None:
         if self._force_stop:

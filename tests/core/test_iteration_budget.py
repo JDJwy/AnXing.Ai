@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.agents.iteration_budget import SharedIterationBudget
+from app.agents.iteration_budget import SharedIterationBudget, SharedIterationCounter
 from core.capability_hub.collab.agent_graph import graph_actions
 
 
@@ -23,13 +23,25 @@ def test_shared_iteration_budget_consumes_until_limit() -> None:
     assert exhausted.remaining == 0
 
 
-def test_create_agent_inherits_parent_shared_budget(monkeypatch) -> None:
+def test_shared_iteration_counter_increments_monotonically() -> None:
+    counter = SharedIterationCounter(initial=0)
+
+    first = counter.consume()
+    second = counter.consume()
+    current = counter.snapshot()
+
+    assert first.value == 1
+    assert second.value == 2
+    assert current.value == 2
+
+
+def test_create_agent_inherits_parent_iteration_limit_and_counter(monkeypatch) -> None:
     parent_id = "agent_parent"
-    inherited_budget = SharedIterationBudget(limit=7)
+    inherited_counter = SharedIterationCounter(initial=3)
 
     parent_agent = SimpleNamespace(
-        shared_iteration_budget=inherited_budget,
-        state=SimpleNamespace(max_iterations=200),
+        shared_iteration_counter=inherited_counter,
+        state=SimpleNamespace(max_iterations=200, agent_name="Parent Agent"),
         llm_config=SimpleNamespace(timeout=30, scan_mode="deep"),
         non_interactive=True,
     )
@@ -76,8 +88,9 @@ def test_create_agent_inherits_parent_shared_budget(monkeypatch) -> None:
 
         assert result["success"] is True
         config = captured["config"]
-        assert config["shared_iteration_budget"] is inherited_budget
-        assert config["state"].max_iterations == 7
+        assert "shared_iteration_budget" not in config
+        assert config["shared_iteration_counter"] is inherited_counter
+        assert config["state"].max_iterations == 200
         assert config["non_interactive"] is True
         assert captured["started"] is True
     finally:
