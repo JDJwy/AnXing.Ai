@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from app.config import Config
 from app.specter_sourcecode_engine.artifact_refresh import (
     request_artifact_upload_refresh as request_artifact_upload_refresh_via_mq,
 )
@@ -244,6 +245,7 @@ class TaskHandler:
             source_root,
         )
         with _temporary_environment(env_overrides):
+            self._run_llm_preflight(execution_id=task_message.execution_id)
             self._execute_scan_request(
                 request,
                 tracer=tracer,
@@ -351,6 +353,46 @@ class TaskHandler:
         execute_scan_request(
             request,
             tracer=tracer,
+        )
+
+    def _run_llm_preflight(self, *, execution_id: str) -> None:
+        from core.ai_gateway.client import run_llm_preflight_check
+
+        model_name = (Config.get("specter_llm") or "").strip()
+        if not model_name:
+            raise ValueError("任务缺少 LLM 模型配置，无法执行扫描。")
+
+        api_key = (Config.get("llm_api_key") or "").strip() or None
+        api_base = (
+            Config.get("llm_api_base")
+            or Config.get("openai_api_base")
+            or Config.get("litellm_base_url")
+            or Config.get("ollama_api_base")
+            or ""
+        ).strip() or None
+        timeout_raw = Config.get("llm_timeout")
+        try:
+            timeout_sec = int(timeout_raw or "300")
+        except (TypeError, ValueError):
+            timeout_sec = 300
+        timeout_sec = max(5, min(timeout_sec, 60))
+        logger.info(
+            "源码扫描 LLM 预检开始。execution_id=%s model=%s timeout_sec=%s",
+            execution_id,
+            model_name,
+            timeout_sec,
+        )
+        mode = run_llm_preflight_check(
+            model_name=model_name,
+            timeout_sec=timeout_sec,
+            api_key=api_key,
+            api_base=api_base,
+        )
+        logger.info(
+            "源码扫描 LLM 预检通过。execution_id=%s model=%s mode=%s",
+            execution_id,
+            model_name,
+            mode,
         )
 
     def _upload_artifacts(

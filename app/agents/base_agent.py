@@ -14,6 +14,7 @@ from jinja2 import (
     select_autoescape,
 )
 
+from app.config import Config
 from core.ai_gateway import LLM, LLMConfig, LLMRequestFailedError
 from core.ai_gateway.memory_compressor import _extract_message_text, _get_message_tokens
 from core.ai_gateway.utils import clean_content
@@ -478,9 +479,40 @@ class BaseAgent(metaclass=AgentMeta):
         if final_response is None:
             return False
 
-        content_stripped = (final_response.content or "").strip()
+        actions = (
+            final_response.tool_invocations
+            if hasattr(final_response, "tool_invocations") and final_response.tool_invocations
+            else []
+        )
 
-        if not content_stripped:
+        content_stripped = (final_response.content or "").strip()
+        try:
+            empty_limit = int(Config.get("specter_empty_response_no_action_limit") or "3")
+        except (TypeError, ValueError):
+            empty_limit = 3
+        if empty_limit < 1:
+            empty_limit = 1
+        if not content_stripped and not actions:
+            empty_count = int(self.state.context.get("empty_no_action_count", 0)) + 1
+            self.state.context["empty_no_action_count"] = empty_count
+            logger.warning(
+                "事件=agent_empty_response 说明=模型响应为空且无工具调用 字段=agent_id=%s,iteration=%s,has_content=%s,parsed_tool_calls=%s,empty_no_action_count=%s,threshold=%s",
+                self.state.agent_id,
+                self.state.iteration,
+                False,
+                0,
+                empty_count,
+                empty_limit,
+            )
+            if empty_count >= empty_limit:
+                fail_message = (
+                    "模型连续返回空响应且无工具调用，"
+                    "为避免空转消耗迭代预算，扫描已停止。"
+                )
+                self.state.add_error(fail_message)
+                if self.non_interactive:
+                    self.state.set_completed({"success": False, "error": fail_message})
+                return False
             corrective_message = (
                 "You MUST NOT respond with empty messages. "
                 "If you currently have nothing to do or say, use an appropriate tool instead:\n"
@@ -493,25 +525,22 @@ class BaseAgent(metaclass=AgentMeta):
             )
             self.state.add_message("user", corrective_message)
             return False
+        self.state.context["empty_no_action_count"] = 0
 
         self.state.context["log_prev_message_count"] = len(
             self.state.get_conversation_history()
         )
         thinking_blocks = getattr(final_response, "thinking_blocks", None)
-        self.state.add_message("assistant", final_response.content, thinking_blocks=thinking_blocks)
+        if content_stripped:
+            self.state.add_message("assistant", final_response.content, thinking_blocks=thinking_blocks)
         if tracer:
             tracer.clear_streaming_content(self.state.agent_id)
-            tracer.log_chat_message(
-                content=clean_content(final_response.content),
-                role="assistant",
-                agent_id=self.state.agent_id,
-            )
-
-        actions = (
-            final_response.tool_invocations
-            if hasattr(final_response, "tool_invocations") and final_response.tool_invocations
-            else []
-        )
+            if content_stripped:
+                tracer.log_chat_message(
+                    content=clean_content(final_response.content),
+                    role="assistant",
+                    agent_id=self.state.agent_id,
+                )
 
         tool_entries: list[tuple[str, Any]] = []
         for action in actions:

@@ -17,6 +17,22 @@ _CVSS_FIELDS = (
     "availability",
 )
 
+_HTTP_METHOD_WHITELIST = frozenset(
+    {
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "HEAD",
+        "OPTIONS",
+        "TRACE",
+        "CONNECT",
+    }
+)
+_VULNERABILITY_METHOD_MAX_LENGTH = 16
+_VULNERABILITY_METHOD_OTHER = "OTHER"
+
 
 def parse_cvss_xml(xml_str: str) -> dict[str, str] | None:
     if not xml_str or not xml_str.strip():
@@ -198,6 +214,35 @@ def _validate_cvss_parameters(**kwargs: str) -> list[str]:
     return validation_errors
 
 
+def _normalize_vulnerability_method(method: str | None) -> str | None:
+    if method is None:
+        return None
+    normalized = str(method).strip().upper()
+    if not normalized:
+        return None
+    if len(normalized) <= _VULNERABILITY_METHOD_MAX_LENGTH and normalized in _HTTP_METHOD_WHITELIST:
+        return normalized
+    return _VULNERABILITY_METHOD_OTHER
+
+
+def _normalize_vulnerability_endpoint(
+    *,
+    endpoint: str | None,
+    raw_method: str | None,
+    normalized_method: str | None,
+) -> str | None:
+    normalized_endpoint = str(endpoint).strip() if endpoint is not None else ""
+    if normalized_endpoint:
+        return normalized_endpoint
+    if normalized_method != _VULNERABILITY_METHOD_OTHER:
+        return None
+    protocol_detail = str(raw_method).strip() if raw_method is not None else ""
+    if not protocol_detail:
+        return None
+    max_detail_length = 255 - len("protocol=")
+    return f"protocol={protocol_detail[:max_detail_length]}"
+
+
 @register_tool(sandbox_execution=False)
 def create_vulnerability_report(  # noqa: PLR0912
     title: str,
@@ -252,6 +297,13 @@ def create_vulnerability_report(  # noqa: PLR0912
 
     assert parsed_cvss is not None
     cvss_score, severity, cvss_vector = calculate_cvss_and_severity(**parsed_cvss)
+    raw_method = str(method).strip() if method is not None else None
+    normalized_method = _normalize_vulnerability_method(raw_method)
+    normalized_endpoint = _normalize_vulnerability_endpoint(
+        endpoint=endpoint,
+        raw_method=raw_method,
+        normalized_method=normalized_method,
+    )
 
     try:
         from core.ops_signal.scan_journal import get_global_tracer
@@ -270,8 +322,8 @@ def create_vulnerability_report(  # noqa: PLR0912
                 "technical_analysis": technical_analysis,
                 "poc_description": poc_description,
                 "poc_script_code": poc_script_code,
-                "endpoint": endpoint,
-                "method": method,
+                "endpoint": normalized_endpoint,
+                "method": normalized_method,
             }
 
             dedupe_result = check_duplicate(candidate, existing_reports)
@@ -309,8 +361,8 @@ def create_vulnerability_report(  # noqa: PLR0912
                 remediation_steps=remediation_steps,
                 cvss=cvss_score,
                 cvss_breakdown=parsed_cvss,
-                endpoint=endpoint,
-                method=method,
+                endpoint=normalized_endpoint,
+                method=normalized_method,
                 cve=cve,
                 cwe=cwe,
                 code_locations=parsed_locations,

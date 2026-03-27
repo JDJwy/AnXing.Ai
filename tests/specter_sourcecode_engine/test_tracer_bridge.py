@@ -88,3 +88,25 @@ def test_control_plane_tracer_omits_missing_poc_payload() -> None:
 
     assert len(finding_events) == 1
     assert finding_events[0]["payload"]["poc"] is None
+
+
+def test_control_plane_tracer_clamps_finding_method_length() -> None:
+    publisher = RecordingPublisher()
+    emitter = TaskEventEmitter(task_message=_build_task_message(), publisher=publisher)
+    tracer = ControlPlaneTracer(run_name="exec-1", emitter=emitter)
+
+    raw_method = "TCP (Encapsulation protocol) / CIP service 0x05"
+    tracer.add_vulnerability_report(
+        title="Protocol Method Overflow",
+        severity="high",
+        description="协议方法过长",
+        method=raw_method,
+    )
+
+    payloads = [item["payload"] for item in publisher.published]
+    finding_events = [item for item in payloads if item["event_type"] == "finding_detected"]
+
+    assert len(finding_events) == 1
+    method = finding_events[0]["payload"]["method"]
+    assert method == raw_method.strip()[:16]
+    assert len(method) <= 16

@@ -14,7 +14,10 @@ from core.ai_gateway.memory_compressor import MemoryCompressor, _extract_message
 from core.ai_gateway.prompt_builder import render_system_prompt
 from core.ai_gateway.utils import (
     _truncate_to_first_function,
+    extract_native_refusal_text,
     fix_incomplete_tool_call,
+    merge_tool_invocations,
+    parse_native_tool_invocations,
     parse_tool_invocations,
 )
 from core.foundation.logging import format_tool_results_for_log, get_logger
@@ -150,13 +153,34 @@ class LLM:
                 )
 
                 content = ""
+                native_tool_calls: list[dict[str, Any]] | None = None
+                native_refusal = ""
                 if response and getattr(response, "choices", None):
-                    content = response.choices[0].message.content or ""
+                    message = response.choices[0].message
+                    content = (getattr(message, "content", None) or "").strip()
+                    native_tool_calls = parse_native_tool_invocations(message)
+                    native_refusal = extract_native_refusal_text(message)
 
-                content = fix_incomplete_tool_call(_truncate_to_first_function(content))
+                normalized_content = fix_incomplete_tool_call(_truncate_to_first_function(content))
+                xml_tool_calls = parse_tool_invocations(normalized_content)
+                parsed_tool_calls = merge_tool_invocations(native_tool_calls, xml_tool_calls)
+                if not normalized_content and native_refusal:
+                    normalized_content = native_refusal
+                response_mode = getattr(
+                    response,
+                    "_specter_completion_mode",
+                    getattr(response, "mode", "non_stream"),
+                )
+                logger.info(
+                    "事件=llm_response_parse 说明=模型响应解析完成 字段=mode=%s,has_content=%s,native_tool_calls=%s,parsed_tool_calls=%s",
+                    response_mode,
+                    bool(normalized_content),
+                    len(native_tool_calls or []),
+                    len(parsed_tool_calls or []),
+                )
                 return LLMResponse(
-                    content=content,
-                    tool_invocations=parse_tool_invocations(content),
+                    content=normalized_content,
+                    tool_invocations=parsed_tool_calls,
                     thinking_blocks=None,
                 )
             except Exception as e:  # noqa: BLE001

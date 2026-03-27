@@ -36,6 +36,7 @@ STAGE_PROGRESS = {
     "running_scan": 40,
     "writing_reports": 80,
 }
+_FINDING_METHOD_MAX_LENGTH = 16
 
 
 class TaskEventEmitter:
@@ -313,7 +314,7 @@ class ControlPlaneTracer(Tracer):
                     "source": "specter_sourcecode_agent_engine",
                 },
                 "endpoint": report.get("endpoint"),
-                "method": report.get("method"),
+                "method": _sanitize_finding_method(report.get("method")),
                 "report_excerpt": _build_finding_excerpt(report),
             },
         )
@@ -392,6 +393,15 @@ def _format_code_location(location: Any) -> str | None:
     if end_line is not None and end_line != start_line:
         return f"{file_path}:{start_line}-{end_line}"
     return f"{file_path}:{start_line}"
+
+
+def _sanitize_finding_method(value: Any) -> str | None:
+    if value is None:
+        return None
+    method = str(value).strip()
+    if not method:
+        return None
+    return method[:_FINDING_METHOD_MAX_LENGTH]
 
 
 def _summarize_mapping_keys(payload: dict[str, Any], *, max_items: int = 12) -> list[str]:
