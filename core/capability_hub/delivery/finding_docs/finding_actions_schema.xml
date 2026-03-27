@@ -85,7 +85,7 @@ Each metric element contains a single uppercase letter value:
         <description>API endpoint(s) or URL path(s) (e.g., "/api/login") - for web vulnerabilities, or Git repository path(s) - for code vulnerabilities</description>
       </parameter>
       <parameter name="method" type="string" required="false">
-        <description>HTTP method(s) (GET, POST, etc.) - for web vulnerabilities.</description>
+        <description>Short request method token for web vulnerabilities (GET, POST, etc.). Keep it concise (max 16 chars). For non-HTTP protocols, use "OTHER" and put protocol/service details in endpoint.</description>
       </parameter>
       <parameter name="cve" type="string" required="false">
         <description>CVE identifier. ONLY the ID, e.g. "CVE-2024-1234" — do NOT include the name or description.
