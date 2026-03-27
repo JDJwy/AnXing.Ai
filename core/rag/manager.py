@@ -95,6 +95,7 @@ async def build_scan_rag(
         SourceMapping(
             source_path=source["source_path"],
             workspace_root=_workspace_root_for_source(source),
+            source_identity=_normalized_source_identity(source),
         )
         for source in local_sources
         if source.get("source_path")
@@ -114,6 +115,7 @@ async def build_scan_rag(
     model = _resolve_embedding_model(provider)
     primary_base_url = _resolve_embedding_base_url()
     dimension = _optional_int(Config.get("embedding_dimension"))
+    source_identities = _collect_source_identities(mappings)
     project_key = _project_key(
         mappings=mappings,
         provider=provider,
@@ -124,12 +126,14 @@ async def build_scan_rag(
     collection_name = _collection_name(project_key)
     persist_directory = _persist_directory(project_key)
     logger.info(
-        "RAG embedding 配置: provider=%s model=%s base_url=%s build_mode=%s project_key=%s",
+        "RAG embedding 配置: provider=%s model=%s base_url=%s build_mode=%s source_identities=%s project_key=%s collection_name=%s",
         provider,
         model,
         primary_base_url or "(provider default)",
         normalized_build_mode,
+        "|".join(source_identities) if source_identities else "(none)",
         project_key,
+        collection_name,
     )
     embedding_service = EmbeddingService(
         provider=provider,
@@ -185,6 +189,15 @@ async def build_scan_rag(
                 mappings=mappings,
                 embedding_service=embedding_service,
                 rag_health=rag_health,
+            )
+            logger.info(
+                "RAG 构建完成: project_key=%s collection_name=%s reuse_hit=%s source_identities=%s indexed_files=%s indexed_chunks=%s",
+                project_key,
+                collection_name,
+                summary.get("reuse_hit"),
+                "|".join(source_identities) if source_identities else "(none)",
+                summary.get("indexed_files"),
+                summary.get("indexed_chunks"),
             )
             reset_failure(project_key)
         except EmbeddingUnavailableError as exc:
@@ -360,6 +373,7 @@ def _build_summary(
         "project_key": project_key,
         "rag_build_mode": build_mode,
         "collection_name": collection_name,
+        "source_identities": _collect_source_identities(mappings),
         "message": message,
         "indexed_files": progress.processed_files,
         "indexed_chunks": progress.indexed_chunks,
@@ -386,6 +400,7 @@ def _build_summary(
         "rag_backend": rag_backend,
         "rag_smoke_pending": rag_status == "pending_smoke",
         "rag_build_outcome": _derive_rag_build_outcome(rag_backend=rag_backend, rag_status=rag_status),
+        "reuse_hit": progress.reused_existing_index,
     }
 
 
@@ -407,6 +422,7 @@ def _build_disabled_summary(
         "scan_id": scan_id,
         "project_key": project_key,
         "collection_name": collection_name,
+        "source_identities": _collect_source_identities(mappings),
         "rag_build_mode": build_mode,
         "message": message,
         "reason": reason,
@@ -447,6 +463,7 @@ def _build_disabled_summary(
             rag_backend=rag_backend,
             rag_status="disabled",
         ),
+        "reuse_hit": False,
     }
     if extra:
         summary.update(extra)
@@ -492,6 +509,22 @@ def _workspace_root_for_source(source: dict[str, str]) -> str:
     return f"/workspace/{subdir}"
 
 
+def _normalized_source_identity(source: dict[str, str]) -> str | None:
+    candidate = str(source.get("source_identity", "")).strip()
+    if candidate:
+        return candidate
+    return None
+
+
+def _collect_source_identities(mappings: list[SourceMapping]) -> list[str]:
+    identities = {
+        str(mapping.source_identity).strip()
+        for mapping in mappings
+        if str(mapping.source_identity or "").strip()
+    }
+    return sorted(identities)
+
+
 def _derive_rag_build_outcome(rag_backend: str, rag_status: str) -> str:
     if rag_backend == "lexical":
         return "lexical_fallback"
@@ -525,14 +558,30 @@ def _project_key(
     base_url: str | None,
     dimension: int | None,
 ) -> str:
-    sources = [
-        {
-            "source_path": str(Path(mapping.source_path).expanduser().resolve()),
-            "workspace_root": mapping.workspace_root,
-        }
-        for mapping in mappings
-    ]
-    sources.sort(key=lambda item: (item["source_path"], item["workspace_root"]))
+    sources: list[dict[str, str]] = []
+    for mapping in mappings:
+        source_identity = str(mapping.source_identity or "").strip()
+        if source_identity:
+            sources.append(
+                {
+                    "source_identity": source_identity,
+                    "workspace_root": mapping.workspace_root,
+                }
+            )
+            continue
+        sources.append(
+            {
+                "source_path": str(Path(mapping.source_path).expanduser().resolve()),
+                "workspace_root": mapping.workspace_root,
+            }
+        )
+    sources.sort(
+        key=lambda item: (
+            item.get("source_identity", ""),
+            item.get("source_path", ""),
+            item["workspace_root"],
+        )
+    )
     payload = {
         "index_version": INDEX_VERSION,
         "sources": sources,

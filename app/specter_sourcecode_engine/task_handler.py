@@ -263,6 +263,11 @@ class TaskHandler:
             if isinstance(engine_config.get("runtime"), dict)
             else {}
         )
+        rag_config = engine_config.get("rag", {}) if isinstance(engine_config.get("rag"), dict) else {}
+        source_identity = _resolve_rag_source_identity(
+            task_message=task_message,
+            rag_config=rag_config,
+        )
         targets_info = [
             {
                 "type": "local_code",
@@ -273,12 +278,13 @@ class TaskHandler:
                 "original": str(source_root),
             }
         ]
-        local_sources = [
-            {
-                "source_path": str(source_root),
-                "workspace_subdir": "source",
-            }
-        ]
+        local_source: dict[str, str] = {
+            "source_path": str(source_root),
+            "workspace_subdir": "source",
+        }
+        if source_identity:
+            local_source["source_identity"] = source_identity
+        local_sources = [local_source]
         return ScanExecutionRequest(
             run_name=task_message.execution_id,
             targets_info=targets_info,
@@ -1044,6 +1050,28 @@ def _optional_bool_str(value: Any) -> str | None:
     if value is None:
         return None
     return "true" if bool(value) else "false"
+
+
+def _resolve_rag_source_identity(
+    *,
+    task_message: TaskScanMessage,
+    rag_config: dict[str, Any],
+) -> str | None:
+    configured = _optional_str(rag_config.get("source_identity"))
+    if configured:
+        return configured
+    bucket = _optional_str(task_message.input_spec.bucket)
+    object_key = _optional_str(task_message.input_spec.object_key)
+    source_sha256 = _optional_str(task_message.input_spec.sha256)
+    if source_sha256:
+        source_sha256 = source_sha256.lower()
+    if bucket and object_key and source_sha256:
+        return f"{bucket}/{object_key}@{source_sha256}"
+    if bucket and object_key:
+        return f"{bucket}/{object_key}"
+    if source_sha256:
+        return f"sha256:{source_sha256}"
+    return None
 
 
 @contextlib.contextmanager

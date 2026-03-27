@@ -100,6 +100,7 @@ def _dispatch_rag_event(rag_event_callback: Any | None, event: dict[str, Any]) -
 class SourceMapping:
     source_path: str
     workspace_root: str
+    source_identity: str | None = None
 
 
 @dataclass
@@ -113,6 +114,7 @@ class IndexingProgress:
     current_file: str = ""
     errors: list[str] = field(default_factory=list)
     status_message: str = ""
+    reused_existing_index: bool = False
 
     @property
     def progress_percentage(self) -> float:
@@ -654,6 +656,7 @@ class CodeIndexer:
             progress.embedding_failure_rate = failure_rate
         else:
             progress.status_message = "No code chunk updates required; reused existing RAG index."
+            progress.reused_existing_index = True
 
         project_hash = hashlib.md5(
             json.dumps(sorted(current_file_hashes.items())).encode("utf-8")
