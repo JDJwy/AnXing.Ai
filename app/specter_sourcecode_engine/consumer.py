@@ -371,6 +371,13 @@ class TaskConsumer:
             try:
                 raw_message = json.loads(body.decode("utf-8"))
                 task_message = TaskScanMessage.from_raw(raw_message)
+                logger.info(
+                    "已拉取源码扫描任务。execution_id=%s session_id=%s delivery_tag=%s redelivered=%s",
+                    task_message.execution_id,
+                    task_message.session_id,
+                    method_frame.delivery_tag,
+                    bool(getattr(method_frame, "redelivered", False)),
+                )
                 self._run_task_message(task_message=task_message)
             except Exception:
                 logger.exception("处理源码引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
@@ -399,6 +406,14 @@ class TaskConsumer:
                 task_message.session_id,
             )
             self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
+            return
+
+        if _has_terminal_persisted_result(execution_id=task_message.execution_id):
+            logger.info(
+                "检测到执行已落盘终态，跳过重复任务执行。execution_id=%s session_id=%s terminal_locked=true",
+                task_message.execution_id,
+                task_message.session_id,
+            )
             return
 
         if task_message.callback.exchange != self._config.event_exchange:
@@ -574,6 +589,22 @@ class TaskConsumer:
             cancel_message.message_id,
             listener_name,
         )
+
+
+def _resolve_execution_terminal_marker(*, execution_id: str) -> Path:
+    """返回执行终态标记文件路径。"""
+
+    return Path.cwd() / "reports" / execution_id / ".terminal_state.json"
+
+
+def _has_terminal_persisted_result(*, execution_id: str) -> bool:
+    """判断执行是否已经落盘终态，用于重投消息快速收口。"""
+
+    marker_path = _resolve_execution_terminal_marker(execution_id=execution_id)
+    if marker_path.exists():
+        return True
+    legacy_report_path = marker_path.parent / "penetration_test_report.md"
+    return legacy_report_path.exists()
 
 
 def _should_requeue_current_exception() -> bool:
