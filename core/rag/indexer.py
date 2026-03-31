@@ -13,6 +13,7 @@ from typing import Any
 from app.config import Config
 
 from .embeddings import EmbeddingService, EmbeddingUnavailableError
+from .enrichment import CodeSemanticEnricher
 from .splitter import CodeChunk, CodeSplitter
 
 
@@ -353,6 +354,7 @@ class CodeIndexer:
         embedding_service: EmbeddingService | None = None,
         vector_store: VectorStore | None = None,
         splitter: CodeSplitter | None = None,
+        semantic_enricher: CodeSemanticEnricher | None = None,
         persist_directory: str | None = None,
     ) -> None:
         self.collection_name = collection_name
@@ -372,6 +374,13 @@ class CodeIndexer:
                 persist_directory=persist_directory,
                 embedding_config=self.embedding_config,
             )
+        self.semantic_enricher = semantic_enricher or CodeSemanticEnricher.from_config()
+        self.semantic_config = {
+            "enabled": self.semantic_enricher.enabled,
+            "llm_enabled": self.semantic_enricher.llm_enabled,
+            "llm_model": self.semantic_enricher.llm_model,
+            "max_code_chars": self.semantic_enricher.max_code_chars,
+        }
         self.max_file_chars = 750000
         self._initialized = False
         self._needs_rebuild = False
@@ -443,6 +452,32 @@ class CodeIndexer:
             except (TypeError, ValueError):
                 return True, f"invalid_max_file_chars:{stored_max_chars}"
 
+        stored_semantic_enabled = metadata.get("rag_semantic_enrichment_enabled")
+        if indexed_count > 0 and stored_semantic_enabled is None:
+            return True, "missing_semantic_enrichment_flag"
+        expected_semantic_enabled = bool(self.semantic_config.get("enabled"))
+        if stored_semantic_enabled is not None:
+            stored_enabled = str(stored_semantic_enabled).strip().lower() in {"1", "true", "yes", "on"}
+            if stored_enabled != expected_semantic_enabled:
+                return True, f"semantic_enrichment_mismatch:{stored_enabled}->{expected_semantic_enabled}"
+
+        stored_llm_model = str(metadata.get("rag_semantic_llm_model") or "").strip()
+        expected_llm_model = str(self.semantic_config.get("llm_model") or "").strip()
+        if stored_llm_model != expected_llm_model:
+            return True, f"semantic_llm_model_mismatch:{stored_llm_model}->{expected_llm_model}"
+
+        stored_max_semantic_chars = metadata.get("rag_semantic_max_code_chars")
+        expected_max_semantic_chars = int(self.semantic_config.get("max_code_chars") or 0)
+        if stored_max_semantic_chars is not None:
+            try:
+                if int(stored_max_semantic_chars) != expected_max_semantic_chars:
+                    return True, (
+                        "semantic_max_code_chars_mismatch:"
+                        f"{stored_max_semantic_chars}->{expected_max_semantic_chars}"
+                    )
+            except (TypeError, ValueError):
+                return True, f"invalid_semantic_max_code_chars:{stored_max_semantic_chars}"
+
         return False, ""
 
     async def index_source_mappings(
@@ -508,6 +543,9 @@ class CodeIndexer:
             rebuild_reason.startswith("index_version_mismatch")
             or rebuild_reason.startswith("embedding_")
             or rebuild_reason.startswith("splitter_mismatch")
+            or rebuild_reason.startswith("semantic_")
+            or rebuild_reason.startswith("missing_semantic_")
+            or rebuild_reason.startswith("invalid_semantic_")
         )
 
     async def _full_index(
@@ -576,6 +614,10 @@ class CodeIndexer:
                 "file_count": len(file_hashes),
                 "splitter_name": self.splitter.__class__.__name__,
                 "max_file_chars": self.max_file_chars,
+                "rag_semantic_enrichment_enabled": bool(self.semantic_config.get("enabled")),
+                "rag_semantic_llm_enabled": bool(self.semantic_config.get("llm_enabled")),
+                "rag_semantic_llm_model": str(self.semantic_config.get("llm_model") or ""),
+                "rag_semantic_max_code_chars": int(self.semantic_config.get("max_code_chars") or 0),
             }
         )
         if not chunks:
@@ -667,6 +709,10 @@ class CodeIndexer:
                 "file_count": len(current_file_hashes),
                 "splitter_name": self.splitter.__class__.__name__,
                 "max_file_chars": self.max_file_chars,
+                "rag_semantic_enrichment_enabled": bool(self.semantic_config.get("enabled")),
+                "rag_semantic_llm_enabled": bool(self.semantic_config.get("llm_enabled")),
+                "rag_semantic_llm_model": str(self.semantic_config.get("llm_model") or ""),
+                "rag_semantic_max_code_chars": int(self.semantic_config.get("max_code_chars") or 0),
             }
         )
         if not changed_chunks:
@@ -692,7 +738,11 @@ class CodeIndexer:
         if not unique_chunks:
             return 0, 0, 0.0
 
-        texts = [chunk.to_embedding_text() for chunk in unique_chunks]
+        unique_chunks = await self.semantic_enricher.enrich_chunks(unique_chunks)
+        entries = self._build_embedding_entries(unique_chunks)
+        if not entries:
+            return 0, len(unique_chunks), 1.0
+        texts = [entry["text"] for entry in entries]
         configured_batch_size = Config.get("embedding_batch_size")
         if configured_batch_size:
             try:
@@ -767,18 +817,107 @@ class CodeIndexer:
                 },
             )
 
-        success_chunks = [unique_chunks[idx] for idx in batch_result.success_indices]
-        if not success_chunks:
-            return 0, len(unique_chunks), batch_result.failure_rate
+        success_embedding_map = {
+            index: embedding
+            for index, embedding in zip(batch_result.success_indices, batch_result.embeddings)
+        }
+        code_success_chunk_ids: set[str] = set()
+        code_total = 0
+        for index, entry in enumerate(entries):
+            if entry["channel"] != "code":
+                continue
+            code_total += 1
+            if index in success_embedding_map:
+                code_success_chunk_ids.add(str(entry["source_chunk_id"]))
+        failed_code = code_total - len(code_success_chunk_ids)
+        code_failure_rate = failed_code / max(1, code_total)
+        if not code_success_chunk_ids:
+            return 0, len(unique_chunks), code_failure_rate
 
+        ids_to_store: list[str] = []
+        embeddings_to_store: list[list[float]] = []
+        documents_to_store: list[str] = []
+        metadatas_to_store: list[dict[str, Any]] = []
+        for index, entry in enumerate(entries):
+            source_chunk_id = str(entry["source_chunk_id"])
+            embedding = success_embedding_map.get(index)
+            if embedding is None or source_chunk_id not in code_success_chunk_ids:
+                continue
+            ids_to_store.append(str(entry["id"]))
+            embeddings_to_store.append(embedding)
+            documents_to_store.append(str(entry["document"]))
+            metadatas_to_store.append(dict(entry["metadata"]))
         await self.vector_store.add_documents(
-            ids=[chunk.id for chunk in success_chunks],
-            embeddings=batch_result.embeddings,
-            documents=[chunk.content for chunk in success_chunks],
-            metadatas=[chunk.to_dict() for chunk in success_chunks],
+            ids=ids_to_store,
+            embeddings=embeddings_to_store,
+            documents=documents_to_store,
+            metadatas=metadatas_to_store,
             progress_callback=storage_progress_callback,
         )
-        return len(success_chunks), len(unique_chunks) - len(success_chunks), batch_result.failure_rate
+        return len(code_success_chunk_ids), len(unique_chunks) - len(code_success_chunk_ids), code_failure_rate
+
+    @staticmethod
+    def _build_channel_text(chunk: CodeChunk, channel: str) -> str:
+        if channel == "code":
+            return chunk.to_embedding_text()
+        summary = str(chunk.metadata.get("audit_summary") or "").strip()
+        tags_value = chunk.metadata.get("semantic_security_tags") or []
+        tags = []
+        if isinstance(tags_value, list):
+            tags = [str(item).strip() for item in tags_value if str(item).strip()]
+        tags_text = ", ".join(tags)
+        if channel == "audit_summary":
+            return (
+                f"Channel: audit_summary\n"
+                f"File: {chunk.file_path}\n"
+                f"Language: {chunk.language}\n"
+                f"Type: {chunk.chunk_type.value}\n"
+                f"Name: {chunk.name or ''}\n"
+                f"Signature: {chunk.signature or ''}\n"
+                f"Summary: {summary}\n"
+                f"SecurityTags: {tags_text}"
+            )
+        if channel == "security_tags":
+            return (
+                f"Channel: security_tags\n"
+                f"File: {chunk.file_path}\n"
+                f"Language: {chunk.language}\n"
+                f"Type: {chunk.chunk_type.value}\n"
+                f"Name: {chunk.name or ''}\n"
+                f"SecurityTags: {tags_text}\n"
+                f"Summary: {summary}"
+            )
+        return ""
+
+    def _build_embedding_entries(self, chunks: list[CodeChunk]) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        for chunk in chunks:
+            channels = ["code"]
+            if str(chunk.metadata.get("audit_summary") or "").strip():
+                channels.append("audit_summary")
+            tags_value = chunk.metadata.get("semantic_security_tags") or []
+            has_tags = isinstance(tags_value, list) and any(str(item).strip() for item in tags_value)
+            if has_tags:
+                channels.append("security_tags")
+            for channel in channels:
+                text = self._build_channel_text(chunk, channel).strip()
+                if not text:
+                    continue
+                metadata = chunk.to_dict()
+                metadata["retrieval_channel"] = channel
+                metadata["source_chunk_id"] = chunk.id
+                entry_id = chunk.id if channel == "code" else f"{chunk.id}::{channel}"
+                entries.append(
+                    {
+                        "id": entry_id,
+                        "text": text,
+                        "document": chunk.content,
+                        "metadata": metadata,
+                        "channel": channel,
+                        "source_chunk_id": chunk.id,
+                    }
+                )
+        return entries
 
     def _collect_mapped_files(self, mappings: list[SourceMapping]) -> list[tuple[str, str]]:
         files: list[tuple[str, str]] = []

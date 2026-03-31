@@ -1,4 +1,5 @@
 from .embeddings import EmbeddingService
+from .enrichment import CodeSemanticEnricher
 from .indexer import (
     ChromaVectorStore,
     CodeIndexer,
@@ -23,6 +24,7 @@ __all__ = [
     "CodeChunk",
     "CodeIndexer",
     "CodeRetriever",
+    "CodeSemanticEnricher",
     "CodeSplitter",
     "EmbeddingService",
     "IndexingProgress",
