@@ -52,6 +52,7 @@ class ScanExecutionRequest:
     scan_mode: str = "deep"
     instruction: str = ""
     local_sources: list[dict[str, str]] = field(default_factory=list)
+    root_skills: list[str] = field(default_factory=list)
     max_iterations: int = 300
     non_interactive: bool = True
 

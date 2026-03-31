@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -53,6 +54,7 @@ def _build_task_message(
     finding_upload_url: str = "https://example.com/upload/csv",
     rag_enabled: bool | None = None,
     rag_source_identity: str | None = None,
+    llm_skills: Any | None = None,
     input_bucket: str = "",
     input_object_key: str = "",
     input_sha256: str = "",
@@ -120,6 +122,14 @@ def _build_task_message(
     if rag_source_identity is not None:
         rag_config["source_identity"] = rag_source_identity
 
+    llm_config: dict[str, object] = {
+        "model_name": "openai/gpt-5",
+        "api_key": "secret",
+        "api_base": "https://example.com/v1",
+    }
+    if llm_skills is not None:
+        llm_config["skills"] = llm_skills
+
     return TaskScanMessage.from_raw(
         {
             "message_id": "msg-1",
@@ -142,11 +152,7 @@ def _build_task_message(
                 "instruction": "Focus on auth",
                 "scan_mode": "standard",
                 "runtime": {"max_iterations": 42},
-                "llm": {
-                    "model_name": "openai/gpt-5",
-                    "api_key": "secret",
-                    "api_base": "https://example.com/v1",
-                },
+                "llm": llm_config,
                 "embedding": {
                     "provider": "openai",
                     "model": "text-embedding-3-small",
@@ -195,6 +201,7 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     assert request.run_name == "exec-1"
     assert request.max_iterations == 42
     assert request.targets_info[0]["details"]["workspace_subdir"] == "source"
+    assert request.root_skills == ["root_agent", "owasp_router"]
     assert request.local_sources == [
         {
             "source_path": str(source_root),
@@ -268,6 +275,28 @@ def test_build_scan_request_derives_rag_source_identity_from_input_spec(tmp_path
             "source_identity": "sources/demo/project/source.zip@abcdef1234",
         }
     ]
+
+
+def test_build_scan_request_uses_explicit_llm_skills(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(llm_skills=["code_rag", "deep", "code_rag", " "])
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
+
+    assert request.root_skills == ["code_rag", "deep"]
+
+
+def test_build_scan_request_falls_back_when_llm_skills_invalid(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(llm_skills="code_rag,deep")
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
+
+    assert request.root_skills == ["root_agent", "owasp_router"]
 
 
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:

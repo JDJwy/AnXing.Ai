@@ -51,6 +51,7 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
                 "workspace_subdir": "source",
             }
         ],
+        root_skills=["root_agent", "owasp_router"],
         max_iterations=42,
         non_interactive=True,
     )
@@ -97,8 +98,9 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
         }
 
     class FakeLLMConfig:
-        def __init__(self, *, scan_mode: str) -> None:
+        def __init__(self, *, scan_mode: str, skills: list[str]) -> None:
             captured["scan_mode"] = scan_mode
+            captured["root_skills"] = skills
 
     class FakeSpecterAgent:
         def __init__(self, config: dict) -> None:
@@ -124,6 +126,7 @@ def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
     execute_scan_request(request, tracer=tracer)
 
     assert captured["scan_mode"] == "standard"
+    assert captured["root_skills"] == ["root_agent", "owasp_router"]
     assert captured["agent_config"]["max_iterations"] == 42
     assert captured["agent_config"]["local_sources"] == request.local_sources
     assert captured["scan_config"]["scan_id"] == "exec-1"
