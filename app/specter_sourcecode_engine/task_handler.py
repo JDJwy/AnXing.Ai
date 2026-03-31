@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from app.agents.skill_policy import derive_root_skills
 from app.config import Config
 from app.specter_sourcecode_engine.artifact_refresh import (
     request_artifact_upload_refresh as request_artifact_upload_refresh_via_mq,
@@ -278,6 +279,7 @@ class TaskHandler:
                 "original": str(source_root),
             }
         ]
+        root_skills = _resolve_root_skills(engine_config=engine_config, targets_info=targets_info)
         local_source: dict[str, str] = {
             "source_path": str(source_root),
             "workspace_subdir": "source",
@@ -291,6 +293,7 @@ class TaskHandler:
             scan_mode=str(engine_config.get("scan_mode", "deep")),
             instruction=str(engine_config.get("instruction", "")),
             local_sources=local_sources,
+            root_skills=root_skills,
             max_iterations=int(runtime_config.get("max_iterations", 300)),
             non_interactive=True,
         )
@@ -1050,6 +1053,34 @@ def _optional_bool_str(value: Any) -> str | None:
     if value is None:
         return None
     return "true" if bool(value) else "false"
+
+
+def _normalize_skill_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        skill_name = item.strip()
+        if not skill_name or skill_name in seen:
+            continue
+        normalized.append(skill_name)
+        seen.add(skill_name)
+    return normalized
+
+
+def _resolve_root_skills(
+    *,
+    engine_config: dict[str, Any],
+    targets_info: list[dict[str, Any]],
+) -> list[str]:
+    llm_config = engine_config.get("llm", {}) if isinstance(engine_config.get("llm"), dict) else {}
+    configured_skills = _normalize_skill_list(llm_config.get("skills"))
+    if configured_skills:
+        return configured_skills
+    return derive_root_skills(targets_info)
 
 
 def _resolve_rag_source_identity(

@@ -45,7 +45,8 @@ def execute_scan_request(
         preserve_sandbox,
     )
 
-    llm_config = LLMConfig(scan_mode=scan_mode)
+    root_skills = _normalize_skill_list(request.root_skills)
+    llm_config = LLMConfig(scan_mode=scan_mode, skills=root_skills)
     agent_config = {
         "llm_config": llm_config,
         "max_iterations": max_iterations,
@@ -60,6 +61,7 @@ def execute_scan_request(
     set_global_tracer(active_tracer)
 
     logger.info("事件=scan_mode 说明=扫描模式 字段=mode=%s", scan_mode)
+    logger.info("事件=root_skills 说明=Root技能加载策略 字段=skills=%s", root_skills)
     if request.instruction:
         logger.info("事件=instructions 说明=收到桥接自定义指令")
 
@@ -114,6 +116,22 @@ def _build_scan_config(request: ScanExecutionRequest) -> dict[str, Any]:
         "run_name": request.run_name,
         "max_iterations": max_iterations,
     }
+
+
+def _normalize_skill_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        skill_name = item.strip()
+        if not skill_name or skill_name in seen:
+            continue
+        normalized.append(skill_name)
+        seen.add(skill_name)
+    return normalized
 
 
 def _bind_vulnerability_logging(tracer: Tracer) -> None:
