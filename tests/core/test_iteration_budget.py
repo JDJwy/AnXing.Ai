@@ -104,3 +104,19 @@ def test_create_agent_inherits_parent_iteration_limit_and_counter(monkeypatch) -
             graph_actions._agent_graph["edges"] = [
                 edge for edge in graph_actions._agent_graph["edges"] if edge.get("to") != created_agent_id
             ]
+
+
+def test_create_agent_rejects_root_agent_skill() -> None:
+    parent_id = "agent_parent_forbidden_skill"
+    agent_state = SimpleNamespace(agent_id=parent_id, get_conversation_history=lambda: [])
+
+    result = graph_actions.create_agent(
+        agent_state=agent_state,
+        task="执行代码审计",
+        name="Code Recon Agent",
+        skills="root_agent,code_rag",
+    )
+
+    assert result["success"] is False
+    assert "root_agent" in str(result["error"])
+    assert result["agent_id"] is None

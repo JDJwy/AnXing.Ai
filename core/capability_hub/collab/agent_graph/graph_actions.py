@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 UTC = timezone.utc
 from typing import Any, Literal
 
+from app.agents.skill_policy import ROOT_AGENT_SKILL
 from core.capability_hub.capability_registry import register_tool
 
 
@@ -207,6 +208,13 @@ def create_agent(
                 "error": (
                     "Cannot specify more than 5 skills for an agent (use comma-separated format)"
                 ),
+                "agent_id": None,
+            }
+
+        if ROOT_AGENT_SKILL in skill_list:
+            return {
+                "success": False,
+                "error": "Skill 'root_agent' is reserved for the root agent and cannot be used by subagents.",
                 "agent_id": None,
             }
 
