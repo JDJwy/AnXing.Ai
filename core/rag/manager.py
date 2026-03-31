@@ -452,6 +452,9 @@ def _build_summary(
         "rag_smoke_pending": rag_status == "pending_smoke",
         "rag_build_outcome": _derive_rag_build_outcome(rag_backend=rag_backend, rag_status=rag_status),
         "reuse_hit": progress.reused_existing_index,
+        "rag_semantic_enrichment_enabled": _resolve_rag_semantic_enrichment_enabled(),
+        "rag_semantic_llm_enabled": _resolve_rag_semantic_llm_enabled(),
+        "rag_semantic_llm_model": _resolve_rag_semantic_llm_model(),
     }
 
 
@@ -543,6 +546,9 @@ def _build_disabled_summary(
             rag_status="disabled",
         ),
         "reuse_hit": False,
+        "rag_semantic_enrichment_enabled": _resolve_rag_semantic_enrichment_enabled(),
+        "rag_semantic_llm_enabled": _resolve_rag_semantic_llm_enabled(),
+        "rag_semantic_llm_model": _resolve_rag_semantic_llm_model(),
     }
     if extra:
         summary.update(extra)
@@ -859,6 +865,40 @@ def _resolve_rag_relation_max_neighbors() -> int:
         logger.warning("RAG_RELATION_MAX_NEIGHBORS 配置无效: %s", value)
         return 16
     return max(1, parsed)
+
+
+def _resolve_rag_semantic_enrichment_enabled() -> bool:
+    value = Config.get("rag_semantic_enrichment_enabled")
+    if value is None:
+        return True
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
+def _resolve_rag_semantic_llm_enabled() -> bool:
+    value = Config.get("rag_semantic_llm_enabled")
+    if value is None:
+        return False
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return False
+
+
+def _resolve_rag_semantic_llm_model() -> str | None:
+    configured = Config.get("rag_semantic_llm_model")
+    if configured:
+        return configured
+    fallback = Config.get("specter_llm")
+    if fallback:
+        return fallback
+    return None
 
 
 def _clear_scan_context(scan_id: str) -> None:

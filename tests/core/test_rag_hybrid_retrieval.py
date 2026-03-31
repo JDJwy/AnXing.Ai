@@ -111,12 +111,17 @@ async def test_hybrid_rrf_can_change_order_vs_vector_only() -> None:
         "metadatas": query_payload["metadatas"],
     }
     vector_store = _FakeVectorStore(query_payload, collection_payload)
+    lexical_documents = [
+        _build_lexical_doc("alpha", "token_a only", query_payload["metadatas"][0]),
+        _build_lexical_doc("beta", "loginauth loginauth flow", query_payload["metadatas"][1]),
+    ]
 
     vector_only = CodeRetriever(
         collection_name="x",
         embedding_service=_FakeEmbeddingService(),
         vector_store=vector_store,
         backend="vector",
+        lexical_documents=lexical_documents,
         hybrid_retrieval_enabled=False,
         relationship_expansion_enabled=False,
     )
@@ -125,6 +130,7 @@ async def test_hybrid_rrf_can_change_order_vs_vector_only() -> None:
         embedding_service=_FakeEmbeddingService(),
         vector_store=vector_store,
         backend="vector",
+        lexical_documents=lexical_documents,
         hybrid_retrieval_enabled=True,
         relationship_expansion_enabled=False,
         rrf_k=40,

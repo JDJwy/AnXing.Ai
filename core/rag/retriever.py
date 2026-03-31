@@ -222,6 +222,9 @@ class CodeRetriever:
         lexical_docs: list[LexicalDocument] = []
         for chunk_id, content, metadata in zip(ids, documents, metadatas):
             meta = metadata or {}
+            channel = str(meta.get("retrieval_channel") or "code").strip().lower() or "code"
+            if channel != "code":
+                continue
             searchable = [
                 str(content or ""),
                 str(meta.get("name") or ""),
@@ -252,8 +255,9 @@ class CodeRetriever:
         metadata: dict[str, Any],
         score: float,
     ) -> RetrievalResult:
+        canonical_chunk_id = str(metadata.get("source_chunk_id") or chunk_id or "")
         return RetrievalResult(
-            chunk_id=chunk_id,
+            chunk_id=canonical_chunk_id,
             content=content,
             file_path=str(metadata.get("file_path", "")),
             language=str(metadata.get("language", "text")),

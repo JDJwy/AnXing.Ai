@@ -68,6 +68,13 @@ class Config:
     rag_rrf_k = "60"
     rag_relation_seed_top_n = "4"
     rag_relation_max_neighbors = "16"
+    rag_semantic_enrichment_enabled = "true"
+    rag_semantic_llm_enabled = "false"
+    rag_semantic_llm_model = None
+    rag_semantic_llm_base_url = None
+    rag_semantic_llm_api_key = None
+    rag_semantic_max_code_chars = "4000"
+    rag_semantic_batch_size = "12"
 
     # Runtime Configuration
     specter_image = "specter-sandbox-ubuntu:latest"
