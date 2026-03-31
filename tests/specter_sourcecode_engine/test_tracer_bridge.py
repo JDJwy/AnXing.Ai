@@ -143,6 +143,27 @@ def test_critical_events_are_not_rate_limited() -> None:
     assert "tool_result" in event_types
 
 
+def test_agent_created_event_contains_normalized_skills() -> None:
+    publisher = RecordingPublisher()
+    emitter = TaskEventEmitter(task_message=_build_task_message(), publisher=publisher)
+    tracer = ControlPlaneTracer(run_name="exec-1", emitter=emitter)
+
+    tracer.log_agent_creation(
+        agent_id="agent-child",
+        name="Auth Logic Agent",
+        task="audit auth logic",
+        parent_id="agent-root",
+        skills=["owasp_router", " owasp_a01 ", "owasp_router", ""],
+    )
+
+    payloads = [item["payload"] for item in publisher.published]
+    agent_created_events = [item for item in payloads if item["event_type"] == "agent_created"]
+
+    assert len(agent_created_events) == 1
+    assert agent_created_events[0]["payload"]["skills"] == ["owasp_router", "owasp_a01"]
+    assert tracer.agents["agent-child"]["skills"] == ["owasp_router", "owasp_a01"]
+
+
 def test_progress_events_are_sampled_and_flushed_before_next_event() -> None:
     publisher = RecordingPublisher()
     current_time = [0.0]

@@ -343,9 +343,21 @@ class ControlPlaneTracer(Tracer):
         self._emitter.publish(event_type="progress", payload=payload)
 
     def log_agent_creation(
-        self, agent_id: str, name: str, task: str, parent_id: str | None = None
+        self,
+        agent_id: str,
+        name: str,
+        task: str,
+        parent_id: str | None = None,
+        skills: list[str] | None = None,
     ) -> None:
-        super().log_agent_creation(agent_id=agent_id, name=name, task=task, parent_id=parent_id)
+        normalized_skills = _normalize_skill_list(skills)
+        super().log_agent_creation(
+            agent_id=agent_id,
+            name=name,
+            task=task,
+            parent_id=parent_id,
+            skills=normalized_skills,
+        )
         self._emitter.publish(
             event_type="agent_created",
             payload={
@@ -353,6 +365,7 @@ class ControlPlaneTracer(Tracer):
                 "agent_name": name,
                 "task_summary": _summarize_payload(task, max_length=300),
                 "parent_agent_id": parent_id,
+                "skills": normalized_skills,
             },
         )
 
@@ -457,6 +470,18 @@ def _read_positive_int(*, value: Any, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(resolved, 0)
+
+
+def _normalize_skill_list(skills: list[str] | None) -> list[str]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for value in skills or []:
+        skill_name = str(value).strip()
+        if not skill_name or skill_name in seen:
+            continue
+        normalized.append(skill_name)
+        seen.add(skill_name)
+    return normalized
 
 
 def _summarize_payload(payload: Any, *, max_length: int = 500) -> str:
