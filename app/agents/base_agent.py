@@ -23,6 +23,7 @@ from core.capability_hub import process_tool_invocations
 from core.foundation.resource_paths import get_specter_resource_path
 
 from .iteration_budget import SharedIterationBudget, SharedIterationCounter
+from .rag_capability import resolve_scan_rag_capability
 from .state import AgentState
 
 
@@ -115,6 +116,12 @@ class BaseAgent(metaclass=AgentMeta):
         from core.ops_signal.scan_journal import get_global_tracer
 
         tracer = get_global_tracer()
+        if self.state.parent_id is None:
+            rag_capability = resolve_scan_rag_capability()
+            self.state.update_context("rag_available", bool(rag_capability.get("rag_available")))
+            self.state.update_context("rag_health_status", rag_capability.get("rag_health_status"))
+            self.state.update_context("rag_disabled_reason", rag_capability.get("rag_disabled_reason"))
+
         if tracer:
             initial_skills = _normalize_skill_names(getattr(self.llm_config, "skills", None))
             tracer.log_agent_creation(
@@ -132,6 +139,20 @@ class BaseAgent(metaclass=AgentMeta):
                     args=scan_config,
                 )
                 tracer.update_tool_execution(execution_id=exec_id, status="completed", result={})
+                rag_exec_id = tracer.log_tool_execution_start(
+                    agent_id=self.state.agent_id,
+                    tool_name="rag_health_check",
+                    args={},
+                )
+                tracer.update_tool_execution(
+                    execution_id=rag_exec_id,
+                    status="completed",
+                    result={
+                        "rag_available": bool(self.state.context.get("rag_available")),
+                        "rag_health_status": self.state.context.get("rag_health_status"),
+                        "rag_disabled_reason": self.state.context.get("rag_disabled_reason"),
+                    },
+                )
 
             else:
                 exec_id = tracer.log_tool_execution_start(
