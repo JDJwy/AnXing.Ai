@@ -184,14 +184,21 @@ class Tracer:
         posthog.end(self, exit_reason="finished_by_tool")
 
     def log_agent_creation(
-        self, agent_id: str, name: str, task: str, parent_id: str | None = None
+        self,
+        agent_id: str,
+        name: str,
+        task: str,
+        parent_id: str | None = None,
+        skills: list[str] | None = None,
     ) -> None:
+        normalized_skills = [str(item).strip() for item in (skills or []) if str(item).strip()]
         agent_data: dict[str, Any] = {
             "id": agent_id,
             "name": name,
             "task": task,
             "status": "running",
             "parent_id": parent_id,
+            "skills": normalized_skills,
             "created_at": datetime.now(UTC).isoformat(),
             "updated_at": datetime.now(UTC).isoformat(),
             "tool_executions": [],

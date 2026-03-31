@@ -29,6 +29,20 @@ from .state import AgentState
 logger = logging.getLogger(__name__)
 
 
+def _normalize_skill_names(skills: Any) -> list[str]:
+    if not isinstance(skills, list):
+        return []
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for value in skills:
+        skill_name = str(value).strip()
+        if not skill_name or skill_name in seen:
+            continue
+        normalized.append(skill_name)
+        seen.add(skill_name)
+    return normalized
+
+
 class AgentMeta(type):
     agent_name: str
     jinja_env: Environment
@@ -102,11 +116,13 @@ class BaseAgent(metaclass=AgentMeta):
 
         tracer = get_global_tracer()
         if tracer:
+            initial_skills = _normalize_skill_names(getattr(self.llm_config, "skills", None))
             tracer.log_agent_creation(
                 agent_id=self.state.agent_id,
                 name=self.state.agent_name,
                 task=self.state.task,
                 parent_id=self.state.parent_id,
+                skills=initial_skills,
             )
             if self.state.parent_id is None:
                 scan_config = tracer.scan_config or {}
