@@ -7,12 +7,13 @@ import math
 import os
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 from .embeddings import EmbeddingService
 from .indexer import ChromaVectorStore, VectorStore
-from .lexical import LexicalDocument, LexicalSearcher
+from .lexical import LexicalDocument, LexicalSearcher, tokenize
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,11 @@ class CodeRetriever:
         api_key: str | None = None,
         backend: str = "vector",
         lexical_documents: list[LexicalDocument] | None = None,
+        hybrid_retrieval_enabled: bool = True,
+        relationship_expansion_enabled: bool = True,
+        rrf_k: int = 60,
+        relation_seed_top_n: int = 4,
+        relation_max_neighbors: int = 16,
     ) -> None:
         self.collection_name = collection_name
         self.backend = (backend or "vector").strip().lower()
@@ -68,9 +74,17 @@ class CodeRetriever:
         self.embedding_service = embedding_service
         self._api_key = api_key
         self.lexical_documents = lexical_documents or []
-        self.lexical_searcher = (
-            LexicalSearcher(self.lexical_documents) if self.backend == "lexical" else None
-        )
+        self.lexical_searcher = LexicalSearcher(self.lexical_documents) if self.lexical_documents else None
+        self.hybrid_retrieval_enabled = self.backend == "vector" and hybrid_retrieval_enabled
+        self.relationship_expansion_enabled = relationship_expansion_enabled
+        self.rrf_k = max(1, int(rrf_k))
+        self.relation_seed_top_n = max(1, int(relation_seed_top_n))
+        self.relation_max_neighbors = max(1, int(relation_max_neighbors))
+        self._relation_index_ready = False
+        self._chunk_documents: dict[str, LexicalDocument] = {}
+        self._definition_index: dict[str, set[str]] = {}
+        self._import_index: dict[str, set[str]] = {}
+        self._name_index: dict[str, set[str]] = {}
         if vector_store is not None:
             self.vector_store = vector_store
         else:
@@ -84,6 +98,7 @@ class CodeRetriever:
         if self._initialized:
             return
         if self.backend == "lexical":
+            self._ensure_relation_indexes()
             self._initialized = True
             return
         await self.vector_store.initialize()
@@ -106,7 +121,392 @@ class CodeRetriever:
                 )
         if self.embedding_service is None:
             self.embedding_service = EmbeddingService()
+        if self.lexical_searcher is not None:
+            self._ensure_relation_indexes()
         self._initialized = True
+
+    @staticmethod
+    def _metadata_list(metadata: dict[str, Any], key: str) -> list[str]:
+        value = metadata.get(key)
+        if isinstance(value, list):
+            return [str(item) for item in value if str(item).strip()]
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed if str(item).strip()]
+            return [text]
+        return []
+
+    @staticmethod
+    def _clean_security_indicators(metadata: dict[str, Any]) -> list[str]:
+        return CodeRetriever._metadata_list(metadata, "security_indicators")
+
+    @staticmethod
+    def _normalize_symbol(value: str) -> str:
+        normalized = re.sub(r"[^A-Za-z0-9_:.]", "", str(value).strip()).lower()
+        return normalized
+
+    @classmethod
+    def _symbol_variants(cls, value: str) -> set[str]:
+        normalized = cls._normalize_symbol(value)
+        if not normalized:
+            return set()
+        variants = {normalized}
+        for splitter in ("::", ".", "/"):
+            if splitter in normalized:
+                tail = normalized.split(splitter)[-1]
+                if tail:
+                    variants.add(tail)
+        return variants
+
+    @classmethod
+    def _import_variants(cls, value: str) -> set[str]:
+        normalized = cls._normalize_symbol(value.replace("-", "_"))
+        if not normalized:
+            return set()
+        variants = {normalized}
+        variants.update(cls._symbol_variants(normalized))
+        return variants
+
+    def _ensure_relation_indexes(self) -> None:
+        if self._relation_index_ready:
+            return
+        self._chunk_documents = {}
+        self._definition_index = {}
+        self._import_index = {}
+        self._name_index = {}
+        for document in self.lexical_documents:
+            chunk_id = str(document.chunk_id or "")
+            if not chunk_id:
+                continue
+            metadata = document.metadata or {}
+            self._chunk_documents[chunk_id] = document
+            names = self._metadata_list(metadata, "definitions")
+            names.extend(self._metadata_list(metadata, "name"))
+            for name in names:
+                for variant in self._symbol_variants(name):
+                    self._definition_index.setdefault(variant, set()).add(chunk_id)
+                    self._name_index.setdefault(variant, set()).add(chunk_id)
+            imports = self._metadata_list(metadata, "imports")
+            for item in imports:
+                for variant in self._import_variants(item):
+                    self._import_index.setdefault(variant, set()).add(chunk_id)
+        self._relation_index_ready = True
+
+    async def _ensure_vector_lexical_searcher(self) -> None:
+        if self.backend != "vector":
+            return
+        if self.lexical_searcher is not None:
+            self._ensure_relation_indexes()
+            return
+        collection = getattr(self.vector_store, "_collection", None)
+        if collection is None:
+            return
+        try:
+            data = await asyncio.to_thread(
+                collection.get,
+                include=["documents", "metadatas"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("构建混合检索词法索引失败: %s", exc)
+            return
+        ids = data.get("ids", []) or []
+        documents = data.get("documents", []) or []
+        metadatas = data.get("metadatas", []) or []
+        lexical_docs: list[LexicalDocument] = []
+        for chunk_id, content, metadata in zip(ids, documents, metadatas):
+            meta = metadata or {}
+            searchable = [
+                str(content or ""),
+                str(meta.get("name") or ""),
+                str(meta.get("signature") or ""),
+                str(meta.get("file_path") or ""),
+                " ".join(self._clean_security_indicators(meta)),
+            ]
+            tokens = Counter(tokenize("\n".join(searchable)))
+            lexical_docs.append(
+                LexicalDocument(
+                    chunk_id=str(chunk_id),
+                    content=str(content or ""),
+                    metadata=meta,
+                    tokens=tokens,
+                    length=max(1, sum(tokens.values())),
+                )
+            )
+        self.lexical_documents = lexical_docs
+        self.lexical_searcher = LexicalSearcher(lexical_docs) if lexical_docs else None
+        self._relation_index_ready = False
+        self._ensure_relation_indexes()
+
+    @staticmethod
+    def _build_result(
+        *,
+        chunk_id: str,
+        content: str,
+        metadata: dict[str, Any],
+        score: float,
+    ) -> RetrievalResult:
+        return RetrievalResult(
+            chunk_id=chunk_id,
+            content=content,
+            file_path=str(metadata.get("file_path", "")),
+            language=str(metadata.get("language", "text")),
+            chunk_type=str(metadata.get("chunk_type", "unknown")),
+            line_start=int(metadata.get("line_start", 0) or 0),
+            line_end=int(metadata.get("line_end", 0) or 0),
+            score=float(score),
+            name=metadata.get("name"),
+            parent_name=metadata.get("parent_name"),
+            signature=metadata.get("signature"),
+            security_indicators=CodeRetriever._clean_security_indicators(metadata),
+            metadata=metadata,
+        )
+
+    async def _retrieve_lexical_results(
+        self,
+        *,
+        query: str,
+        top_k: int,
+        filter_file_path: str | None,
+        filter_language: str | None,
+        filter_chunk_type: str | None,
+        min_score: float,
+    ) -> list[RetrievalResult]:
+        if self.lexical_searcher is None:
+            return []
+        raw_results = await asyncio.to_thread(
+            self.lexical_searcher.search,
+            query,
+            top_k=max(top_k * 2, top_k),
+            filter_file_path=filter_file_path,
+            filter_language=filter_language,
+            filter_chunk_type=filter_chunk_type,
+        )
+        results: list[RetrievalResult] = []
+        for item in raw_results:
+            metadata = item.get("metadata", {}) or {}
+            score = float(item.get("score", 0.0))
+            if score < min_score:
+                continue
+            results.append(
+                self._build_result(
+                    chunk_id=str(item.get("chunk_id", "")),
+                    content=str(item.get("content", "")),
+                    metadata=metadata,
+                    score=score,
+                )
+            )
+        results.sort(
+            key=lambda item: (item.score, len(item.security_indicators)),
+            reverse=True,
+        )
+        return results[:top_k]
+
+    async def _retrieve_vector_results(
+        self,
+        *,
+        query: str,
+        top_k: int,
+        filter_file_path: str | None,
+        filter_language: str | None,
+        filter_chunk_type: str | None,
+        min_score: float,
+    ) -> list[RetrievalResult]:
+        if self.embedding_service is None:
+            return []
+        query_embedding = await self.embedding_service.embed(query)
+        where: dict[str, Any] = {}
+        if filter_file_path:
+            where["file_path"] = filter_file_path
+        if filter_language:
+            where["language"] = filter_language
+        if filter_chunk_type:
+            where["chunk_type"] = filter_chunk_type
+        raw = await self.vector_store.query(
+            query_embedding=query_embedding,
+            n_results=max(top_k * 2, top_k),
+            where=where or None,
+        )
+        results: list[RetrievalResult] = []
+        for chunk_id, document, metadata, distance in zip(
+            raw["ids"],
+            raw["documents"],
+            raw["metadatas"],
+            raw["distances"],
+        ):
+            score = 1.0 - float(distance)
+            if score < min_score:
+                continue
+            meta = metadata or {}
+            results.append(
+                self._build_result(
+                    chunk_id=str(chunk_id),
+                    content=str(document or ""),
+                    metadata=meta,
+                    score=score,
+                )
+            )
+        results.sort(
+            key=lambda item: (item.score, len(item.security_indicators)),
+            reverse=True,
+        )
+        return results[:top_k]
+
+    @staticmethod
+    def _merge_key(result: RetrievalResult) -> str:
+        chunk_id = str(result.chunk_id or "")
+        if chunk_id:
+            return chunk_id
+        return f"{result.file_path}:{result.line_start}:{result.line_end}"
+
+    def _fuse_rrf(
+        self,
+        vector_results: list[RetrievalResult],
+        lexical_results: list[RetrievalResult],
+        *,
+        top_k: int,
+    ) -> list[RetrievalResult]:
+        merged: dict[str, dict[str, Any]] = {}
+        for rank, result in enumerate(vector_results, start=1):
+            key = self._merge_key(result)
+            entry = merged.setdefault(
+                key,
+                {
+                    "result": result,
+                    "vector_rank": None,
+                    "lexical_rank": None,
+                    "vector_score": 0.0,
+                    "lexical_score": 0.0,
+                },
+            )
+            entry["vector_rank"] = rank
+            entry["vector_score"] = max(entry["vector_score"], result.score)
+        for rank, result in enumerate(lexical_results, start=1):
+            key = self._merge_key(result)
+            entry = merged.setdefault(
+                key,
+                {
+                    "result": result,
+                    "vector_rank": None,
+                    "lexical_rank": None,
+                    "vector_score": 0.0,
+                    "lexical_score": 0.0,
+                },
+            )
+            if entry["result"].score < result.score:
+                entry["result"] = result
+            entry["lexical_rank"] = rank
+            entry["lexical_score"] = max(entry["lexical_score"], result.score)
+
+        fused: list[RetrievalResult] = []
+        for entry in merged.values():
+            vector_rank = entry["vector_rank"]
+            lexical_rank = entry["lexical_rank"]
+            rrf_score = 0.0
+            if vector_rank is not None:
+                rrf_score += 1.0 / (self.rrf_k + vector_rank)
+            if lexical_rank is not None:
+                rrf_score += 1.0 / (self.rrf_k + lexical_rank)
+            confidence = max(entry["vector_score"], entry["lexical_score"])
+            security_bonus = min(0.06, len(entry["result"].security_indicators) * 0.01)
+            combined_score = rrf_score + 0.1 * confidence + security_bonus
+            result = entry["result"]
+            fused.append(
+                RetrievalResult(
+                    chunk_id=result.chunk_id,
+                    content=result.content,
+                    file_path=result.file_path,
+                    language=result.language,
+                    chunk_type=result.chunk_type,
+                    line_start=result.line_start,
+                    line_end=result.line_end,
+                    score=combined_score,
+                    name=result.name,
+                    parent_name=result.parent_name,
+                    signature=result.signature,
+                    security_indicators=result.security_indicators,
+                    metadata=result.metadata,
+                )
+            )
+        fused.sort(
+            key=lambda item: (item.score, len(item.security_indicators)),
+            reverse=True,
+        )
+        return fused[:top_k]
+
+    def _expand_relationship_neighbors(
+        self,
+        results: list[RetrievalResult],
+        *,
+        top_k: int,
+        filter_file_path: str | None,
+        filter_language: str | None,
+    ) -> list[RetrievalResult]:
+        if not self.relationship_expansion_enabled or not results:
+            return results[:top_k]
+        self._ensure_relation_indexes()
+        if not self._chunk_documents:
+            return results[:top_k]
+        merged: dict[str, RetrievalResult] = {self._merge_key(item): item for item in results}
+        seeds = results[: self.relation_seed_top_n]
+        added = 0
+        for seed in seeds:
+            if added >= self.relation_max_neighbors:
+                break
+            metadata = seed.metadata or {}
+            call_terms = {
+                variant
+                for call in self._metadata_list(metadata, "calls")
+                for variant in self._symbol_variants(call)
+            }
+            import_terms = {
+                variant
+                for item in self._metadata_list(metadata, "imports")
+                for variant in self._import_variants(item)
+            }
+            candidate_ids: set[str] = set()
+            for term in list(call_terms)[:8]:
+                candidate_ids.update(self._definition_index.get(term, set()))
+                candidate_ids.update(self._name_index.get(term, set()))
+            for term in list(import_terms)[:6]:
+                candidate_ids.update(self._import_index.get(term, set()))
+            candidate_ids.discard(seed.chunk_id)
+            if not candidate_ids:
+                continue
+            for chunk_id in candidate_ids:
+                document = self._chunk_documents.get(chunk_id)
+                if document is None:
+                    continue
+                metadata = document.metadata or {}
+                if filter_file_path and str(metadata.get("file_path") or "") != filter_file_path:
+                    continue
+                if filter_language and str(metadata.get("language") or "") != filter_language:
+                    continue
+                result = self._build_result(
+                    chunk_id=chunk_id,
+                    content=document.content,
+                    metadata=metadata,
+                    score=max(0.05, seed.score * 0.72),
+                )
+                key = self._merge_key(result)
+                if key in merged:
+                    continue
+                merged[key] = result
+                added += 1
+                if added >= self.relation_max_neighbors:
+                    break
+        expanded = list(merged.values())
+        expanded.sort(
+            key=lambda item: (item.score, len(item.security_indicators)),
+            reverse=True,
+        )
+        return expanded[:top_k]
 
     async def evaluate_rag_health(
         self,
@@ -603,106 +1003,63 @@ class CodeRetriever:
     ) -> list[RetrievalResult]:
         await self.initialize()
         if self.backend == "lexical":
-            if self.lexical_searcher is None:
-                return []
-            raw_results = self.lexical_searcher.search(
+            lexical_results = await self._retrieve_lexical_results(
                 query=query,
                 top_k=max(top_k * 2, top_k),
                 filter_file_path=filter_file_path,
                 filter_language=filter_language,
                 filter_chunk_type=filter_chunk_type,
+                min_score=min_score,
             )
-            results: list[RetrievalResult] = []
-            for item in raw_results:
-                metadata = item.get("metadata", {})
-                score = float(item.get("score", 0.0))
-                if score < min_score:
-                    continue
-                security_indicators = metadata.get("security_indicators", [])
-                if isinstance(security_indicators, str):
-                    try:
-                        security_indicators = json.loads(security_indicators)
-                    except json.JSONDecodeError:
-                        security_indicators = []
-                results.append(
-                    RetrievalResult(
-                        chunk_id=str(item.get("chunk_id", "")),
-                        content=str(item.get("content", "")),
-                        file_path=metadata.get("file_path", ""),
-                        language=metadata.get("language", "text"),
-                        chunk_type=metadata.get("chunk_type", "unknown"),
-                        line_start=int(metadata.get("line_start", 0) or 0),
-                        line_end=int(metadata.get("line_end", 0) or 0),
-                        score=score,
-                        name=metadata.get("name"),
-                        parent_name=metadata.get("parent_name"),
-                        signature=metadata.get("signature"),
-                        security_indicators=(
-                            list(security_indicators) if isinstance(security_indicators, list) else []
-                        ),
-                        metadata=metadata,
-                    )
-                )
-            results.sort(
-                key=lambda item: (item.score, len(item.security_indicators)),
-                reverse=True,
+            return self._expand_relationship_neighbors(
+                lexical_results,
+                top_k=top_k,
+                filter_file_path=filter_file_path,
+                filter_language=filter_language,
             )
-            return results[:top_k]
         if self.embedding_service is None:
             return []
-        query_embedding = await self.embedding_service.embed(query)
-        where: dict[str, Any] = {}
-        if filter_file_path:
-            where["file_path"] = filter_file_path
-        if filter_language:
-            where["language"] = filter_language
-        if filter_chunk_type:
-            where["chunk_type"] = filter_chunk_type
-        raw = await self.vector_store.query(
-            query_embedding=query_embedding,
-            n_results=max(top_k * 2, top_k),
-            where=where or None,
-        )
-
-        results: list[RetrievalResult] = []
-        for chunk_id, document, metadata, distance in zip(
-            raw["ids"],
-            raw["documents"],
-            raw["metadatas"],
-            raw["distances"],
-        ):
-            score = 1.0 - float(distance)
-            if score < min_score:
-                continue
-            security_indicators = metadata.get("security_indicators", [])
-            if isinstance(security_indicators, str):
-                try:
-                    security_indicators = json.loads(security_indicators)
-                except json.JSONDecodeError:
-                    security_indicators = []
-            results.append(
-                RetrievalResult(
-                    chunk_id=chunk_id,
-                    content=document,
-                    file_path=metadata.get("file_path", ""),
-                    language=metadata.get("language", "text"),
-                    chunk_type=metadata.get("chunk_type", "unknown"),
-                    line_start=int(metadata.get("line_start", 0) or 0),
-                    line_end=int(metadata.get("line_end", 0) or 0),
-                    score=score,
-                    name=metadata.get("name"),
-                    parent_name=metadata.get("parent_name"),
-                    signature=metadata.get("signature"),
-                    security_indicators=list(security_indicators) if isinstance(security_indicators, list) else [],
-                    metadata=metadata,
-                )
+        candidate_top_k = max(top_k * 3, top_k)
+        if self.hybrid_retrieval_enabled:
+            await self._ensure_vector_lexical_searcher()
+            vector_task = self._retrieve_vector_results(
+                query=query,
+                top_k=candidate_top_k,
+                filter_file_path=filter_file_path,
+                filter_language=filter_language,
+                filter_chunk_type=filter_chunk_type,
+                min_score=min_score,
             )
-
-        results.sort(
-            key=lambda item: (item.score, len(item.security_indicators)),
-            reverse=True,
+            lexical_task = self._retrieve_lexical_results(
+                query=query,
+                top_k=candidate_top_k,
+                filter_file_path=filter_file_path,
+                filter_language=filter_language,
+                filter_chunk_type=filter_chunk_type,
+                min_score=min_score,
+            )
+            vector_results, lexical_results = await asyncio.gather(vector_task, lexical_task)
+            fused = self._fuse_rrf(vector_results, lexical_results, top_k=candidate_top_k)
+            return self._expand_relationship_neighbors(
+                fused,
+                top_k=top_k,
+                filter_file_path=filter_file_path,
+                filter_language=filter_language,
+            )
+        vector_results = await self._retrieve_vector_results(
+            query=query,
+            top_k=candidate_top_k,
+            filter_file_path=filter_file_path,
+            filter_language=filter_language,
+            filter_chunk_type=filter_chunk_type,
+            min_score=min_score,
         )
-        return results[:top_k]
+        return self._expand_relationship_neighbors(
+            vector_results,
+            top_k=top_k,
+            filter_file_path=filter_file_path,
+            filter_language=filter_language,
+        )
 
     async def retrieve_security_related(
         self,

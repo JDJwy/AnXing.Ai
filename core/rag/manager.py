@@ -142,6 +142,11 @@ async def build_scan_rag(
         base_url=primary_base_url,
         dimension=dimension,
     )
+    hybrid_retrieval_enabled = _resolve_rag_parallel_retrieval_enabled()
+    relationship_expansion_enabled = _resolve_rag_relationship_expansion_enabled()
+    rrf_k = _resolve_rag_rrf_k()
+    relation_seed_top_n = _resolve_rag_relation_seed_top_n()
+    relation_max_neighbors = _resolve_rag_relation_max_neighbors()
 
     if normalized_build_mode != "force":
         cooldown_summary = _build_cooldown_summary_if_active(
@@ -152,6 +157,15 @@ async def build_scan_rag(
             embedding_service=embedding_service,
         )
         if cooldown_summary is not None:
+            _apply_retrieval_strategy_summary(
+                cooldown_summary,
+                rag_backend=cooldown_summary.get("rag_backend", "vector"),
+                hybrid_retrieval_enabled=hybrid_retrieval_enabled,
+                relationship_expansion_enabled=relationship_expansion_enabled,
+                rrf_k=rrf_k,
+                relation_seed_top_n=relation_seed_top_n,
+                relation_max_neighbors=relation_max_neighbors,
+            )
             with _LOCK:
                 _SCAN_CONTEXTS.pop(scan_id, None)
             return cooldown_summary
@@ -178,6 +192,11 @@ async def build_scan_rag(
                 vector_store=indexer.vector_store,
                 persist_directory=persist_directory,
                 api_key=_resolve_embedding_api_key(),
+                hybrid_retrieval_enabled=hybrid_retrieval_enabled,
+                relationship_expansion_enabled=relationship_expansion_enabled,
+                rrf_k=rrf_k,
+                relation_seed_top_n=relation_seed_top_n,
+                relation_max_neighbors=relation_max_neighbors,
             )
             rag_health = await retriever.evaluate_rag_health(include_smoke=False)
             summary = _build_summary(
@@ -189,6 +208,15 @@ async def build_scan_rag(
                 mappings=mappings,
                 embedding_service=embedding_service,
                 rag_health=rag_health,
+            )
+            _apply_retrieval_strategy_summary(
+                summary,
+                rag_backend=summary.get("rag_backend", "vector"),
+                hybrid_retrieval_enabled=hybrid_retrieval_enabled,
+                relationship_expansion_enabled=relationship_expansion_enabled,
+                rrf_k=rrf_k,
+                relation_seed_top_n=relation_seed_top_n,
+                relation_max_neighbors=relation_max_neighbors,
             )
             logger.info(
                 "RAG 构建完成: project_key=%s collection_name=%s reuse_hit=%s source_identities=%s indexed_files=%s indexed_chunks=%s",
@@ -232,6 +260,11 @@ async def build_scan_rag(
                     api_key=None,
                     backend="lexical",
                     lexical_documents=lexical_documents,
+                    hybrid_retrieval_enabled=False,
+                    relationship_expansion_enabled=relationship_expansion_enabled,
+                    rrf_k=rrf_k,
+                    relation_seed_top_n=relation_seed_top_n,
+                    relation_max_neighbors=relation_max_neighbors,
                 )
                 rag_health = await retriever.evaluate_rag_health(include_smoke=False)
                 summary = _build_summary(
@@ -250,6 +283,15 @@ async def build_scan_rag(
                     mappings=mappings,
                     embedding_service=embedding_service,
                     rag_health=rag_health,
+                )
+                _apply_retrieval_strategy_summary(
+                    summary,
+                    rag_backend="lexical",
+                    hybrid_retrieval_enabled=False,
+                    relationship_expansion_enabled=relationship_expansion_enabled,
+                    rrf_k=rrf_k,
+                    relation_seed_top_n=relation_seed_top_n,
+                    relation_max_neighbors=relation_max_neighbors,
                 )
                 summary["rag_backend"] = "lexical"
                 summary["rag_disabled_reason"] = None
@@ -308,6 +350,15 @@ async def build_scan_rag(
                     "rag_circuit_failures": state.consecutive_failures,
                     "rag_circuit_cooldown_until": state.cooldown_until or None,
                 },
+            )
+            _apply_retrieval_strategy_summary(
+                summary,
+                rag_backend=summary.get("rag_backend", "vector"),
+                hybrid_retrieval_enabled=hybrid_retrieval_enabled,
+                relationship_expansion_enabled=relationship_expansion_enabled,
+                rrf_k=rrf_k,
+                relation_seed_top_n=relation_seed_top_n,
+                relation_max_neighbors=relation_max_neighbors,
             )
             with _LOCK:
                 _SCAN_CONTEXTS.pop(scan_id, None)
@@ -402,6 +453,34 @@ def _build_summary(
         "rag_build_outcome": _derive_rag_build_outcome(rag_backend=rag_backend, rag_status=rag_status),
         "reuse_hit": progress.reused_existing_index,
     }
+
+
+def _apply_retrieval_strategy_summary(
+    summary: dict[str, Any],
+    *,
+    rag_backend: str,
+    hybrid_retrieval_enabled: bool,
+    relationship_expansion_enabled: bool,
+    rrf_k: int,
+    relation_seed_top_n: int,
+    relation_max_neighbors: int,
+) -> None:
+    backend = (rag_backend or "vector").strip().lower()
+    parallel_enabled = backend == "vector" and hybrid_retrieval_enabled
+    if backend == "lexical":
+        strategy = "lexical_bm25"
+    elif parallel_enabled:
+        strategy = "hybrid_rrf"
+    else:
+        strategy = "vector_only"
+    summary["rag_retrieval_strategy"] = strategy
+    summary["rag_parallel_retrieval_enabled"] = parallel_enabled
+    summary["rag_relationship_expansion_enabled"] = relationship_expansion_enabled
+    summary["rag_rrf_k"] = rrf_k if parallel_enabled else None
+    summary["rag_relation_seed_top_n"] = relation_seed_top_n if relationship_expansion_enabled else None
+    summary["rag_relation_max_neighbors"] = (
+        relation_max_neighbors if relationship_expansion_enabled else None
+    )
 
 
 def _build_disabled_summary(
@@ -720,6 +799,66 @@ def _resolve_rag_hybrid_fallback_enabled() -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     return True
+
+
+def _resolve_rag_parallel_retrieval_enabled() -> bool:
+    value = Config.get("rag_parallel_retrieval_enabled")
+    if value is None:
+        return True
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
+def _resolve_rag_relationship_expansion_enabled() -> bool:
+    value = Config.get("rag_relationship_expansion_enabled")
+    if value is None:
+        return True
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return True
+
+
+def _resolve_rag_rrf_k() -> int:
+    value = Config.get("rag_rrf_k")
+    if value is None or value == "":
+        return 60
+    try:
+        parsed = int(value)
+    except ValueError:
+        logger.warning("RAG_RRF_K 配置无效: %s", value)
+        return 60
+    return max(1, parsed)
+
+
+def _resolve_rag_relation_seed_top_n() -> int:
+    value = Config.get("rag_relation_seed_top_n")
+    if value is None or value == "":
+        return 4
+    try:
+        parsed = int(value)
+    except ValueError:
+        logger.warning("RAG_RELATION_SEED_TOP_N 配置无效: %s", value)
+        return 4
+    return max(1, parsed)
+
+
+def _resolve_rag_relation_max_neighbors() -> int:
+    value = Config.get("rag_relation_max_neighbors")
+    if value is None or value == "":
+        return 16
+    try:
+        parsed = int(value)
+    except ValueError:
+        logger.warning("RAG_RELATION_MAX_NEIGHBORS 配置无效: %s", value)
+        return 16
+    return max(1, parsed)
 
 
 def _clear_scan_context(scan_id: str) -> None:

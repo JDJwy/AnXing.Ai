@@ -63,6 +63,11 @@ class Config:
     rag_build_cooldown_seconds = "300"
     rag_circuit_breaker_threshold = "3"
     rag_hybrid_fallback_enabled = "true"
+    rag_parallel_retrieval_enabled = "true"
+    rag_relationship_expansion_enabled = "true"
+    rag_rrf_k = "60"
+    rag_relation_seed_top_n = "4"
+    rag_relation_max_neighbors = "16"
 
     # Runtime Configuration
     specter_image = "specter-sandbox-ubuntu:latest"
