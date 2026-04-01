@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 UTC = timezone.utc
 from typing import Any, Literal
 
+from app.agents.rag_capability import filter_rag_related_skills, resolve_scan_rag_capability
 from app.agents.skill_policy import ROOT_AGENT_SKILL
 from core.capability_hub.capability_registry import register_tool
 
@@ -197,10 +198,16 @@ def create_agent(
 ) -> dict[str, Any]:
     try:
         parent_id = agent_state.agent_id
+        rag_gate = resolve_scan_rag_capability()
+        rag_available = bool(rag_gate.get("rag_available"))
 
         skill_list = []
         if skills:
             skill_list = [s.strip() for s in skills.split(",") if s.strip()]
+        skill_list, removed_rag_skills = filter_rag_related_skills(
+            skill_list,
+            rag_available=rag_available,
+        )
 
         if len(skill_list) > 5:
             return {
@@ -253,6 +260,9 @@ def create_agent(
             parent_id=parent_id,
             max_iterations=max_iterations,
         )
+        state.update_context("rag_available", rag_available)
+        state.update_context("rag_health_status", rag_gate.get("rag_health_status"))
+        state.update_context("rag_disabled_reason", rag_gate.get("rag_disabled_reason"))
 
         timeout = None
         scan_mode = "deep"
@@ -293,10 +303,22 @@ def create_agent(
     except Exception as e:  # noqa: BLE001
         return {"success": False, "error": f"Failed to create agent: {e}", "agent_id": None}
     else:
+        message = f"Agent '{name}' created and started asynchronously"
+        if removed_rag_skills:
+            message = (
+                f"{message}; 因 RAG 不可用已移除技能 {removed_rag_skills} "
+                f"(status={rag_gate.get('rag_health_status')})"
+            )
         return {
             "success": True,
             "agent_id": state.agent_id,
-            "message": f"Agent '{name}' created and started asynchronously",
+            "message": message,
+            "rag_gate": {
+                "rag_available": rag_available,
+                "rag_health_status": rag_gate.get("rag_health_status"),
+                "rag_disabled_reason": rag_gate.get("rag_disabled_reason"),
+                "removed_skills": removed_rag_skills,
+            },
             "agent_info": {
                 "id": state.agent_id,
                 "name": name,
