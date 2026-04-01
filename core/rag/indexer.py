@@ -889,6 +889,44 @@ class CodeIndexer:
             )
         return ""
 
+    @staticmethod
+    def _normalize_graph_values(values: list[str] | tuple[str, ...] | None, *, limit: int = 48) -> list[str]:
+        if not values:
+            return []
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for item in values:
+            text = str(item).strip()
+            if not text:
+                continue
+            key = text.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(text[:200])
+            if len(normalized) >= limit:
+                break
+        return normalized
+
+    def _build_graph_metadata(self, chunk: CodeChunk) -> dict[str, Any]:
+        defines = self._normalize_graph_values(chunk.defines or chunk.definitions, limit=32)
+        calls = self._normalize_graph_values(chunk.calls, limit=48)
+        imports = self._normalize_graph_values(chunk.imports, limit=40)
+        route_hints = self._normalize_graph_values(chunk.route_hints, limit=20)
+        sink_hints = self._normalize_graph_values(chunk.sink_hints, limit=20)
+        source_hints = self._normalize_graph_values(chunk.source_hints, limit=20)
+        graph_node_id = str(chunk.graph_node_id or "").strip() or chunk.id
+        return {
+            "graph_relations_version": "1",
+            "graph_node_id": graph_node_id,
+            "graph_defines": defines,
+            "graph_calls": calls,
+            "graph_imports": imports,
+            "graph_route_hints": route_hints,
+            "graph_sink_hints": sink_hints,
+            "graph_source_hints": source_hints,
+        }
+
     def _build_embedding_entries(self, chunks: list[CodeChunk]) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         for chunk in chunks:
@@ -904,6 +942,7 @@ class CodeIndexer:
                 if not text:
                     continue
                 metadata = chunk.to_dict()
+                metadata.update(self._build_graph_metadata(chunk))
                 metadata["retrieval_channel"] = channel
                 metadata["source_chunk_id"] = chunk.id
                 entry_id = chunk.id if channel == "code" else f"{chunk.id}::{channel}"
