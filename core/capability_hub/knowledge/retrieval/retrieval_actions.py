@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from core.rag import ensure_scan_rag_health, get_rag_summary, get_retriever_for_scan
@@ -16,6 +17,35 @@ def _current_scan_id() -> str | None:
 
 def _format_results(results: list[dict[str, Any]], title: str) -> dict[str, Any]:
     return {"message": title, "results": results, "count": len(results)}
+
+
+def _intent_from_text(query: str | None) -> str:
+    text = (query or "").lower()
+    if not text:
+        return "general"
+    keywords = {
+        "sqli": {"sql", "injection", "query", "database"},
+        "ssrf": {"ssrf", "url", "fetch", "request", "http"},
+        "auth": {"auth", "authorize", "permission", "jwt", "token"},
+        "file_upload": {"upload", "multipart", "file", "path traversal"},
+        "deserialization": {"deserialize", "pickle", "yaml", "objectinputstream"},
+    }
+    for intent, tokens in keywords.items():
+        if any(token in text for token in tokens):
+            return intent
+    return "general"
+
+
+def _collect_diagnostics(
+    retriever: Any,
+    results: Iterable[Any],
+) -> dict[str, Any]:
+    if hasattr(retriever, "summarize_results"):
+        try:
+            return retriever.summarize_results(list(results))
+        except Exception:  # noqa: BLE001
+            return {"graph_expansion_used": False, "evidence_paths": []}
+    return {"graph_expansion_used": False, "evidence_paths": []}
 
 
 async def _get_retriever_or_error() -> tuple[Any | None, dict[str, Any] | None, dict[str, Any] | None]:
@@ -141,6 +171,10 @@ async def rag_query(
         [result.to_dict() for result in results],
         "Semantic code search completed.",
     )
+    diagnostics = _collect_diagnostics(retriever, results)
+    payload["graph_expansion_used"] = diagnostics.get("graph_expansion_used", False)
+    payload["evidence_paths"] = diagnostics.get("evidence_paths", [])
+    payload["intent"] = _intent_from_text(query)
     if (summary or {}).get("rag_health_status") == "degraded":
         payload["warning"] = (
             "RAG health is degraded. Cross-check with read_file/grep and stop using RAG "
@@ -166,6 +200,10 @@ async def security_search(
         [result.to_dict() for result in results],
         f"Security-focused code search completed for {vulnerability_type}.",
     )
+    diagnostics = _collect_diagnostics(retriever, results)
+    payload["graph_expansion_used"] = diagnostics.get("graph_expansion_used", False)
+    payload["evidence_paths"] = diagnostics.get("evidence_paths", [])
+    payload["intent"] = _intent_from_text(vulnerability_type)
     if (summary or {}).get("rag_health_status") == "degraded":
         payload["warning"] = "RAG degraded: verify key findings via direct file reads."
     return payload
@@ -194,6 +232,11 @@ async def function_context(
         "callers": [item.to_dict() for item in context["callers"]],
         "callees": [item.to_dict() for item in context["callees"]],
     }
+    combined = context["definition"] + context["callers"] + context["callees"]
+    diagnostics = _collect_diagnostics(retriever, combined)
+    payload["graph_expansion_used"] = diagnostics.get("graph_expansion_used", False)
+    payload["evidence_paths"] = diagnostics.get("evidence_paths", [])
+    payload["intent"] = "function_context"
     if (summary or {}).get("rag_health_status") == "degraded":
         payload["warning"] = "RAG degraded: validate function links with direct code inspection."
     return payload
@@ -213,6 +256,10 @@ async def route_to_handler_search(
         [result.to_dict() for result in results],
         f"Route-to-handler search completed for {route_hint}.",
     )
+    diagnostics = _collect_diagnostics(retriever, results)
+    payload["graph_expansion_used"] = diagnostics.get("graph_expansion_used", False)
+    payload["evidence_paths"] = diagnostics.get("evidence_paths", [])
+    payload["intent"] = "route"
     if (summary or {}).get("rag_health_status") == "degraded":
         payload["warning"] = "RAG degraded: confirm routes with direct grep/read_file."
     return payload
@@ -232,6 +279,10 @@ async def sink_reachability_search(
         [result.to_dict() for result in results],
         f"Sink reachability search completed for {sink_hint}.",
     )
+    diagnostics = _collect_diagnostics(retriever, results)
+    payload["graph_expansion_used"] = diagnostics.get("graph_expansion_used", False)
+    payload["evidence_paths"] = diagnostics.get("evidence_paths", [])
+    payload["intent"] = _intent_from_text(sink_hint)
     if (summary or {}).get("rag_health_status") == "degraded":
         payload["warning"] = "RAG degraded: re-check source-to-sink paths manually."
     return payload

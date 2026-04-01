@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import statistics
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ class EvalMetrics:
     mrr: float
     chain_recall: float
     security_fp_rate: float
+    p95_latency_ms: float
     total_cases: int
     chain_cases: int
     security_cases: int
@@ -42,6 +44,7 @@ class EvalMetrics:
             "mrr": round(self.mrr, 4),
             "chain_recall": round(self.chain_recall, 4),
             "security_fp_rate": round(self.security_fp_rate, 4),
+            "p95_latency_ms": round(self.p95_latency_ms, 2),
             "total_cases": self.total_cases,
             "chain_cases": self.chain_cases,
             "security_cases": self.security_cases,
@@ -92,6 +95,32 @@ def _build_eval_cases(
     chain_cases = _build_chain_cases(metadatas, max_cases=max_chain_cases)
     merged = cases + security_cases + chain_cases
     return merged[: max_cases + len(security_cases) + len(chain_cases)]
+
+
+def _load_cases_from_file(cases_file: str) -> list[EvalCase]:
+    raw = json.loads(Path(cases_file).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("cases_file 必须是数组 JSON。")
+    cases: list[EvalCase] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        query = str(item.get("query") or "").strip()
+        if not query:
+            continue
+        expected_raw = item.get("expected_paths")
+        expected_paths: set[str] = set()
+        if isinstance(expected_raw, list):
+            expected_paths = {str(path).strip() for path in expected_raw if str(path).strip()}
+        elif isinstance(expected_raw, str) and expected_raw.strip():
+            expected_paths = {expected_raw.strip()}
+        if not expected_paths:
+            continue
+        case_type = str(item.get("case_type") or "custom").strip() or "custom"
+        cases.append(EvalCase(query=query, expected_paths=expected_paths, case_type=case_type))
+    if not cases:
+        raise ValueError("cases_file 中没有可用样本。")
+    return cases
 
 
 def _build_security_cases(metadatas: list[dict[str, Any]]) -> list[EvalCase]:
@@ -183,9 +212,12 @@ async def _evaluate(retriever: CodeRetriever, cases: list[EvalCase], *, top_k: i
     mrr_values: list[float] = []
     chain_values: list[int] = []
     security_fp_values: list[float] = []
+    latencies_ms: list[float] = []
 
     for case in cases:
+        start = time.perf_counter()
         results = await retriever.retrieve(query=case.query, top_k=top_k)
+        latencies_ms.append((time.perf_counter() - start) * 1000.0)
         ranked_paths = [item.file_path for item in results]
         hit1_values.append(1 if _rank_hit(case.expected_paths, ranked_paths, 1) else 0)
         hit3_values.append(1 if _rank_hit(case.expected_paths, ranked_paths, 3) else 0)
@@ -205,6 +237,13 @@ async def _evaluate(retriever: CodeRetriever, cases: list[EvalCase], *, top_k: i
                 precision = true_positive / max(1, len(ranked_paths))
                 security_fp_values.append(1.0 - precision)
 
+    sorted_latencies = sorted(latencies_ms)
+    if sorted_latencies:
+        index = min(len(sorted_latencies) - 1, int(len(sorted_latencies) * 0.95))
+        p95_latency_ms = sorted_latencies[index]
+    else:
+        p95_latency_ms = 0.0
+
     return EvalMetrics(
         hit1=statistics.mean(hit1_values) if hit1_values else 0.0,
         hit3=statistics.mean(hit3_values) if hit3_values else 0.0,
@@ -212,6 +251,7 @@ async def _evaluate(retriever: CodeRetriever, cases: list[EvalCase], *, top_k: i
         mrr=statistics.mean(mrr_values) if mrr_values else 0.0,
         chain_recall=statistics.mean(chain_values) if chain_values else 0.0,
         security_fp_rate=statistics.mean(security_fp_values) if security_fp_values else 0.0,
+        p95_latency_ms=p95_latency_ms,
         total_cases=len(cases),
         chain_cases=len(chain_values),
         security_cases=len(security_fp_values),
@@ -248,11 +288,14 @@ async def run_eval(args: argparse.Namespace) -> dict[str, Any]:
     if not metadatas:
         raise RuntimeError("索引中没有元数据，无法构建评测集。")
 
-    cases = _build_eval_cases(
-        metadatas,
-        max_cases=args.max_cases,
-        max_chain_cases=args.max_chain_cases,
-    )
+    if args.cases_file:
+        cases = _load_cases_from_file(args.cases_file)
+    else:
+        cases = _build_eval_cases(
+            metadatas,
+            max_cases=args.max_cases,
+            max_chain_cases=args.max_chain_cases,
+        )
     if not cases:
         raise RuntimeError("未能构造评测样本，请先完成索引构建。")
 
@@ -304,12 +347,32 @@ async def run_eval(args: argparse.Namespace) -> dict[str, Any]:
                 baseline_metrics.security_fp_rate,
                 improved_metrics.security_fp_rate,
             ),
+            "p95_latency_ms": _format_improvement(
+                baseline_metrics.p95_latency_ms,
+                improved_metrics.p95_latency_ms,
+            ),
         },
         "config": {
             "top_k": args.top_k,
             "rrf_k": args.rrf_k,
             "relation_seed_top_n": args.relation_seed_top_n,
             "relation_max_neighbors": args.relation_max_neighbors,
+            "cases_file": args.cases_file,
+        },
+        "threshold_check": {
+            "hit3_gte_20pct": (improved_metrics.hit3 - baseline_metrics.hit3) >= 0.2,
+            "chain_recall_gte_25pct": (improved_metrics.chain_recall - baseline_metrics.chain_recall) >= 0.25,
+            "security_fp_drop_gte_15pct": (
+                baseline_metrics.security_fp_rate - improved_metrics.security_fp_rate
+            ) >= 0.15,
+            "p95_latency_growth_lte_30pct": (
+                baseline_metrics.p95_latency_ms == 0.0
+                or (
+                    (improved_metrics.p95_latency_ms - baseline_metrics.p95_latency_ms)
+                    / baseline_metrics.p95_latency_ms
+                )
+                <= 0.30
+            ),
         },
     }
     return report
@@ -329,6 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rrf-k", type=int, default=60)
     parser.add_argument("--relation-seed-top-n", type=int, default=4)
     parser.add_argument("--relation-max-neighbors", type=int, default=16)
+    parser.add_argument("--cases-file", default=None, help="固定评测集 JSON 文件路径")
     parser.add_argument("--output-json", default=None, help="输出 JSON 文件路径")
     return parser
 

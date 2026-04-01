@@ -48,7 +48,12 @@ class CodeChunk:
     calls: list[str] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
     definitions: list[str] = field(default_factory=list)
+    defines: list[str] = field(default_factory=list)
     security_indicators: list[str] = field(default_factory=list)
+    graph_node_id: str | None = None
+    route_hints: list[str] = field(default_factory=list)
+    sink_hints: list[str] = field(default_factory=list)
+    source_hints: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     estimated_tokens: int = 0
 
@@ -63,6 +68,14 @@ class CodeChunk:
             self.estimated_tokens = max(1, len(self.content) // 4)
         if not self.signature:
             self.signature = _first_meaningful_line(self.content)
+        if not self.graph_node_id:
+            self.graph_node_id = _build_graph_node_id(
+                file_path=self.file_path,
+                chunk_type=self.chunk_type.value,
+                name=self.name,
+                line_start=self.line_start,
+                line_end=self.line_end,
+            )
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
@@ -81,7 +94,12 @@ class CodeChunk:
             "calls": self.calls,
             "dependencies": self.dependencies,
             "definitions": self.definitions,
+            "defines": self.defines,
             "security_indicators": self.security_indicators,
+            "graph_node_id": self.graph_node_id,
+            "route_hints": self.route_hints,
+            "sink_hints": self.sink_hints,
+            "source_hints": self.source_hints,
             "estimated_tokens": self.estimated_tokens,
         }
         for key, value in self.metadata.items():
@@ -105,6 +123,12 @@ class CodeChunk:
             parts.append(f"Calls: {', '.join(self.calls[:12])}")
         if self.security_indicators:
             parts.append(f"Security: {', '.join(self.security_indicators[:12])}")
+        if self.route_hints:
+            parts.append(f"Routes: {', '.join(self.route_hints[:8])}")
+        if self.source_hints:
+            parts.append(f"Sources: {', '.join(self.source_hints[:8])}")
+        if self.sink_hints:
+            parts.append(f"Sinks: {', '.join(self.sink_hints[:8])}")
         parts.append(f"Code:\n{self.content}")
         return "\n".join(parts)
 
@@ -115,6 +139,20 @@ def _first_meaningful_line(content: str) -> str | None:
         if line:
             return line[:300]
     return None
+
+
+def _build_graph_node_id(
+    *,
+    file_path: str,
+    chunk_type: str,
+    name: str | None,
+    line_start: int,
+    line_end: int,
+) -> str:
+    symbol = (name or "<anonymous>").strip() or "<anonymous>"
+    seed = f"{file_path}|{chunk_type}|{symbol}|{line_start}|{line_end}"
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+    return f"node_{digest}"
 
 
 class TreeSitterParser:
@@ -539,6 +577,92 @@ class CodeSplitter:
         ],
     }
 
+    ROUTE_PATTERNS: dict[str, list[str]] = {
+        "python": [
+            r"@\w+\.route\(\s*[\"']([^\"']+)[\"']",
+            r"@(get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+            r"APIRouter\(\).*?\.(get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "javascript": [
+            r"\b(?:app|router)\.(get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+            r"\brouter\.use\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "typescript": [
+            r"\b(?:app|router)\.(get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+            r"\brouter\.use\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "tsx": [
+            r"\b(?:app|router)\.(get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+            r"\brouter\.use\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "java": [
+            r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\(\s*[\"']([^\"']+)[\"']",
+            r"@Path\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "php": [
+            r"Route::(?:get|post|put|delete|patch)\(\s*[\"']([^\"']+)[\"']",
+        ],
+        "csharp": [
+            r"\[(?:Route|HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch)\(\s*[\"']([^\"']+)[\"']",
+        ],
+    }
+
+    SOURCE_PATTERNS: dict[str, list[tuple[str, str]]] = {
+        "python": [
+            (r"\brequest\.(args|form|json|files)\b", "http_input"),
+            (r"\bos\.environ\b|\bgetenv\s*\(", "env_input"),
+            (r"\binput\s*\(", "stdin_input"),
+        ],
+        "javascript": [
+            (r"\b(req|request)\.(query|body|params|headers)\b", "http_input"),
+            (r"\bprocess\.env\b", "env_input"),
+            (r"\bwindow\.location\b", "location_input"),
+        ],
+        "typescript": [
+            (r"\b(req|request)\.(query|body|params|headers)\b", "http_input"),
+            (r"\bprocess\.env\b", "env_input"),
+        ],
+        "java": [
+            (r"\b(HttpServletRequest|request)\b", "http_input"),
+            (r"\bSystem\.getenv\s*\(", "env_input"),
+        ],
+        "go": [
+            (r"\br\.(URL|Form|PostForm|Header)\b", "http_input"),
+            (r"\bos\.Getenv\s*\(", "env_input"),
+        ],
+    }
+
+    SINK_PATTERNS: dict[str, list[tuple[str, str]]] = {
+        "python": [
+            (r"\bcursor\.execute\s*\(", "sql_sink"),
+            (r"\bsubprocess\.", "command_sink"),
+            (r"\bos\.system\s*\(", "command_sink"),
+            (r"\brequests?\.(get|post|put|delete|request)\s*\(", "http_sink"),
+            (r"\bopen\s*\(", "file_sink"),
+        ],
+        "javascript": [
+            (r"\b(eval|Function)\s*\(", "code_exec_sink"),
+            (r"\bchild_process\.", "command_sink"),
+            (r"\bfetch\s*\(", "http_sink"),
+            (r"\b(res|response)\.send\s*\(", "response_sink"),
+        ],
+        "typescript": [
+            (r"\b(eval|Function)\s*\(", "code_exec_sink"),
+            (r"\bchild_process\.", "command_sink"),
+            (r"\bfetch\s*\(", "http_sink"),
+        ],
+        "java": [
+            (r"Runtime\.getRuntime\(\)\.exec", "command_sink"),
+            (r"\.execute(Query|Update)\s*\(", "sql_sink"),
+            (r"HttpClient", "http_sink"),
+        ],
+        "go": [
+            (r"exec\.Command\s*\(", "command_sink"),
+            (r"\.(Query|Exec)\s*\(", "sql_sink"),
+            (r"http\.(Get|Post|Do)\s*\(", "http_sink"),
+        ],
+    }
+
     def __init__(
         self,
         max_chunk_size: int = 1500,
@@ -790,9 +914,20 @@ class CodeSplitter:
             chunk.imports = self._filter_relevant_imports(imports, chunk.content)
             chunk.calls = self._extract_function_calls(chunk.content, language)
             chunk.definitions = self._extract_definitions(chunk.content, language)
+            chunk.defines = list(chunk.definitions)
             chunk.dependencies = [
                 dep for dep in chunk.imports if dep not in chunk.dependencies
             ][:20]
+            chunk.graph_node_id = _build_graph_node_id(
+                file_path=chunk.file_path,
+                chunk_type=chunk.chunk_type.value,
+                name=chunk.name,
+                line_start=chunk.line_start,
+                line_end=chunk.line_end,
+            )
+            chunk.route_hints = self._extract_route_hints(chunk.content, language)
+            chunk.sink_hints = self._extract_sink_hints(chunk.content, language)
+            chunk.source_hints = self._extract_source_hints(chunk.content, language)
 
     def _extract_leading_comment(self, lines: list[str], start_line: int) -> str | None:
         collected: list[str] = []
@@ -890,6 +1025,47 @@ class CodeSplitter:
             if match not in calls:
                 calls.append(match)
         return calls[:32]
+
+    def _extract_route_hints(self, content: str, language: str) -> list[str]:
+        hints: list[str] = []
+        for pattern in self.ROUTE_PATTERNS.get(language, []):
+            try:
+                for matched in re.findall(pattern, content, re.MULTILINE | re.DOTALL):
+                    if isinstance(matched, tuple):
+                        # 兼容正则里含 method/path 的多捕获组，优先使用路径片段。
+                        value = next((item for item in reversed(matched) if str(item).strip()), "")
+                    else:
+                        value = matched
+                    text = str(value).strip()
+                    if not text:
+                        continue
+                    if text not in hints:
+                        hints.append(text)
+            except re.error:
+                continue
+        return hints[:20]
+
+    def _extract_source_hints(self, content: str, language: str) -> list[str]:
+        hints: list[str] = []
+        patterns = list(self.SOURCE_PATTERNS.get(language, []))
+        for pattern, label in patterns:
+            try:
+                if re.search(pattern, content, re.IGNORECASE) and label not in hints:
+                    hints.append(label)
+            except re.error:
+                continue
+        return hints[:16]
+
+    def _extract_sink_hints(self, content: str, language: str) -> list[str]:
+        hints: list[str] = []
+        patterns = list(self.SINK_PATTERNS.get(language, []))
+        for pattern, label in patterns:
+            try:
+                if re.search(pattern, content, re.IGNORECASE) and label not in hints:
+                    hints.append(label)
+            except re.error:
+                continue
+        return hints[:16]
 
     def _extract_definitions(self, content: str, language: str) -> list[str]:
         patterns = {
