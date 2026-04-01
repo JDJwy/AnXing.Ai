@@ -33,6 +33,7 @@ class RetrievalResult:
     parent_name: str | None = None
     signature: str | None = None
     security_indicators: list[str] = field(default_factory=list)
+    evidence_paths: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,11 +49,17 @@ class RetrievalResult:
             "parent_name": self.parent_name,
             "signature": self.signature,
             "security_indicators": self.security_indicators,
+            "evidence_paths": self.evidence_paths,
             "content": self.content,
         }
 
 
 class CodeRetriever:
+    RRF_WEIGHT = 0.55
+    GRAPH_PROXIMITY_WEIGHT = 0.25
+    SECURITY_MATCH_WEIGHT = 0.15
+    PATH_BONUS_WEIGHT = 0.05
+
     def __init__(
         self,
         collection_name: str,
@@ -67,6 +74,7 @@ class CodeRetriever:
         rrf_k: int = 60,
         relation_seed_top_n: int = 4,
         relation_max_neighbors: int = 16,
+        relation_hops: int = 2,
     ) -> None:
         self.collection_name = collection_name
         self.backend = (backend or "vector").strip().lower()
@@ -80,11 +88,15 @@ class CodeRetriever:
         self.rrf_k = max(1, int(rrf_k))
         self.relation_seed_top_n = max(1, int(relation_seed_top_n))
         self.relation_max_neighbors = max(1, int(relation_max_neighbors))
+        self.relation_hops = max(1, int(relation_hops))
         self._relation_index_ready = False
         self._chunk_documents: dict[str, LexicalDocument] = {}
         self._definition_index: dict[str, set[str]] = {}
         self._import_index: dict[str, set[str]] = {}
         self._name_index: dict[str, set[str]] = {}
+        self._source_index: dict[str, set[str]] = {}
+        self._sink_index: dict[str, set[str]] = {}
+        self._route_index: dict[str, set[str]] = {}
         if vector_store is not None:
             self.vector_store = vector_store
         else:
@@ -181,22 +193,51 @@ class CodeRetriever:
         self._definition_index = {}
         self._import_index = {}
         self._name_index = {}
+        self._source_index = {}
+        self._sink_index = {}
+        self._route_index = {}
         for document in self.lexical_documents:
             chunk_id = str(document.chunk_id or "")
             if not chunk_id:
                 continue
             metadata = document.metadata or {}
             self._chunk_documents[chunk_id] = document
-            names = self._metadata_list(metadata, "definitions")
+            names = self._metadata_list(metadata, "graph_defines")
+            if not names:
+                names = self._metadata_list(metadata, "defines")
+            names.extend(self._metadata_list(metadata, "definitions"))
             names.extend(self._metadata_list(metadata, "name"))
             for name in names:
                 for variant in self._symbol_variants(name):
                     self._definition_index.setdefault(variant, set()).add(chunk_id)
                     self._name_index.setdefault(variant, set()).add(chunk_id)
-            imports = self._metadata_list(metadata, "imports")
+            imports = self._metadata_list(metadata, "graph_imports")
+            if not imports:
+                imports = self._metadata_list(metadata, "imports")
             for item in imports:
                 for variant in self._import_variants(item):
                     self._import_index.setdefault(variant, set()).add(chunk_id)
+            source_hints = self._metadata_list(metadata, "graph_source_hints")
+            if not source_hints:
+                source_hints = self._metadata_list(metadata, "source_hints")
+            sink_hints = self._metadata_list(metadata, "graph_sink_hints")
+            if not sink_hints:
+                sink_hints = self._metadata_list(metadata, "sink_hints")
+            route_hints = self._metadata_list(metadata, "graph_route_hints")
+            if not route_hints:
+                route_hints = self._metadata_list(metadata, "route_hints")
+            for item in source_hints:
+                key = str(item).strip().lower()
+                if key:
+                    self._source_index.setdefault(key, set()).add(chunk_id)
+            for item in sink_hints:
+                key = str(item).strip().lower()
+                if key:
+                    self._sink_index.setdefault(key, set()).add(chunk_id)
+            for item in route_hints:
+                key = str(item).strip().lower()
+                if key:
+                    self._route_index.setdefault(key, set()).add(chunk_id)
         self._relation_index_ready = True
 
     async def _ensure_vector_lexical_searcher(self) -> None:
@@ -269,6 +310,7 @@ class CodeRetriever:
             parent_name=metadata.get("parent_name"),
             signature=metadata.get("signature"),
             security_indicators=CodeRetriever._clean_security_indicators(metadata),
+            evidence_paths=CodeRetriever._metadata_list(metadata, "evidence_paths"),
             metadata=metadata,
         )
 
@@ -284,8 +326,7 @@ class CodeRetriever:
     ) -> list[RetrievalResult]:
         if self.lexical_searcher is None:
             return []
-        raw_results = await asyncio.to_thread(
-            self.lexical_searcher.search,
+        raw_results = self.lexical_searcher.search(
             query,
             top_k=max(top_k * 2, top_k),
             filter_file_path=filter_file_path,
@@ -448,69 +489,300 @@ class CodeRetriever:
         self,
         results: list[RetrievalResult],
         *,
+        query: str,
         top_k: int,
         filter_file_path: str | None,
         filter_language: str | None,
+        base_scores: dict[str, float] | None = None,
     ) -> list[RetrievalResult]:
-        if not self.relationship_expansion_enabled or not results:
-            return results[:top_k]
+        if not results:
+            return []
+        if not self.relationship_expansion_enabled:
+            return self._rescore_results(
+                results,
+                query=query,
+                top_k=top_k,
+                base_scores=base_scores,
+            )
         self._ensure_relation_indexes()
         if not self._chunk_documents:
-            return results[:top_k]
+            return self._rescore_results(
+                results,
+                query=query,
+                top_k=top_k,
+                base_scores=base_scores,
+            )
         merged: dict[str, RetrievalResult] = {self._merge_key(item): item for item in results}
-        seeds = results[: self.relation_seed_top_n]
+        for item in merged.values():
+            item.metadata.setdefault("graph_hops", 0)
+            if not item.evidence_paths:
+                item.evidence_paths = [
+                    f"seed:{item.file_path}:{item.line_start}-{item.line_end}"
+                ]
+                item.metadata["evidence_paths"] = item.evidence_paths
+        seeds = list(results[: self.relation_seed_top_n])
+        frontier = list(seeds)
         added = 0
-        for seed in seeds:
-            if added >= self.relation_max_neighbors:
+        for hop in range(1, self.relation_hops + 1):
+            if added >= self.relation_max_neighbors or not frontier:
                 break
-            metadata = seed.metadata or {}
-            call_terms = {
-                variant
-                for call in self._metadata_list(metadata, "calls")
-                for variant in self._symbol_variants(call)
-            }
-            import_terms = {
-                variant
-                for item in self._metadata_list(metadata, "imports")
-                for variant in self._import_variants(item)
-            }
-            candidate_ids: set[str] = set()
-            for term in list(call_terms)[:8]:
-                candidate_ids.update(self._definition_index.get(term, set()))
-                candidate_ids.update(self._name_index.get(term, set()))
-            for term in list(import_terms)[:6]:
-                candidate_ids.update(self._import_index.get(term, set()))
-            candidate_ids.discard(seed.chunk_id)
-            if not candidate_ids:
-                continue
-            for chunk_id in candidate_ids:
-                document = self._chunk_documents.get(chunk_id)
-                if document is None:
-                    continue
-                metadata = document.metadata or {}
-                if filter_file_path and str(metadata.get("file_path") or "") != filter_file_path:
-                    continue
-                if filter_language and str(metadata.get("language") or "") != filter_language:
-                    continue
-                result = self._build_result(
-                    chunk_id=chunk_id,
-                    content=document.content,
-                    metadata=metadata,
-                    score=max(0.05, seed.score * 0.72),
-                )
-                key = self._merge_key(result)
-                if key in merged:
-                    continue
-                merged[key] = result
-                added += 1
+            next_frontier: list[RetrievalResult] = []
+            for seed in frontier:
                 if added >= self.relation_max_neighbors:
                     break
-        expanded = list(merged.values())
-        expanded.sort(
-            key=lambda item: (item.score, len(item.security_indicators)),
+                candidates = self._collect_graph_candidates(
+                    seed=seed,
+                    query=query,
+                    filter_file_path=filter_file_path,
+                    filter_language=filter_language,
+                )
+                for chunk_id, reason in candidates:
+                    if added >= self.relation_max_neighbors:
+                        break
+                    if chunk_id == seed.chunk_id:
+                        continue
+                    document = self._chunk_documents.get(chunk_id)
+                    if document is None:
+                        continue
+                    target_metadata = dict(document.metadata or {})
+                    if filter_file_path and str(target_metadata.get("file_path") or "") != filter_file_path:
+                        continue
+                    if filter_language and str(target_metadata.get("language") or "") != filter_language:
+                        continue
+                    parent_paths = seed.evidence_paths or self._metadata_list(seed.metadata, "evidence_paths")
+                    if not parent_paths:
+                        parent_paths = [f"seed:{seed.file_path}:{seed.line_start}-{seed.line_end}"]
+                    target_label = str(
+                        target_metadata.get("name")
+                        or target_metadata.get("signature")
+                        or target_metadata.get("file_path")
+                        or chunk_id
+                    )
+                    evidence_paths = [
+                        f"{path} -> {reason}:{target_label}"
+                        for path in parent_paths[:2]
+                    ]
+                    target_metadata["evidence_paths"] = evidence_paths
+                    target_metadata["graph_hops"] = hop
+                    target_metadata["graph_reason"] = reason
+                    attenuate = 0.78 if hop == 1 else 0.62
+                    candidate = self._build_result(
+                        chunk_id=chunk_id,
+                        content=document.content,
+                        metadata=target_metadata,
+                        score=max(0.03, seed.score * attenuate),
+                    )
+                    candidate.evidence_paths = evidence_paths
+                    key = self._merge_key(candidate)
+                    if key in merged:
+                        continue
+                    merged[key] = candidate
+                    next_frontier.append(candidate)
+                    added += 1
+            frontier = next_frontier
+
+        return self._rescore_results(
+            list(merged.values()),
+            query=query,
+            top_k=top_k,
+            base_scores=base_scores,
+        )
+
+    def _collect_graph_candidates(
+        self,
+        *,
+        seed: RetrievalResult,
+        query: str,
+        filter_file_path: str | None,
+        filter_language: str | None,
+    ) -> list[tuple[str, str]]:
+        _ = filter_file_path
+        _ = filter_language
+        metadata = seed.metadata or {}
+        call_terms = {
+            variant
+            for call in (
+                self._metadata_list(metadata, "graph_calls")
+                or self._metadata_list(metadata, "calls")
+            )
+            for variant in self._symbol_variants(call)
+        }
+        import_terms = {
+            variant
+            for item in (
+                self._metadata_list(metadata, "graph_imports")
+                or self._metadata_list(metadata, "imports")
+            )
+            for variant in self._import_variants(item)
+        }
+        route_terms = {
+            str(item).strip().lower()
+            for item in (
+                self._metadata_list(metadata, "graph_route_hints")
+                or self._metadata_list(metadata, "route_hints")
+            )
+            if str(item).strip()
+        }
+        source_terms = {
+            str(item).strip().lower()
+            for item in (
+                self._metadata_list(metadata, "graph_source_hints")
+                or self._metadata_list(metadata, "source_hints")
+            )
+            if str(item).strip()
+        }
+        sink_terms = {
+            str(item).strip().lower()
+            for item in (
+                self._metadata_list(metadata, "graph_sink_hints")
+                or self._metadata_list(metadata, "sink_hints")
+            )
+            if str(item).strip()
+        }
+        query_text = query.lower()
+        candidate_reasons: dict[str, str] = {}
+        for term in list(call_terms)[:10]:
+            for candidate in self._definition_index.get(term, set()) | self._name_index.get(term, set()):
+                candidate_reasons.setdefault(candidate, "caller_to_callee")
+        for term in list(import_terms)[:8]:
+            targets = (
+                self._definition_index.get(term, set())
+                | self._name_index.get(term, set())
+                | self._import_index.get(term, set())
+            )
+            for candidate in targets:
+                candidate_reasons.setdefault(candidate, "import_link")
+        for term in list(route_terms)[:6]:
+            for candidate in self._route_index.get(term, set()):
+                candidate_reasons.setdefault(candidate, "route_link")
+        if source_terms:
+            for candidates in self._sink_index.values():
+                for candidate in list(candidates)[:6]:
+                    candidate_reasons.setdefault(candidate, "source_to_sink")
+        if sink_terms:
+            for candidates in self._source_index.values():
+                for candidate in list(candidates)[:6]:
+                    candidate_reasons.setdefault(candidate, "sink_to_source")
+        if "route" in query_text or "handler" in query_text:
+            for term in route_terms:
+                for candidate in self._route_index.get(term, set()):
+                    candidate_reasons.setdefault(candidate, "route_link")
+        if {"sql", "injection", "ssrf", "auth", "upload", "deserialization"} & set(tokenize(query_text)):
+            for candidates in self._sink_index.values():
+                for candidate in list(candidates)[:4]:
+                    candidate_reasons.setdefault(candidate, "security_neighbor")
+
+        ordered = sorted(candidate_reasons.items(), key=lambda item: item[0])
+        return ordered[: self.relation_max_neighbors]
+
+    def _rescore_results(
+        self,
+        results: list[RetrievalResult],
+        *,
+        query: str,
+        top_k: int,
+        base_scores: dict[str, float] | None = None,
+    ) -> list[RetrievalResult]:
+        if not results:
+            return []
+        base_scores = base_scores or {}
+        max_base = max(
+            [score for score in base_scores.values() if score > 0] + [item.score for item in results] + [1e-6]
+        )
+        query_tokens = set(tokenize(query.lower()))
+        rescored: list[RetrievalResult] = []
+        for item in results:
+            key = self._merge_key(item)
+            base_component = max(0.0, float(base_scores.get(key, item.score)) / max_base)
+            hops = int(item.metadata.get("graph_hops", 0) or 0)
+            graph_proximity = self._graph_proximity_score(hops)
+            security_match = self._security_match_score(item, query_tokens)
+            path_bonus = 1.0 if (item.evidence_paths or self._metadata_list(item.metadata, "evidence_paths")) else 0.0
+            final_score = (
+                self.RRF_WEIGHT * base_component
+                + self.GRAPH_PROXIMITY_WEIGHT * graph_proximity
+                + self.SECURITY_MATCH_WEIGHT * security_match
+                + self.PATH_BONUS_WEIGHT * path_bonus
+            )
+            metadata = dict(item.metadata)
+            metadata["score_breakdown"] = {
+                "rrf_component": round(base_component, 6),
+                "graph_proximity": round(graph_proximity, 6),
+                "security_match": round(security_match, 6),
+                "path_bonus": round(path_bonus, 6),
+            }
+            evidence_paths = item.evidence_paths or self._metadata_list(item.metadata, "evidence_paths")
+            rescored.append(
+                RetrievalResult(
+                    chunk_id=item.chunk_id,
+                    content=item.content,
+                    file_path=item.file_path,
+                    language=item.language,
+                    chunk_type=item.chunk_type,
+                    line_start=item.line_start,
+                    line_end=item.line_end,
+                    score=final_score,
+                    name=item.name,
+                    parent_name=item.parent_name,
+                    signature=item.signature,
+                    security_indicators=item.security_indicators,
+                    evidence_paths=evidence_paths[:4],
+                    metadata=metadata,
+                )
+            )
+        rescored.sort(
+            key=lambda result: (result.score, len(result.security_indicators)),
             reverse=True,
         )
-        return expanded[:top_k]
+        return rescored[:top_k]
+
+    @staticmethod
+    def _graph_proximity_score(hops: int) -> float:
+        if hops <= 0:
+            return 0.6
+        if hops == 1:
+            return 1.0
+        if hops == 2:
+            return 0.75
+        return max(0.2, 1.0 / float(hops + 1))
+
+    def _security_match_score(self, result: RetrievalResult, query_tokens: set[str]) -> float:
+        if not query_tokens:
+            return 0.0
+        fields = list(result.security_indicators)
+        fields.extend(self._metadata_list(result.metadata, "graph_sink_hints"))
+        fields.extend(self._metadata_list(result.metadata, "graph_source_hints"))
+        fields.extend(self._metadata_list(result.metadata, "sink_hints"))
+        fields.extend(self._metadata_list(result.metadata, "source_hints"))
+        fields.extend(self._metadata_list(result.metadata, "security_indicators"))
+        candidate_tokens: set[str] = set()
+        for field in fields:
+            candidate_tokens.update(tokenize(str(field).lower().replace("_", " ")))
+        if not candidate_tokens:
+            return 0.0
+        matched = len(query_tokens & candidate_tokens)
+        return min(1.0, matched / max(1, min(6, len(query_tokens))))
+
+    def summarize_results(self, results: list[RetrievalResult]) -> dict[str, Any]:
+        evidence_paths: list[str] = []
+        graph_expansion_used = False
+        for item in results:
+            hops = int(item.metadata.get("graph_hops", 0) or 0)
+            if hops > 0:
+                graph_expansion_used = True
+            paths = item.evidence_paths or self._metadata_list(item.metadata, "evidence_paths")
+            for path in paths:
+                text = str(path).strip()
+                if text and text not in evidence_paths:
+                    evidence_paths.append(text)
+                if len(evidence_paths) >= 12:
+                    break
+            if len(evidence_paths) >= 12:
+                break
+        return {
+            "graph_expansion_used": graph_expansion_used,
+            "evidence_paths": evidence_paths,
+        }
 
     async def evaluate_rag_health(
         self,
@@ -1015,11 +1287,16 @@ class CodeRetriever:
                 filter_chunk_type=filter_chunk_type,
                 min_score=min_score,
             )
+            lexical_base_scores = {
+                self._merge_key(item): float(item.score) for item in lexical_results
+            }
             return self._expand_relationship_neighbors(
                 lexical_results,
+                query=query,
                 top_k=top_k,
                 filter_file_path=filter_file_path,
                 filter_language=filter_language,
+                base_scores=lexical_base_scores,
             )
         if self.embedding_service is None:
             return []
@@ -1044,11 +1321,16 @@ class CodeRetriever:
             )
             vector_results, lexical_results = await asyncio.gather(vector_task, lexical_task)
             fused = self._fuse_rrf(vector_results, lexical_results, top_k=candidate_top_k)
+            fused_base_scores = {
+                self._merge_key(item): float(item.score) for item in fused
+            }
             return self._expand_relationship_neighbors(
                 fused,
+                query=query,
                 top_k=top_k,
                 filter_file_path=filter_file_path,
                 filter_language=filter_language,
+                base_scores=fused_base_scores,
             )
         vector_results = await self._retrieve_vector_results(
             query=query,
@@ -1058,11 +1340,16 @@ class CodeRetriever:
             filter_chunk_type=filter_chunk_type,
             min_score=min_score,
         )
+        vector_base_scores = {
+            self._merge_key(item): float(item.score) for item in vector_results
+        }
         return self._expand_relationship_neighbors(
             vector_results,
+            query=query,
             top_k=top_k,
             filter_file_path=filter_file_path,
             filter_language=filter_language,
+            base_scores=vector_base_scores,
         )
 
     async def retrieve_security_related(
