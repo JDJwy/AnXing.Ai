@@ -75,6 +75,10 @@ class Config:
     rag_semantic_llm_api_key = None
     rag_semantic_max_code_chars = "4000"
     rag_semantic_batch_size = "12"
+    thinking_stream_enabled = "true"
+    thinking_visibility = "brief"
+    thinking_throttle_ms = "300"
+    thinking_max_chars = "300"
 
     # Runtime Configuration
     specter_image = "specter-sandbox-ubuntu:latest"

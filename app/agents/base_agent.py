@@ -25,6 +25,7 @@ from core.foundation.resource_paths import get_specter_resource_path
 from .iteration_budget import SharedIterationBudget, SharedIterationCounter
 from .rag_capability import resolve_scan_rag_capability
 from .state import AgentState
+from .thinking_stream import create_agent_thinking_stream
 
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,11 @@ class BaseAgent(metaclass=AgentMeta):
         from core.ops_signal.scan_journal import get_global_tracer
 
         tracer = get_global_tracer()
+        self._thinking_stream = create_agent_thinking_stream(
+            agent_id=self.state.agent_id,
+            parent_id=self.state.parent_id,
+            tracer=tracer,
+        )
         if self.state.parent_id is None:
             rag_capability = resolve_scan_rag_capability()
             self.state.update_context("rag_available", bool(rag_capability.get("rag_available")))
@@ -414,6 +420,18 @@ class BaseAgent(metaclass=AgentMeta):
                 global_iteration,
             )
 
+    def _emit_thinking_replace(self, *, phase: str, text: str, next_tools: list[str] | None = None) -> None:
+        thinking_stream = getattr(self, "_thinking_stream", None)
+        if thinking_stream is None:
+            return
+        thinking_stream.emit_replace(phase=phase, text=text, next_tools=next_tools)
+
+    def _emit_thinking_clear(self) -> None:
+        thinking_stream = getattr(self, "_thinking_stream", None)
+        if thinking_stream is None:
+            return
+        thinking_stream.emit_clear()
+
     async def _wait_for_input(self) -> None:
         if self._force_stop:
             return
@@ -450,6 +468,7 @@ class BaseAgent(metaclass=AgentMeta):
         error_occurred: bool = False,
         was_cancelled: bool = False,
     ) -> None:
+        self._emit_thinking_clear()
         self.state.enter_waiting_state()
 
         if tracer:
@@ -520,6 +539,10 @@ class BaseAgent(metaclass=AgentMeta):
 
     async def _process_iteration(self, tracer: Optional["Tracer"]) -> bool:
         self.llm.set_iteration(self.state.iteration)
+        self._emit_thinking_replace(
+            phase="analyze",
+            text="正在分析当前上下文并确认下一步动作。",
+        )
         history = self.state.get_conversation_history()
         prev_count_raw = self.state.context.get("log_prev_message_count", 0)
         try:
@@ -610,6 +633,12 @@ class BaseAgent(metaclass=AgentMeta):
             if name:
                 tool_entries.append((str(name), args))
         if tool_entries:
+            tool_names = [name for name, _ in tool_entries]
+            self._emit_thinking_replace(
+                phase="decide",
+                text=f"准备调用工具：{', '.join(tool_names[:3])}",
+                next_tools=tool_names,
+            )
             lines = ["事件=tool_calls 说明=大模型返回工具调用", ""]
             for name, args in tool_entries:
                 lines.append("-" * 48)
@@ -636,6 +665,12 @@ class BaseAgent(metaclass=AgentMeta):
             self._log_new_message_summary()
             return should_finish
 
+        if content_stripped:
+            self._emit_thinking_replace(
+                phase="verify",
+                text="正在整理当前结论并生成回复。",
+            )
+        self._emit_thinking_clear()
         self._log_new_message_summary()
         return False
 
@@ -670,6 +705,7 @@ class BaseAgent(metaclass=AgentMeta):
 
     async def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> bool:
         """Execute actions and return True if agent should finish."""
+        self._emit_thinking_clear()
         for action in actions:
             self.state.add_action(action)
 
@@ -718,6 +754,7 @@ class BaseAgent(metaclass=AgentMeta):
                 )
 
         if should_agent_finish:
+            self._emit_thinking_clear()
             self.state.set_completed({"success": True})
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "completed")
@@ -725,6 +762,10 @@ class BaseAgent(metaclass=AgentMeta):
                 return True
             return True
 
+        self._emit_thinking_replace(
+            phase="verify",
+            text="正在核对工具结果并准备下一步决策。",
+        )
         return False
 
     def _check_agent_messages(self, state: AgentState) -> None:  # noqa: PLR0912

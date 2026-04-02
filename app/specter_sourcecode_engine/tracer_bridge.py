@@ -31,6 +31,7 @@ UNTHROTTLED_EVENT_TYPES = {
     "task_completed",
     "task_failed",
     "agent_created",
+    "agent_thinking",
     "tool_called",
     "tool_result",
 }
@@ -384,6 +385,41 @@ class ControlPlaneTracer(Tracer):
             },
         )
         return execution_id
+
+    def emit_agent_thinking(
+        self,
+        *,
+        agent_id: str,
+        thought_id: str,
+        mode: str,
+        phase: str,
+        text: str,
+        next_tools: list[str] | None = None,
+        visibility: str = "brief",
+    ) -> None:
+        normalized_mode = str(mode).strip().lower()
+        if normalized_mode not in {"replace", "clear"}:
+            normalized_mode = "replace"
+        normalized_phase = str(phase).strip().lower()
+        if normalized_phase not in {"analyze", "plan", "decide", "verify"}:
+            normalized_phase = "analyze"
+        normalized_visibility = str(visibility).strip().lower()
+        if normalized_visibility not in {"brief", "detailed"}:
+            normalized_visibility = "brief"
+        normalized_next_tools = _normalize_skill_list(next_tools)
+        self._emitter.publish(
+            event_type="agent_thinking",
+            payload={
+                "agent_id": str(agent_id).strip(),
+                "thought_id": str(thought_id).strip(),
+                "mode": normalized_mode,
+                "phase": normalized_phase,
+                "text": _summarize_payload(text, max_length=1200),
+                "next_tools": normalized_next_tools,
+                "visibility": normalized_visibility,
+                "ts": int(time.time() * 1000),
+            },
+        )
 
     def update_tool_execution(
         self, execution_id: int, status: str, result: Any | None = None

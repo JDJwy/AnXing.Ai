@@ -216,3 +216,30 @@ def test_tool_result_json_is_trimmed_for_large_payload() -> None:
     stdout = str(result_json.get("stdout", ""))
     assert len(stdout) < 5000
     assert "[truncated " in stdout
+
+
+def test_control_plane_tracer_emits_agent_thinking_event() -> None:
+    publisher = RecordingPublisher()
+    emitter = TaskEventEmitter(task_message=_build_task_message(), publisher=publisher)
+    tracer = ControlPlaneTracer(run_name="exec-1", emitter=emitter)
+
+    tracer.emit_agent_thinking(
+        agent_id="agent-root",
+        thought_id="th-1",
+        mode="replace",
+        phase="decide",
+        text="准备调用代码检索工具。",
+        next_tools=["search_files", "read_file"],
+        visibility="brief",
+    )
+
+    payloads = [item["payload"] for item in publisher.published]
+    thinking_events = [item for item in payloads if item["event_type"] == "agent_thinking"]
+    assert len(thinking_events) == 1
+    thinking_payload = thinking_events[0]["payload"]
+    assert thinking_payload["agent_id"] == "agent-root"
+    assert thinking_payload["mode"] == "replace"
+    assert thinking_payload["phase"] == "decide"
+    assert thinking_payload["next_tools"] == ["search_files", "read_file"]
+    assert thinking_payload["visibility"] == "brief"
+    assert isinstance(thinking_payload["ts"], int)
