@@ -13,16 +13,18 @@ Use this tool when:
 - You are a subagent working on a specific subtask
 - You have completed your assigned task
 - You want to report your findings to the parent agent
-- You are ready to terminate this subagent's execution</description>
+- You are ready to terminate this subagent's execution
+
+Language preference: by default, write natural-language summaries, findings, and recommendations in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
     <details>This replaces the previous finish_scan tool and handles both sub-agent completion
   and main agent completion. When a sub-agent finishes, it can report its findings
   back to the parent agent for coordination.</details>
     <parameters>
       <parameter name="result_summary" type="string" required="true">
-        <description>Summary of what the agent accomplished and discovered</description>
+        <description>Summary of what the agent accomplished and discovered. Use Simplified Chinese by default for natural-language text.</description>
       </parameter>
       <parameter name="findings" type="string" required="false">
-        <description>List of specific findings, vulnerabilities, or discoveries</description>
+        <description>List of specific findings, vulnerabilities, or discoveries. Use Simplified Chinese by default for natural-language text.</description>
       </parameter>
       <parameter name="success" type="boolean" required="false">
         <description>Whether the agent's task completed successfully</description>
@@ -31,7 +33,7 @@ Use this tool when:
         <description>Whether to send results back to the parent agent</description>
       </parameter>
       <parameter name="final_recommendations" type="string" required="false">
-        <description>Recommendations for next steps or follow-up actions</description>
+        <description>Recommendations for next steps or follow-up actions. Use Simplified Chinese by default for natural-language text.</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
@@ -59,7 +61,9 @@ Use this tool when:
   <tool name="create_agent">
     <description>Create and spawn a new agent to handle a specific subtask.
 
-Only create a new agent if no existing agent is handling the specific task.</description>
+Only create a new agent if no existing agent is handling the specific task.
+
+Language preference: by default, write the new agent's human-readable name and natural-language task description in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
     <details>The new agent inherits the parent's conversation history and context up to the point
   of creation, then continues with its assigned subtask. This enables decomposition
   of complex penetration testing tasks into specialized sub-agents.
@@ -71,10 +75,10 @@ Only create a new agent if no existing agent is handling the specific task.</des
   </details>
     <parameters>
       <parameter name="task" type="string" required="true">
-        <description>The specific task/objective for the new agent to accomplish</description>
+        <description>The specific task/objective for the new agent to accomplish. Use Simplified Chinese by default for natural-language text, while preserving technical identifiers and exact evidence in their original language.</description>
       </parameter>
       <parameter name="name" type="string" required="true">
-        <description>Human-readable name for the agent (for tracking purposes)</description>
+        <description>Human-readable name for the agent (for tracking purposes). Use a concise Simplified Chinese label by default.</description>
       </parameter>
       <parameter name="inherit_context" type="boolean" required="false">
         <description>Whether the new agent should inherit parent's conversation history and context</description>
@@ -120,7 +124,9 @@ Only create a new agent if no existing agent is handling the specific task.</des
     </examples>
   </tool>
   <tool name="send_message_to_agent">
-    <description>Send a message to another agent in the graph for coordination and communication.</description>
+    <description>Send a message to another agent in the graph for coordination and communication.
+
+Language preference: by default, write natural-language inter-agent messages in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
     <details>This enables agents to communicate with each other during execution, but should be used only when essential:
   - Sharing discovered information or findings
   - Asking questions or requesting assistance
@@ -136,7 +142,7 @@ Best practices:
         <description>ID of the agent to send the message to</description>
       </parameter>
       <parameter name="message" type="string" required="true">
-        <description>The message content to send</description>
+        <description>The message content to send. Use Simplified Chinese by default for natural-language text.</description>
       </parameter>
       <parameter name="message_type" type="string" required="false">
         <description>Type of message being sent: - "query": Question requiring a response - "instruction": Command or directive for the target agent - "information": Informational message (findings, status, etc.)</description>

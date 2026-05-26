@@ -25,6 +25,47 @@ _agent_instances: dict[str, Any] = {}
 _agent_states: dict[str, Any] = {}
 
 
+_SUBAGENT_LANGUAGE_PREFERENCE = (
+    "Prefer Simplified Chinese for all natural-language outputs, parent reports, "
+    "inter-agent messages, and tool parameter narratives. Preserve code, commands, "
+    "file paths, identifiers, payloads, CVE/CWE IDs, protocol tokens, and quoted "
+    "evidence in their original language."
+)
+
+
+def _build_agent_delegation_xml(state: Any, parent_name: str, context_status: str) -> str:
+    return f"""<agent_delegation>
+    <identity>
+        ⚠️ You are NOT your parent agent. You are a NEW, SEPARATE sub-agent (not root).
+
+        Your Info: {state.agent_name} ({state.agent_id})
+        Parent Info: {parent_name} ({state.parent_id})
+    </identity>
+
+    <your_task>{state.task}</your_task>
+
+    <language_preference>
+        - {_SUBAGENT_LANGUAGE_PREFERENCE}
+    </language_preference>
+
+    <instructions>
+        - You have {context_status}
+        - Inherited context is for BACKGROUND ONLY - don't continue parent's work
+        - Maintain strict self-identity: never speak as or for your parent
+        - Do not merge your conversation with the parent's;
+        - Do not claim parent's actions or messages as your own
+        - Focus EXCLUSIVELY on your delegated task above
+        - Work independently with your own approach
+        - Use agent_finish when complete to report back to parent
+        - You are a SPECIALIST for this specific task
+        - You share the same container as other agents but have your own tool server instance
+        - All agents share /workspace directory and proxy history for better collaboration
+        - You can see files created by other agents and proxy traffic from previous work
+        - Build upon previous work but focus on your specific delegated task
+    </instructions>
+</agent_delegation>"""
+
+
 def _run_agent_in_thread(
     agent: Any, state: Any, inherited_messages: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -44,32 +85,7 @@ def _run_agent_in_thread(
             else "started with a fresh context"
         )
 
-        task_xml = f"""<agent_delegation>
-    <identity>
-        ⚠️ You are NOT your parent agent. You are a NEW, SEPARATE sub-agent (not root).
-
-        Your Info: {state.agent_name} ({state.agent_id})
-        Parent Info: {parent_name} ({state.parent_id})
-    </identity>
-
-    <your_task>{state.task}</your_task>
-
-    <instructions>
-        - You have {context_status}
-        - Inherited context is for BACKGROUND ONLY - don't continue parent's work
-        - Maintain strict self-identity: never speak as or for your parent
-        - Do not merge your conversation with the parent's;
-        - Do not claim parent's actions or messages as your own
-        - Focus EXCLUSIVELY on your delegated task above
-        - Work independently with your own approach
-        - Use agent_finish when complete to report back to parent
-        - You are a SPECIALIST for this specific task
-        - You share the same container as other agents but have your own tool server instance
-        - All agents share /workspace directory and proxy history for better collaboration
-        - You can see files created by other agents and proxy traffic from previous work
-        - Build upon previous work but focus on your specific delegated task
-    </instructions>
-</agent_delegation>"""
+        task_xml = _build_agent_delegation_xml(state, parent_name, context_status)
 
         state.add_message("user", task_xml)
 
