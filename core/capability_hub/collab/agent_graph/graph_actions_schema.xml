@@ -63,7 +63,7 @@ Language preference: by default, write natural-language summaries, findings, and
 
 Only create a new agent if no existing agent is handling the specific task.
 
-Language preference: by default, write the new agent's human-readable name and natural-language task description in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
+Language preference: by default, write the new agent's human-readable name and natural-language task description in Simplified Chinese. If the Chinese name needs an agent-type noun, use `智能体` instead of `代理`. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
     <details>The new agent inherits the parent's conversation history and context up to the point
   of creation, then continues with its assigned subtask. This enables decomposition
   of complex penetration testing tasks into specialized sub-agents.
@@ -78,7 +78,7 @@ Language preference: by default, write the new agent's human-readable name and n
         <description>The specific task/objective for the new agent to accomplish. Use Simplified Chinese by default for natural-language text, while preserving technical identifiers and exact evidence in their original language.</description>
       </parameter>
       <parameter name="name" type="string" required="true">
-        <description>Human-readable name for the agent (for tracking purposes). Use a concise Simplified Chinese label by default.</description>
+        <description>Human-readable name for the agent (for tracking purposes). Use a concise Simplified Chinese label by default. Prefer `智能体` over `代理` when the label includes an agent-type noun.</description>
       </parameter>
       <parameter name="inherit_context" type="boolean" required="false">
         <description>Whether the new agent should inherit parent's conversation history and context</description>

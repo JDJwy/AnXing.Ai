@@ -12,6 +12,17 @@ def test_create_agent_schema_guides_chinese_agent_names_and_tasks() -> None:
     assert "write the new agent's human-readable name" in schema
     assert "natural-language task description in Simplified Chinese" in schema
     assert "Use a concise Simplified Chinese label by default" in schema
+    assert "use `智能体` instead of `代理`" in schema
+    assert "Prefer `智能体` over `代理`" in schema
+
+
+def test_system_prompt_guides_subagent_names_to_use_zh_intelligent_body() -> None:
+    prompt_path = Path("app/prompts/system_prompt.jinja")
+
+    prompt = prompt_path.read_text(encoding="utf-8")
+
+    assert "When creating subagents" in prompt
+    assert "use `智能体` instead of `代理`" in prompt
 
 
 def test_subagent_delegation_includes_language_preference() -> None:
