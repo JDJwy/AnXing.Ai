@@ -59,7 +59,14 @@ def _build_task_message(*, execution_id: str) -> TaskScanMessage:
                 "routing_key": "event.specter_sourcecode_agent_engine",
             },
             "artifacts": [],
-            "engine_config": {},
+            "engine_config": {
+                "llm": {
+                    "model_name": "openai/gpt-5",
+                    "api_key": "secret",
+                    "api_base": "https://example.com/v1",
+                    "timeout_sec": 30,
+                }
+            },
         }
     )
 
@@ -82,9 +89,13 @@ def _register_agent(*, completed: bool = False) -> AgentState:
     return state
 
 
-def _build_runtime(*, emitter: RecordingEmitter | None = None) -> InteractionRuntime:
+def _build_runtime(
+    *,
+    emitter: RecordingEmitter | None = None,
+    task_message: TaskScanMessage | None = None,
+) -> InteractionRuntime:
     return InteractionRuntime(
-        task_message=_build_task_message(execution_id="exec-1"),
+        task_message=task_message or _build_task_message(execution_id="exec-1"),
         control_queue=queue.Queue(),
         status_queue=queue.Queue(),
         emitter=emitter or RecordingEmitter(),
@@ -117,10 +128,21 @@ def test_completed_agent_user_message_uses_readonly_followup(monkeypatch) -> Non
         state = _register_agent(completed=True)
         emitter = RecordingEmitter()
         runtime = _build_runtime(emitter=emitter)
+
+        def fake_generate_readonly_response(
+            *,
+            state,
+            user_question,
+            llm_env_overrides=None,
+        ) -> str:
+            assert state is not None
+            assert llm_env_overrides["SPECTER_LLM"] == "openai/gpt-5"
+            return f"只读回答:{user_question}"
+
         monkeypatch.setattr(
             interaction_module,
             "_generate_readonly_response",
-            lambda *, state, user_question: f"只读回答：{user_question}",
+            fake_generate_readonly_response,
         )
 
         runtime._handle_control_message(_build_control_message(target_agent_id=state.agent_id))
@@ -132,13 +154,13 @@ def test_completed_agent_user_message_uses_readonly_followup(monkeypatch) -> Non
                     "agent_id": state.agent_id,
                     "agent_name": "Root Agent",
                     "role": "assistant",
-                    "content": "只读回答：请解释这个风险",
+                    "content": "只读回答:请解释这个风险",
                     "mode": "readonly_followup",
                     "source_user_message_id": "msg-1",
                 },
             )
         ]
-        assert state.messages[-1]["content"] == "只读回答：请解释这个风险"
+        assert state.messages[-1]["content"] == "只读回答:请解释这个风险"
     finally:
         clear_agent_runtime_state()
 
@@ -161,14 +183,19 @@ def test_readonly_completion_args_do_not_include_tools(monkeypatch) -> None:
         message = FakeMessage()
 
     class FakeResponse:
-        choices = [FakeChoice()]
+        def __init__(self) -> None:
+            self.choices = [FakeChoice()]
 
     def fake_call_llm_completion(completion_args: dict):
         captured["completion_args"] = completion_args
         return FakeResponse()
 
+    def fake_supports_reasoning(*, model_name: str) -> bool:
+        assert model_name == "openai/test-model"
+        return False
+
     monkeypatch.setattr(interaction_module.Config, "get", fake_config_get)
-    monkeypatch.setattr(interaction_module, "_supports_reasoning", lambda *, model_name: False)
+    monkeypatch.setattr(interaction_module, "_supports_reasoning", fake_supports_reasoning)
     monkeypatch.setattr(interaction_module, "call_llm_completion", fake_call_llm_completion)
 
     state = AgentState(agent_name="Root Agent", task="检查鉴权逻辑")
@@ -186,3 +213,56 @@ def test_readonly_completion_args_do_not_include_tools(monkeypatch) -> None:
     assert completion_args["messages"][0]["content"].startswith(
         "You are in read-only follow-up mode"
     )
+
+
+def test_readonly_followup_reuses_task_llm_config_after_scan_env_is_restored(
+    monkeypatch,
+) -> None:
+    clear_agent_runtime_state()
+    try:
+        state = _register_agent(completed=True)
+        emitter = RecordingEmitter()
+        task_message = _build_task_message(execution_id="exec-1")
+        runtime = _build_runtime(emitter=emitter, task_message=task_message)
+        captured: dict[str, object] = {}
+
+        class FakeMessage:
+            content = "这是等待态回答"
+            refusal = None
+
+        class FakeChoice:
+            message = FakeMessage()
+
+        class FakeResponse:
+            def __init__(self) -> None:
+                self.choices = [FakeChoice()]
+
+        def fake_call_llm_completion(completion_args: dict):
+            captured["completion_args"] = completion_args
+            captured["specter_llm_during_call"] = interaction_module.os.getenv("SPECTER_LLM")
+            return FakeResponse()
+
+        monkeypatch.delenv("SPECTER_LLM", raising=False)
+        monkeypatch.delenv("LLM_API_KEY", raising=False)
+        monkeypatch.delenv("LLM_API_BASE", raising=False)
+        monkeypatch.delenv("LLM_TIMEOUT", raising=False)
+
+        def fake_supports_reasoning(*, model_name: str) -> bool:
+            assert model_name == "openai/gpt-5"
+            return False
+
+        monkeypatch.setattr(interaction_module, "_supports_reasoning", fake_supports_reasoning)
+        monkeypatch.setattr(interaction_module, "call_llm_completion", fake_call_llm_completion)
+
+        runtime._handle_control_message(_build_control_message(target_agent_id=state.agent_id))
+
+        completion_args = captured["completion_args"]
+        assert completion_args["model"] == "openai/gpt-5"
+        assert completion_args["api_key"] == "secret"
+        assert completion_args["api_base"] == "https://example.com/v1"
+        assert completion_args["timeout"] == 30
+        assert captured["specter_llm_during_call"] == "openai/gpt-5"
+        assert interaction_module.os.getenv("SPECTER_LLM") is None
+        assert emitter.events[0][1]["content"] == "这是等待态回答"
+    finally:
+        clear_agent_runtime_state()

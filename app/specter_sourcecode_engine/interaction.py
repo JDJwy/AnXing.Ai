@@ -2,17 +2,24 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from app.config import Config
 from app.specter_sourcecode_engine.models import TaskControlMessage, TaskScanMessage
-from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
-from core.ops_signal.scan_journal import Tracer
 from core.sandbox import cleanup_runtime
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
+    from core.ops_signal.scan_journal import Tracer
 
 
 logger = logging.getLogger(__name__)
@@ -48,6 +55,9 @@ class InteractionRuntime:
         self._listener_thread: threading.Thread | None = None
         self._scan_completed = False
         self._pending_root_messages: list[TaskControlMessage] = []
+        self._readonly_llm_env_overrides = _build_readonly_llm_env_overrides(
+            task_message=task_message,
+        )
 
     def start(self) -> None:
         if self._listener_thread is not None:
@@ -236,6 +246,7 @@ class InteractionRuntime:
             response_content = _generate_readonly_response(
                 state=state,
                 user_question=user_question,
+                llm_env_overrides=self._readonly_llm_env_overrides,
             )
         except Exception as exc:
             logger.exception(
@@ -391,10 +402,16 @@ def _agent_name(
     return target_agent_id
 
 
-def _generate_readonly_response(*, state: Any, user_question: str) -> str:
-    messages = _build_readonly_messages(state=state, user_question=user_question)
-    completion_args = _build_readonly_completion_args(messages=messages)
-    response = call_llm_completion(completion_args)
+def _generate_readonly_response(
+    *,
+    state: Any,
+    user_question: str,
+    llm_env_overrides: dict[str, str] | None = None,
+) -> str:
+    with _temporary_environment(llm_env_overrides or {}):
+        messages = _build_readonly_messages(state=state, user_question=user_question)
+        completion_args = _build_readonly_completion_args(messages=messages)
+        response = call_llm_completion(completion_args)
     content = _extract_completion_content(response)
     cleaned_content = clean_content(content)
     if cleaned_content:
@@ -474,6 +491,46 @@ def _build_readonly_completion_args(*, messages: list[dict[str, str]]) -> dict[s
     if reasoning_effort and _supports_reasoning(model_name=str(llm_config.model_name)):
         completion_args["reasoning_effort"] = reasoning_effort
     return completion_args
+
+
+def _build_readonly_llm_env_overrides(*, task_message: TaskScanMessage) -> dict[str, str]:
+    engine_config = (
+        task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
+    )
+    llm_config = engine_config.get("llm", {}) if isinstance(engine_config.get("llm"), dict) else {}
+    overrides = {
+        "SPECTER_LLM": _optional_str(llm_config.get("model_name")),
+        "LLM_API_KEY": _optional_str(llm_config.get("api_key")),
+        "LLM_API_BASE": _optional_str(llm_config.get("api_base")),
+        "LLM_TIMEOUT": _optional_str(llm_config.get("timeout_sec")),
+        "SPECTER_REASONING_EFFORT": _optional_str(llm_config.get("reasoning_effort")),
+        "SPECTER_LLM_MAX_RETRIES": _optional_str(llm_config.get("max_retries")),
+    }
+    return {key: value for key, value in overrides.items() if value is not None}
+
+
+def _optional_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+@contextmanager
+def _temporary_environment(overrides: dict[str, str]) -> Iterator[None]:
+    """临时注入任务级 LLM 环境避免等待态问答丢失扫描配置。"""
+
+    previous_values = {key: os.environ.get(key) for key in overrides}
+    try:
+        for key, value in overrides.items():
+            os.environ[key] = value
+        yield
+    finally:
+        for key, previous in previous_values.items():
+            if previous is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = previous
 
 
 def _supports_reasoning(*, model_name: str) -> bool:
