@@ -1,0 +1,523 @@
+from __future__ import annotations
+
+import json
+import logging
+import queue
+import threading
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from app.config import Config
+from app.specter_sourcecode_engine.models import TaskControlMessage, TaskScanMessage
+from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
+from core.ops_signal.scan_journal import Tracer
+from core.sandbox import cleanup_runtime
+
+
+logger = logging.getLogger(__name__)
+
+SCAN_COMPLETED_READY = "scan_completed_ready"
+INTERACTION_CLOSED = "interaction_closed"
+RUNTIME_MISSING_MESSAGE = "会话运行时已失效，无法继续按原 Agent 上下文对话。"
+
+_READONLY_SYSTEM_INSTRUCTION = """You are in read-only follow-up mode for an already generated security scan.
+Answer the user's question using the retained conversation context and scan evidence.
+Do not call tools. Do not create, modify, or retract findings. Do not change the final report.
+If the retained context is insufficient, say what is missing and suggest where the user can inspect the generated artifacts."""
+
+
+class InteractionRuntime:
+    """扫描子进程内的交互运行时。"""
+
+    def __init__(
+        self,
+        *,
+        task_message: TaskScanMessage,
+        control_queue: Any,
+        status_queue: Any,
+        emitter: TaskEventEmitter,
+        poll_interval_sec: float,
+    ) -> None:
+        self._task_message = task_message
+        self._control_queue = control_queue
+        self._status_queue = status_queue
+        self._emitter = emitter
+        self._poll_interval_sec = max(float(poll_interval_sec), 0.1)
+        self._stop_event = threading.Event()
+        self._listener_thread: threading.Thread | None = None
+        self._scan_completed = False
+        self._pending_root_messages: list[TaskControlMessage] = []
+
+    def start(self) -> None:
+        if self._listener_thread is not None:
+            return
+        self._listener_thread = threading.Thread(
+            target=self._control_loop,
+            name=f"specter-interaction-{self._task_message.execution_id}",
+            daemon=True,
+        )
+        self._listener_thread.start()
+        logger.info(
+            "交互运行时监听线程已启动。execution_id=%s session_id=%s thread_name=%s",
+            self._task_message.execution_id,
+            self._task_message.session_id,
+            self._listener_thread.name,
+        )
+
+    def notify_scan_completed(self) -> None:
+        self._scan_completed = True
+        self._send_status({"type": SCAN_COMPLETED_READY})
+        self._flush_pending_root_messages()
+        logger.info(
+            "扫描已完成并进入交互等待态。execution_id=%s session_id=%s",
+            self._task_message.execution_id,
+            self._task_message.session_id,
+        )
+
+    async def wait_until_closed(self) -> None:
+        while not self._stop_event.is_set():
+            self._flush_pending_root_messages()
+            await _sleep(self._poll_interval_sec)
+        self._send_status({"type": INTERACTION_CLOSED})
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        listener_thread = self._listener_thread
+        if listener_thread is not None and listener_thread.is_alive():
+            listener_thread.join(timeout=self._poll_interval_sec + 1.0)
+        logger.info(
+            "交互运行时监听线程已停止。execution_id=%s session_id=%s",
+            self._task_message.execution_id,
+            self._task_message.session_id,
+        )
+
+    def _control_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                raw_message = self._control_queue.get(timeout=self._poll_interval_sec)
+            except queue.Empty:
+                self._flush_pending_root_messages()
+                continue
+            except (EOFError, OSError):
+                logger.exception(
+                    "交互控制 IPC 队列读取失败，运行时将退出。execution_id=%s session_id=%s",
+                    self._task_message.execution_id,
+                    self._task_message.session_id,
+                )
+                self._stop_event.set()
+                break
+
+            try:
+                control_message = _coerce_control_message(raw_message)
+                self._handle_control_message(control_message)
+            except Exception:
+                logger.exception(
+                    "处理交互控制消息失败。execution_id=%s session_id=%s",
+                    self._task_message.execution_id,
+                    self._task_message.session_id,
+                )
+
+    def _handle_control_message(self, control_message: TaskControlMessage) -> None:
+        if control_message.command == "end_interaction":
+            logger.info(
+                "收到结束交互指令。execution_id=%s session_id=%s message_id=%s",
+                control_message.execution_id,
+                control_message.session_id,
+                control_message.message_id,
+            )
+            self._stop_event.set()
+            return
+
+        self._handle_user_message(control_message)
+
+    def _handle_user_message(self, control_message: TaskControlMessage) -> None:
+        target_agent_id = self._resolve_target_agent_id(control_message.target_agent_id)
+        if target_agent_id is None:
+            self._pending_root_messages.append(control_message)
+            logger.info(
+                "Root Agent 尚未注册，用户消息已暂存。execution_id=%s session_id=%s message_id=%s",
+                control_message.execution_id,
+                control_message.session_id,
+                control_message.message_id,
+            )
+            return
+        self._dispatch_user_message(
+            control_message=control_message,
+            target_agent_id=target_agent_id,
+        )
+
+    def _dispatch_user_message(
+        self,
+        *,
+        control_message: TaskControlMessage,
+        target_agent_id: str,
+    ) -> None:
+        state, node = _lookup_agent(target_agent_id)
+        if state is None and node is None:
+            self._publish_agent_message(
+                agent_id=target_agent_id,
+                agent_name="Unknown Agent",
+                content="目标 Agent 上下文不存在，无法继续按该 Agent 对话。",
+                source_user_message_id=control_message.message_id,
+            )
+            return
+
+        if self._should_use_readonly_followup(state=state, node=node):
+            self._run_readonly_followup(
+                control_message=control_message,
+                target_agent_id=target_agent_id,
+                state=state,
+                node=node,
+            )
+            return
+
+        self._append_user_message(
+            control_message=control_message,
+            target_agent_id=target_agent_id,
+        )
+
+    def _should_use_readonly_followup(self, *, state: Any | None, node: dict[str, Any] | None) -> bool:
+        if self._scan_completed:
+            return True
+        if state is not None and bool(getattr(state, "completed", False)):
+            return True
+        status = str((node or {}).get("status", "")).strip().lower()
+        return status in {"completed", "finished", "failed", "error", "stopped"}
+
+    def _append_user_message(
+        self,
+        *,
+        control_message: TaskControlMessage,
+        target_agent_id: str,
+    ) -> None:
+        from core.capability_hub.collab.agent_graph import graph_actions
+
+        message_data = {
+            "id": control_message.message_id,
+            "from": "user",
+            "to": target_agent_id,
+            "content": control_message.content or "",
+            "message_type": "instruction",
+            "priority": "high",
+            "timestamp": control_message.created_at,
+            "delivered": True,
+            "read": False,
+        }
+        graph_actions._agent_messages.setdefault(target_agent_id, []).append(message_data)
+        logger.info(
+            "用户消息已投递到 Agent 消息队列。execution_id=%s session_id=%s agent_id=%s message_id=%s",
+            control_message.execution_id,
+            control_message.session_id,
+            target_agent_id,
+            control_message.message_id,
+        )
+
+    def _run_readonly_followup(
+        self,
+        *,
+        control_message: TaskControlMessage,
+        target_agent_id: str,
+        state: Any | None,
+        node: dict[str, Any] | None,
+    ) -> None:
+        if state is None:
+            self._publish_agent_message(
+                agent_id=target_agent_id,
+                agent_name=_agent_name(target_agent_id=target_agent_id, state=state, node=node),
+                content="目标 Agent 状态不存在，无法读取保留上下文回答。",
+                source_user_message_id=control_message.message_id,
+            )
+            return
+
+        user_question = control_message.content or ""
+        agent_name = _agent_name(target_agent_id=target_agent_id, state=state, node=node)
+        try:
+            response_content = _generate_readonly_response(
+                state=state,
+                user_question=user_question,
+            )
+        except Exception as exc:
+            logger.exception(
+                "只读问答生成失败。execution_id=%s session_id=%s agent_id=%s message_id=%s",
+                control_message.execution_id,
+                control_message.session_id,
+                target_agent_id,
+                control_message.message_id,
+            )
+            response_content = f"只读问答生成失败：{_describe_exception_briefly(exc)}"
+
+        state.add_message("user", user_question)
+        state.add_message("assistant", response_content)
+        self._publish_agent_message(
+            agent_id=target_agent_id,
+            agent_name=agent_name,
+            content=response_content,
+            source_user_message_id=control_message.message_id,
+        )
+
+    def _publish_agent_message(
+        self,
+        *,
+        agent_id: str,
+        agent_name: str,
+        content: str,
+        source_user_message_id: str | None,
+    ) -> None:
+        self._emitter.publish(
+            event_type="agent_message",
+            payload={
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "role": "assistant",
+                "content": content,
+                "mode": "readonly_followup",
+                "source_user_message_id": source_user_message_id,
+            },
+        )
+
+    def _resolve_target_agent_id(self, requested_agent_id: str | None) -> str | None:
+        if requested_agent_id:
+            return requested_agent_id
+
+        from core.capability_hub.collab.agent_graph import graph_actions
+
+        root_agent_id = graph_actions._root_agent_id
+        if root_agent_id:
+            return root_agent_id
+
+        for agent_id, node in graph_actions._agent_graph.get("nodes", {}).items():
+            if node.get("parent_id") is None:
+                return str(agent_id)
+        return None
+
+    def _flush_pending_root_messages(self) -> None:
+        if not self._pending_root_messages:
+            return
+
+        target_agent_id = self._resolve_target_agent_id(None)
+        if target_agent_id is None:
+            return
+
+        pending_messages = list(self._pending_root_messages)
+        self._pending_root_messages.clear()
+        for control_message in pending_messages:
+            self._dispatch_user_message(
+                control_message=control_message,
+                target_agent_id=target_agent_id,
+            )
+
+    def _send_status(self, payload: dict[str, Any]) -> None:
+        status_payload = {
+            **payload,
+            "execution_id": self._task_message.execution_id,
+            "session_id": self._task_message.session_id,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        try:
+            self._status_queue.put(status_payload)
+        except Exception:
+            logger.exception(
+                "发送交互运行时状态失败。execution_id=%s session_id=%s payload_type=%s",
+                self._task_message.execution_id,
+                self._task_message.session_id,
+                payload.get("type"),
+            )
+
+
+def finalize_interaction_runtime(*, tracer: Tracer) -> None:
+    """结束交互运行时并清理保留的扫描资源。"""
+    tracer.cleanup()
+    cleanup_runtime()
+    clear_agent_runtime_state()
+
+
+def clear_agent_runtime_state() -> None:
+    """清理 Agent 图、实例和消息缓存。"""
+    from core.capability_hub.collab.agent_graph import graph_actions
+
+    graph_actions._agent_graph["nodes"].clear()
+    graph_actions._agent_graph["edges"].clear()
+    graph_actions._agent_messages.clear()
+    graph_actions._running_agents.clear()
+    graph_actions._agent_instances.clear()
+    graph_actions._agent_states.clear()
+    graph_actions._root_agent_id = None
+
+
+def build_runtime_missing_event_payload(*, control_message: TaskControlMessage) -> dict[str, Any]:
+    return {
+        "event_id": f"evt_{uuid4().hex}",
+        "task_id": control_message.task_id,
+        "session_id": control_message.session_id,
+        "execution_id": control_message.execution_id,
+        "seq": 0,
+        "event_type": "runtime_missing",
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "payload": {
+            "message": RUNTIME_MISSING_MESSAGE,
+            "execution_id": control_message.execution_id,
+            "session_id": control_message.session_id,
+        },
+    }
+
+
+def _coerce_control_message(raw_message: Any) -> TaskControlMessage:
+    if isinstance(raw_message, TaskControlMessage):
+        return raw_message
+    if isinstance(raw_message, dict):
+        return TaskControlMessage.from_raw(raw_message)
+    raise TypeError("交互控制消息类型无效。")
+
+
+def _lookup_agent(target_agent_id: str) -> tuple[Any | None, dict[str, Any] | None]:
+    from core.capability_hub.collab.agent_graph import graph_actions
+
+    state = graph_actions._agent_states.get(target_agent_id)
+    node = graph_actions._agent_graph.get("nodes", {}).get(target_agent_id)
+    return state, node
+
+
+def _agent_name(
+    *,
+    target_agent_id: str,
+    state: Any | None,
+    node: dict[str, Any] | None,
+) -> str:
+    if state is not None and getattr(state, "agent_name", None):
+        return str(state.agent_name)
+    if node and node.get("name"):
+        return str(node["name"])
+    return target_agent_id
+
+
+def _generate_readonly_response(*, state: Any, user_question: str) -> str:
+    messages = _build_readonly_messages(state=state, user_question=user_question)
+    completion_args = _build_readonly_completion_args(messages=messages)
+    response = call_llm_completion(completion_args)
+    content = _extract_completion_content(response)
+    cleaned_content = clean_content(content)
+    if cleaned_content:
+        return cleaned_content
+    return "保留上下文不足，无法生成可靠回答。请查看已生成的报告、漏洞列表和证据链。"
+
+
+def _build_readonly_messages(*, state: Any, user_question: str) -> list[dict[str, str]]:
+    history = _normalize_history(getattr(state, "messages", []))
+    context_message = {
+        "role": "user",
+        "content": (
+            "<agent_context>\n"
+            f"Agent ID: {getattr(state, 'agent_id', '')}\n"
+            f"Agent name: {getattr(state, 'agent_name', '')}\n"
+            f"Parent agent ID: {getattr(state, 'parent_id', None)}\n"
+            f"Assigned task: {_stringify_content(getattr(state, 'task', ''))}\n"
+            f"Final result: {_stringify_content(getattr(state, 'final_result', None))}\n"
+            "</agent_context>"
+        ),
+    }
+    return [
+        {"role": "system", "content": _READONLY_SYSTEM_INSTRUCTION},
+        context_message,
+        *history[-80:],
+        {"role": "user", "content": user_question},
+    ]
+
+
+def _normalize_history(raw_messages: Any) -> list[dict[str, str]]:
+    if not isinstance(raw_messages, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_messages:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role", "user")).strip().lower()
+        if role not in {"system", "user", "assistant"}:
+            role = "user"
+        content = _stringify_content(item.get("content", ""))
+        if content:
+            normalized.append({"role": role, "content": content})
+    return normalized
+
+
+def _stringify_content(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    try:
+        return json.dumps(content, ensure_ascii=False, default=str)
+    except TypeError:
+        return str(content)
+
+
+def _build_readonly_completion_args(*, messages: list[dict[str, str]]) -> dict[str, Any]:
+    from core.ai_gateway.config import LLMConfig
+
+    llm_config = LLMConfig(skills=[])
+    completion_args: dict[str, Any] = {
+        "model": llm_config.model_name,
+        "messages": messages,
+        "timeout": llm_config.timeout,
+    }
+    if api_key := Config.get("llm_api_key"):
+        completion_args["api_key"] = api_key
+    if api_base := (
+        Config.get("llm_api_base")
+        or Config.get("openai_api_base")
+        or Config.get("litellm_base_url")
+        or Config.get("ollama_api_base")
+    ):
+        completion_args["api_base"] = api_base
+
+    reasoning_effort = Config.get("specter_reasoning_effort")
+    if reasoning_effort and _supports_reasoning(model_name=str(llm_config.model_name)):
+        completion_args["reasoning_effort"] = reasoning_effort
+    return completion_args
+
+
+def _supports_reasoning(*, model_name: str) -> bool:
+    try:
+        from litellm import supports_reasoning
+
+        return bool(supports_reasoning(model=model_name))
+    except Exception:
+        return False
+
+
+def _extract_completion_content(response: Any) -> str:
+    if response and getattr(response, "choices", None):
+        message = response.choices[0].message
+        content = getattr(message, "content", None) or ""
+        if content:
+            return str(content)
+        refusal = getattr(message, "refusal", None) or ""
+        return str(refusal)
+    return ""
+
+
+def call_llm_completion(completion_args: dict[str, Any]) -> Any:
+    from core.ai_gateway.client import call_llm_completion as _call_llm_completion
+
+    return _call_llm_completion(completion_args)
+
+
+def clean_content(content: str) -> str:
+    from core.ai_gateway.utils import clean_content as _clean_content
+
+    return _clean_content(content)
+
+
+def _describe_exception_briefly(exc: Exception) -> str:
+    try:
+        from core.ai_gateway.client import describe_exception_briefly
+
+        return describe_exception_briefly(exc)
+    except Exception:
+        return f"{type(exc).__name__}: {exc}"
+
+
+async def _sleep(seconds: float) -> None:
+    import asyncio
+
+    await asyncio.sleep(seconds)

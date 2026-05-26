@@ -335,3 +335,46 @@ class TaskCancelMessage:
             engine_type=_parse_engine_type(raw),
             command=command,
         )
+
+
+@dataclass(frozen=True)
+class TaskControlMessage:
+    """引擎交互控制消息。"""
+
+    message_id: str
+    command: str
+    task_id: str
+    session_id: str
+    execution_id: str
+    engine_type: str
+    created_at: str
+    target_agent_id: str | None = None
+    content: str | None = None
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "TaskControlMessage":
+        command = str(raw.get("command", "")).strip().lower()
+        if command not in {"user_message", "end_interaction"}:
+            raise ValueError("控制消息字段 command 必须为 user_message 或 end_interaction。")
+
+        execution_id = str(raw.get("execution_id", "")).strip()
+        if not execution_id:
+            raise ValueError("控制消息缺少 execution_id。")
+
+        content = str(raw.get("content", "")).strip()
+        if command == "user_message" and not content:
+            raise ValueError("控制消息 user_message 缺少 content。")
+
+        target_agent_id = str(raw.get("target_agent_id", "")).strip() or None
+
+        return cls(
+            message_id=_require_non_empty_str(raw, "message_id"),
+            command=command,
+            task_id=_require_non_empty_str(raw, "task_id"),
+            session_id=_require_non_empty_str(raw, "session_id"),
+            execution_id=execution_id,
+            engine_type=_parse_engine_type(raw),
+            created_at=_require_non_empty_str(raw, "created_at"),
+            target_agent_id=target_agent_id,
+            content=content or None,
+        )

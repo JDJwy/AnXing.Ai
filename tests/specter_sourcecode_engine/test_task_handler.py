@@ -37,6 +37,8 @@ def _build_config(tmp_path: Path) -> SpecterControlPlaneBridgeConfig:
         task_routing_key="task.scan.specter_sourcecode_agent_engine",
         task_cancel_queue="engine.task.cancel.specter_sourcecode_agent_engine",
         task_cancel_routing_key="task.cancel.specter_sourcecode_agent_engine",
+        task_control_queue="engine.task.control.specter_sourcecode_agent_engine",
+        task_control_routing_key="task.control.specter_sourcecode_agent_engine",
         task_artifact_refresh_reply_queue="engine.task.artifact_refresh.specter_sourcecode_agent_engine",
         task_artifact_refresh_reply_routing_key=(
             "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine"

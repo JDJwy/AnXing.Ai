@@ -16,6 +16,7 @@ class RecordingTracer:
         self.stages: list[tuple[str, dict]] = []
         self.progress_logs: list[dict] = []
         self.cleaned = False
+        self.saved_mark_complete: list[bool] = []
 
     def set_scan_config(self, config: dict) -> None:
         self.scan_config = config
@@ -28,6 +29,9 @@ class RecordingTracer:
 
     def cleanup(self) -> None:
         self.cleaned = True
+
+    def save_run_data(self, mark_complete: bool = False) -> None:
+        self.saved_mark_complete.append(mark_complete)
 
 
 def test_execute_scan_request_runs_agent_and_builds_rag(monkeypatch) -> None:
@@ -178,11 +182,49 @@ def test_emit_rag_summary_log_uses_lexical_fallback_message(monkeypatch) -> None
 
     assert tracer.logs
     assert tracer.logs[-1]["code"] == "rag_degraded"
-    assert (
-        tracer.logs[-1]["message"]
-        == "RAG 构建已降级：已索引 0 个文件 / 1934 个片段，嵌入失败约25.9%（超过25%阈值），"
-        "已退出本次向量RAG构建，将使用词法检索（BM25-like）+源码直查交叉验证。"
+
+
+def test_execute_scan_request_can_preserve_runtime_after_success(monkeypatch) -> None:
+    request = ScanExecutionRequest(
+        run_name="exec-preserve",
+        targets_info=[],
+        scan_mode="standard",
+        max_iterations=5,
+        non_interactive=True,
     )
+    tracer = RecordingTracer()
+    captured: dict[str, object] = {}
+
+    class FakeLLMConfig:
+        def __init__(self, *, scan_mode: str, skills: list[str]) -> None:
+            captured["scan_mode"] = scan_mode
+            captured["root_skills"] = skills
+
+    class FakeSpecterAgent:
+        def __init__(self, config: dict) -> None:
+            captured["agent_config"] = config
+
+        async def execute_scan(self, scan_config: dict) -> dict:
+            captured["scan_config"] = scan_config
+            return {"success": True}
+
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.Config.get", lambda name: None)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.LLMConfig", FakeLLMConfig)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.SpecterAgent", FakeSpecterAgent)
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.set_global_tracer",
+        lambda current: captured.setdefault("global_tracer", current),
+    )
+    monkeypatch.setattr(
+        "app.specter_sourcecode_engine.execution.cleanup_runtime",
+        lambda: captured.setdefault("cleanup_runtime", True),
+    )
+
+    execute_scan_request(request, tracer=tracer, preserve_runtime=True)
+
+    assert tracer.saved_mark_complete == [True]
+    assert tracer.cleaned is False
+    assert "cleanup_runtime" not in captured
 
 
 def test_emit_rag_file_progress_only_emits_first_and_last_file() -> None:

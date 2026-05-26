@@ -29,6 +29,7 @@ def execute_scan_request(
     request: ScanExecutionRequest,
     *,
     tracer: Tracer | None = None,
+    preserve_runtime: bool = False,
 ) -> None:
     """执行 bridge 内部的源码扫描编排。"""
     logger.info("事件=scan_config 说明=初始化桥接扫描配置")
@@ -75,6 +76,7 @@ def execute_scan_request(
         has_local_sources=bool(request.local_sources),
     )
 
+    scan_succeeded = False
     try:
         _notify_tracer_stage(active_tracer, "running_scan", message="开始执行扫描任务")
         agent = SpecterAgent(agent_config)
@@ -97,14 +99,18 @@ def execute_scan_request(
                 active_tracer.final_scan_result,
             )
         logger.info("事件=scan_complete 说明=桥接扫描执行完成")
+        scan_succeeded = True
     except Exception as exc:
         logger.exception("事件=scan_exception 说明=扫描异常")
         logger.info("事件=scan_exception 说明=扫描异常 字段=error=%s", exc)
         _dump_tracer_diagnostics()
         raise
     finally:
-        active_tracer.cleanup()
-        cleanup_runtime()
+        if preserve_runtime and scan_succeeded:
+            active_tracer.save_run_data(mark_complete=True)
+        else:
+            active_tracer.cleanup()
+            cleanup_runtime()
 
 
 def _build_scan_config(request: ScanExecutionRequest) -> dict[str, Any]:
