@@ -344,6 +344,7 @@ def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
 def test_run_llm_preflight_uses_current_env(monkeypatch, tmp_path) -> None:
     handler = TaskHandler(config=_build_config(tmp_path))
     captured: dict[str, object] = {}
+    selected_modes: list[str] = []
 
     def fake_preflight(*, model_name: str, timeout_sec: int, api_key, api_base):
         captured["model_name"] = model_name
@@ -357,6 +358,7 @@ def test_run_llm_preflight_uses_current_env(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("LLM_API_BASE", "https://example.com/v1")
     monkeypatch.setenv("LLM_TIMEOUT", "40")
     monkeypatch.setattr("core.ai_gateway.client.run_llm_preflight_check", fake_preflight)
+    monkeypatch.setattr("core.ai_gateway.client.set_completion_mode", selected_modes.append)
 
     handler._run_llm_preflight(execution_id="exec-1")
 
@@ -366,6 +368,7 @@ def test_run_llm_preflight_uses_current_env(monkeypatch, tmp_path) -> None:
         "api_key": "k",
         "api_base": "https://example.com/v1",
     }
+    assert selected_modes == ["stream"]
 
 
 def test_upload_artifacts_emits_ready_events(monkeypatch, tmp_path) -> None:

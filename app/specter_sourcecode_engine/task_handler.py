@@ -398,7 +398,7 @@ class TaskHandler:
         )
 
     def _run_llm_preflight(self, *, execution_id: str) -> None:
-        from core.ai_gateway.client import run_llm_preflight_check
+        from core.ai_gateway.client import run_llm_preflight_check, set_completion_mode
 
         model_name = (Config.get("specter_llm") or "").strip()
         if not model_name:
@@ -430,6 +430,7 @@ class TaskHandler:
             api_key=api_key,
             api_base=api_base,
         )
+        set_completion_mode(mode)
         logger.info(
             "源码扫描 LLM 预检通过。execution_id=%s model=%s mode=%s",
             execution_id,
