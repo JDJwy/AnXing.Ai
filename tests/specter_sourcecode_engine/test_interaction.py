@@ -122,6 +122,37 @@ def test_user_message_is_injected_into_running_root_agent() -> None:
         clear_agent_runtime_state()
 
 
+def test_user_message_with_null_target_agent_id_routes_to_running_root_agent() -> None:
+    clear_agent_runtime_state()
+    try:
+        state = _register_agent(completed=False)
+        runtime = _build_runtime()
+
+        runtime._handle_control_message(
+            TaskControlMessage.from_raw(
+                {
+                    "message_id": "msg-1",
+                    "command": "user_message",
+                    "task_id": "task-1",
+                    "session_id": "session-1",
+                    "execution_id": "exec-1",
+                    "engine_type": CANONICAL_ENGINE_TYPE,
+                    "target_agent_id": None,
+                    "content": "你是谁",
+                    "created_at": "2026-05-26T10:00:00Z",
+                }
+            )
+        )
+
+        from core.capability_hub.collab.agent_graph import graph_actions
+
+        queued_messages = graph_actions._agent_messages[state.agent_id]
+        assert queued_messages[0]["to"] == state.agent_id
+        assert queued_messages[0]["content"] == "你是谁"
+    finally:
+        clear_agent_runtime_state()
+
+
 def test_completed_agent_user_message_uses_readonly_followup(monkeypatch) -> None:
     clear_agent_runtime_state()
     try:

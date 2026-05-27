@@ -205,6 +205,26 @@ def test_task_control_message_from_raw_user_message() -> None:
     assert message.content == "请解释这个漏洞"
 
 
+def test_task_control_message_from_raw_user_message_allows_null_target_agent_id() -> None:
+    message = TaskControlMessage.from_raw(
+        {
+            "message_id": "msg-1",
+            "command": "user_message",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "target_agent_id": None,
+            "content": "你是谁",
+            "created_at": "2026-05-26T10:00:00Z",
+        }
+    )
+
+    assert message.command == "user_message"
+    assert message.target_agent_id is None
+    assert message.content == "你是谁"
+
+
 def test_task_control_message_from_raw_end_interaction() -> None:
     message = TaskControlMessage.from_raw(
         {

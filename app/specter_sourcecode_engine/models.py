@@ -365,7 +365,7 @@ class TaskControlMessage:
         if command == "user_message" and not content:
             raise ValueError("控制消息 user_message 缺少 content。")
 
-        target_agent_id = str(raw.get("target_agent_id", "")).strip() or None
+        target_agent_id = _optional_control_str(raw.get("target_agent_id"))
 
         return cls(
             message_id=_require_non_empty_str(raw, "message_id"),
@@ -378,3 +378,12 @@ class TaskControlMessage:
             target_agent_id=target_agent_id,
             content=content or None,
         )
+
+
+def _optional_control_str(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"none", "null"}:
+        return None
+    return text
