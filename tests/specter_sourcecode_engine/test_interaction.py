@@ -147,19 +147,24 @@ def test_completed_agent_user_message_uses_readonly_followup(monkeypatch) -> Non
 
         runtime._handle_control_message(_build_control_message(target_agent_id=state.agent_id))
 
-        assert emitter.events == [
-            (
-                "agent_message",
-                {
-                    "agent_id": state.agent_id,
-                    "agent_name": "Root Agent",
-                    "role": "assistant",
-                    "content": "只读回答:请解释这个风险",
-                    "mode": "readonly_followup",
-                    "source_user_message_id": "msg-1",
-                },
-            )
-        ]
+        assert len(emitter.events) == 1
+        event_type, payload = emitter.events[0]
+        assert event_type == "agent_message"
+        assert payload["id"] == "agent_reply_msg-1"
+        assert payload["message_id"] == "agent_reply_msg-1"
+        assert payload["agent_id"] == state.agent_id
+        assert payload["agentId"] == state.agent_id
+        assert payload["agent_name"] == "Root Agent"
+        assert payload["agentName"] == "Root Agent"
+        assert payload["role"] == "assistant"
+        assert payload["type"] == "text"
+        assert payload["message_type"] == "text"
+        assert payload["content"] == "只读回答:请解释这个风险"
+        assert payload["mode"] == "readonly_followup"
+        assert payload["source_user_message_id"] == "msg-1"
+        assert payload["sourceUserMessageId"] == "msg-1"
+        assert payload["created_at"].endswith("Z")
+        assert payload["createdAt"] == payload["created_at"]
         assert state.messages[-1]["content"] == "只读回答:请解释这个风险"
     finally:
         clear_agent_runtime_state()

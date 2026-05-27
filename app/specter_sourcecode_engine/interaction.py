@@ -275,15 +275,30 @@ class InteractionRuntime:
         content: str,
         source_user_message_id: str | None,
     ) -> None:
+        created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        message_id = (
+            f"agent_reply_{source_user_message_id}"
+            if source_user_message_id
+            else f"msg_{uuid4().hex}"
+        )
         self._emitter.publish(
             event_type="agent_message",
             payload={
+                "id": message_id,
+                "message_id": message_id,
                 "agent_id": agent_id,
+                "agentId": agent_id,
                 "agent_name": agent_name,
+                "agentName": agent_name,
                 "role": "assistant",
+                "type": "text",
+                "message_type": "text",
                 "content": content,
+                "created_at": created_at,
+                "createdAt": created_at,
                 "mode": "readonly_followup",
                 "source_user_message_id": source_user_message_id,
+                "sourceUserMessageId": source_user_message_id,
             },
         )
 

@@ -93,11 +93,16 @@ def execute_scan_request(
                 )
             raise ScanExecutionFailedError(error_msg, details=error_details)
 
-        if active_tracer.final_scan_result:
-            logger.info(
-                "事件=scan_result 说明=扫描最终结果 字段=result=%s",
-                active_tracer.final_scan_result,
+        if not active_tracer.final_scan_result:
+            logger.info("事件=scan_missing_finish_scan 说明=扫描未通过 finish_scan 生成最终结果")
+            raise ScanExecutionFailedError(
+                "扫描未通过 finish_scan 生成最终结果, 拒绝写入成功终态。"
             )
+
+        logger.info(
+            "事件=scan_result 说明=扫描最终结果 字段=result=%s",
+            active_tracer.final_scan_result,
+        )
         logger.info("事件=scan_complete 说明=桥接扫描执行完成")
         scan_succeeded = True
     except Exception as exc:

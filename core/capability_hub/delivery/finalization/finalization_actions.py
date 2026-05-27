@@ -17,7 +17,10 @@ def _validate_root_agent(agent_state: Any) -> dict[str, Any] | None:
 
 def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
     try:
-        from core.capability_hub.collab.agent_graph.graph_actions import _agent_graph
+        from core.capability_hub.collab.agent_graph.graph_actions import (
+            _agent_graph,
+            _running_agents,
+        )
 
         if agent_state and agent_state.agent_id:
             current_agent_id = agent_state.agent_id
@@ -27,12 +30,14 @@ def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
         active_agents = []
         stopping_agents = []
 
+        seen_agent_ids: set[str] = set()
         for agent_id, node in _agent_graph["nodes"].items():
             if agent_id == current_agent_id:
                 continue
 
             status = node.get("status", "unknown")
             if status == "running":
+                seen_agent_ids.add(agent_id)
                 active_agents.append(
                     {
                         "id": agent_id,
@@ -42,6 +47,7 @@ def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
                     }
                 )
             elif status == "stopping":
+                seen_agent_ids.add(agent_id)
                 stopping_agents.append(
                     {
                         "id": agent_id,
@@ -50,6 +56,15 @@ def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
                         "status": status,
                     }
                 )
+
+        active_agents.extend(
+            _collect_live_thread_agents(
+                current_agent_id=current_agent_id,
+                seen_agent_ids=seen_agent_ids,
+                agent_graph=_agent_graph,
+                running_agents=_running_agents,
+            )
+        )
 
         if active_agents or stopping_agents:
             response: dict[str, Any] = {
@@ -82,6 +97,33 @@ def _check_active_agents(agent_state: Any = None) -> dict[str, Any] | None:
         logging.exception("Error checking active agents")
 
     return None
+
+
+def _collect_live_thread_agents(
+    *,
+    current_agent_id: str,
+    seen_agent_ids: set[str],
+    agent_graph: dict[str, Any],
+    running_agents: dict[str, Any],
+) -> list[dict[str, Any]]:
+    live_agents: list[dict[str, Any]] = []
+    for agent_id, thread in running_agents.items():
+        if agent_id == current_agent_id or agent_id in seen_agent_ids:
+            continue
+        if not thread.is_alive():
+            continue
+
+        node = agent_graph["nodes"].get(agent_id, {})
+        live_agents.append(
+            {
+                "id": agent_id,
+                "name": node.get("name", "Unknown"),
+                "task": node.get("task", "Unknown task")[:300],
+                "status": node.get("status", "unknown"),
+                "thread_alive": True,
+            }
+        )
+    return live_agents
 
 
 _FINDING_COUNT_RE_FRAGMENT = (

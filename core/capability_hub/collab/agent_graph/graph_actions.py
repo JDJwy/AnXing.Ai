@@ -1,11 +1,7 @@
 import threading
-from datetime import datetime, timezone
-
-UTC = timezone.utc
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from app.agents.rag_capability import filter_rag_related_skills, resolve_scan_rag_capability
-from app.agents.skill_policy import ROOT_AGENT_SKILL
 from core.capability_hub.capability_registry import register_tool
 
 
@@ -67,7 +63,9 @@ def _build_agent_delegation_xml(state: Any, parent_name: str, context_status: st
 
 
 def _run_agent_in_thread(
-    agent: Any, state: Any, inherited_messages: list[dict[str, Any]]
+    agent: Any,
+    state: Any,
+    inherited_messages: list[dict[str, Any]],
 ) -> dict[str, Any]:
     try:
         if inherited_messages:
@@ -213,6 +211,12 @@ def create_agent(
     skills: str | None = None,
 ) -> dict[str, Any]:
     try:
+        from app.agents.rag_capability import (
+            filter_rag_related_skills,
+            resolve_scan_rag_capability,
+        )
+        from app.agents.skill_policy import ROOT_AGENT_SKILL
+
         parent_id = agent_state.agent_id
         rag_gate = resolve_scan_rag_capability()
         rag_available = bool(rag_gate.get("rag_available"))

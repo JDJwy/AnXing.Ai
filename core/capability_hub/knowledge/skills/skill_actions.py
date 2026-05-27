@@ -1,6 +1,5 @@
 from typing import Any
 
-from app.agents.rag_capability import filter_rag_related_skills, resolve_scan_rag_capability
 from core.capability_hub.capability_registry import register_tool
 
 
@@ -20,6 +19,10 @@ def _parse_skill_list(skills: str | None) -> list[str]:
 @register_tool(sandbox_execution=False)
 def load_skill(agent_state: Any, skills: str) -> dict[str, Any]:
     try:
+        from app.agents.rag_capability import (
+            filter_rag_related_skills,
+            resolve_scan_rag_capability,
+        )
         from core.capability_hub.collab.agent_graph.graph_actions import _agent_instances
         from core.skills import get_all_skill_names, validate_skill_names
 
