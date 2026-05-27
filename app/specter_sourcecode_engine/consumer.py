@@ -5,13 +5,24 @@ import json
 import logging
 import multiprocessing
 import os
+import queue
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
-from app.specter_sourcecode_engine.models import TaskCancelMessage, TaskScanMessage
+from app.specter_sourcecode_engine.interaction import (
+    SCAN_COMPLETED_READY,
+    build_runtime_missing_event_payload,
+)
+from app.specter_sourcecode_engine.models import (
+    TaskCancelMessage,
+    TaskControlMessage,
+    TaskScanMessage,
+)
 from app.specter_sourcecode_engine.publisher import RabbitMQEventPublisher, import_pika
 from app.specter_sourcecode_engine.task_handler import TaskHandler
 from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
@@ -104,11 +115,15 @@ class _TaskExecutionProcess:
         config: SpecterControlPlaneBridgeConfig,
         task_message: TaskScanMessage,
     ) -> None:
+        self._control_queue = multiprocessing.Queue()
+        self._status_queue = multiprocessing.Queue()
         self._process = multiprocessing.Process(
             target=_run_task_execution_process,
             kwargs={
                 "config": config,
                 "task_message": task_message,
+                "control_queue": self._control_queue,
+                "status_queue": self._status_queue,
             },
         )
 
@@ -139,6 +154,143 @@ class _TaskExecutionProcess:
             return
         self._process.kill()
 
+    def send_control(self, control_message: TaskControlMessage) -> None:
+        self._control_queue.put(control_message)
+
+    def poll_status(self, *, timeout: float) -> dict[str, object] | None:
+        try:
+            status = self._status_queue.get(timeout=max(timeout, 0))
+        except queue.Empty:
+            return None
+        if isinstance(status, dict):
+            return status
+        logger.warning("收到无效的子进程状态消息，已忽略。status=%r", status)
+        return None
+
+    def close_queues(self) -> None:
+        for ipc_queue in (self._control_queue, self._status_queue):
+            try:
+                ipc_queue.close()
+            except Exception:
+                logger.debug("关闭子进程 IPC 队列时出现异常，已忽略。", exc_info=True)
+
+
+@dataclass
+class _InteractionRuntimeEntry:
+    """父进程保存的交互运行时路由项。"""
+
+    execution_id: str
+    session_id: str
+    process: _TaskExecutionProcess
+    scan_ready: bool = False
+
+
+class _InteractionRuntimeRegistry:
+    """维护等待态和扫描中子进程的控制消息路由。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_execution_id: dict[str, _InteractionRuntimeEntry] = {}
+        self._session_to_execution_id: dict[str, str] = {}
+
+    def register_runtime(
+        self,
+        *,
+        execution_id: str,
+        session_id: str,
+        process: _TaskExecutionProcess,
+    ) -> None:
+        with self._lock:
+            entry = _InteractionRuntimeEntry(
+                execution_id=execution_id,
+                session_id=session_id,
+                process=process,
+            )
+            self._by_execution_id[execution_id] = entry
+            self._session_to_execution_id[session_id] = execution_id
+        logger.info(
+            "交互运行时已注册。execution_id=%s session_id=%s child_pid=%s",
+            execution_id,
+            session_id,
+            process.pid,
+        )
+
+    def mark_scan_ready(self, *, execution_id: str) -> None:
+        with self._lock:
+            entry = self._by_execution_id.get(execution_id)
+            if entry is not None:
+                entry.scan_ready = True
+
+    def route_control(self, *, control_message: TaskControlMessage) -> bool:
+        entry = self._find_entry(control_message=control_message)
+        if entry is None:
+            return False
+        if not entry.process.is_alive():
+            self.remove_runtime(execution_id=entry.execution_id)
+            return False
+        entry.process.send_control(control_message)
+        logger.info(
+            "控制消息已路由到交互运行时。execution_id=%s session_id=%s command=%s message_id=%s",
+            control_message.execution_id,
+            control_message.session_id,
+            control_message.command,
+            control_message.message_id,
+        )
+        return True
+
+    def remove_runtime(self, *, execution_id: str) -> None:
+        entry: _InteractionRuntimeEntry | None
+        with self._lock:
+            entry = self._by_execution_id.pop(execution_id, None)
+            if entry is not None:
+                self._session_to_execution_id.pop(entry.session_id, None)
+        if entry is not None:
+            entry.process.close_queues()
+            logger.info(
+                "交互运行时已移除。execution_id=%s session_id=%s child_pid=%s",
+                entry.execution_id,
+                entry.session_id,
+                entry.process.pid,
+            )
+
+    def reap_finished(self) -> None:
+        with self._lock:
+            finished_entries = [
+                entry
+                for entry in self._by_execution_id.values()
+                if not entry.process.is_alive()
+            ]
+        for entry in finished_entries:
+            entry.process.join(timeout=0.1)
+            self.remove_runtime(execution_id=entry.execution_id)
+
+    def close_all(self) -> None:
+        with self._lock:
+            entries = list(self._by_execution_id.values())
+        for entry in entries:
+            if entry.process.is_alive():
+                logger.info(
+                    "bridge 关闭，开始终止保留的交互运行时。execution_id=%s session_id=%s",
+                    entry.execution_id,
+                    entry.session_id,
+                )
+                _terminate_task_process(task_process=entry.process)
+            self.remove_runtime(execution_id=entry.execution_id)
+
+    def _find_entry(
+        self,
+        *,
+        control_message: TaskControlMessage,
+    ) -> _InteractionRuntimeEntry | None:
+        with self._lock:
+            entry = self._by_execution_id.get(control_message.execution_id)
+            if entry is not None:
+                return entry
+            execution_id = self._session_to_execution_id.get(control_message.session_id)
+            if execution_id:
+                return self._by_execution_id.get(execution_id)
+            return None
+
 
 class TaskConsumer:
     """轮询 RabbitMQ 的源码引擎任务消费器。"""
@@ -159,9 +311,13 @@ class TaskConsumer:
         self._cancellation_registry = _CancellationRegistry(
             storage_path=config.workdir / "cancelled_executions.json",
         )
+        self._interaction_registry = _InteractionRuntimeRegistry()
         self._cancel_listener_stop = threading.Event()
         self._cancel_listener_ready = threading.Event()
         self._cancel_listener_thread: threading.Thread | None = None
+        self._control_listener_stop = threading.Event()
+        self._control_listener_ready = threading.Event()
+        self._control_listener_thread: threading.Thread | None = None
         self._process_factory = _TaskExecutionProcess
         self._ensure_main_connection()
 
@@ -207,9 +363,10 @@ class TaskConsumer:
             try:
                 self._open_main_connection()
                 logger.info(
-                    "主任务消费连接已建立。queue=%s cancel_queue=%s",
+                    "主任务消费连接已建立。queue=%s cancel_queue=%s control_queue=%s",
                     self._config.task_queue,
                     self._config.task_cancel_queue,
+                    self._config.task_control_queue,
                 )
                 return
             except Exception:
@@ -326,6 +483,12 @@ class TaskConsumer:
             queue=self._config.task_cancel_queue,
             routing_key=self._config.task_cancel_routing_key,
         )
+        channel.queue_declare(queue=self._config.task_control_queue, durable=True)
+        channel.queue_bind(
+            exchange=self._config.task_exchange,
+            queue=self._config.task_control_queue,
+            routing_key=self._config.task_control_routing_key,
+        )
         channel.queue_declare(
             queue=self._config.task_artifact_refresh_reply_queue,
             durable=True,
@@ -347,13 +510,16 @@ class TaskConsumer:
             else:
                 raise
         self._start_cancel_listener()
+        self._start_control_listener()
         logger.info(
-            "源码引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s",
+            "源码引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s control_queue=%s",
             self._config.task_queue,
             self._config.task_cancel_queue,
+            self._config.task_control_queue,
         )
         while True:
             self._ensure_main_connection()
+            self._interaction_registry.reap_finished()
             try:
                 self._drain_pending_cancel_messages(max_messages=20)
                 method_frame, _, body = self._channel.basic_get(
@@ -391,10 +557,16 @@ class TaskConsumer:
 
     def close(self) -> None:
         self._cancel_listener_stop.set()
+        self._control_listener_stop.set()
         if self._cancel_listener_thread is not None and self._cancel_listener_thread.is_alive():
             self._cancel_listener_thread.join(
                 timeout=max(self._config.poll_interval_sec, 1.0) + 1.0
             )
+        if self._control_listener_thread is not None and self._control_listener_thread.is_alive():
+            self._control_listener_thread.join(
+                timeout=max(self._config.poll_interval_sec, 1.0) + 1.0
+            )
+        self._interaction_registry.close_all()
         self._publisher.close()
         self._close_main_connection()
 
@@ -435,6 +607,7 @@ class TaskConsumer:
         )
         self._publisher.declare_exchange(exchange=task_message.callback.exchange)
         task_process = self._process_factory(config=self._config, task_message=task_message)
+        scan_ready = False
         try:
             task_process.start()
             logger.info(
@@ -444,11 +617,16 @@ class TaskConsumer:
                 task_process.pid,
                 os.getpid(),
             )
+            self._interaction_registry.register_runtime(
+                execution_id=task_message.execution_id,
+                session_id=task_message.session_id,
+                process=task_process,
+            )
             self._cancellation_registry.register_active_process(
                 execution_id=task_message.execution_id,
                 process=task_process,
             )
-            while task_process.is_alive():
+            while True:
                 if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
                     logger.info(
                         "源码扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
@@ -457,8 +635,27 @@ class TaskConsumer:
                     )
                     _terminate_task_process(task_process=task_process)
                     break
-                task_process.join(timeout=max(self._config.poll_interval_sec, 0.1))
+
+                status = task_process.poll_status(
+                    timeout=max(self._config.poll_interval_sec, 0.1)
+                )
+                if status and status.get("type") == SCAN_COMPLETED_READY:
+                    scan_ready = True
+                    self._interaction_registry.mark_scan_ready(
+                        execution_id=task_message.execution_id
+                    )
+                    logger.info(
+                        "源码扫描阶段已完成，父进程将确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
+                        task_message.execution_id,
+                        task_message.session_id,
+                        task_process.pid,
+                    )
+                    return
+
                 self._service_main_connection()
+                if not task_process.is_alive():
+                    break
+
             task_process.join(timeout=0.1)
             logger.info(
                 "源码扫描子进程已结束。execution_id=%s session_id=%s child_pid=%s exitcode=%s",
@@ -480,6 +677,8 @@ class TaskConsumer:
                     f"execution_id={task_message.execution_id} exitcode={task_process.exitcode}"
                 )
         finally:
+            if not scan_ready:
+                self._interaction_registry.remove_runtime(execution_id=task_message.execution_id)
             self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
 
     def _start_cancel_listener(self) -> None:
@@ -590,6 +789,119 @@ class TaskConsumer:
             listener_name,
         )
 
+    def _start_control_listener(self) -> None:
+        if self._control_listener_thread is not None:
+            return
+        self._control_listener_thread = threading.Thread(
+            target=self._control_listener_loop,
+            name="specter-sourcecode-control-listener",
+            daemon=True,
+        )
+        self._control_listener_thread.start()
+        self._control_listener_ready.wait(timeout=max(self._config.poll_interval_sec, 1.0) + 1.0)
+        logger.info(
+            "控制消息监听线程已启动。thread_name=%s ready=%s queue=%s",
+            self._control_listener_thread.name,
+            self._control_listener_ready.is_set(),
+            self._config.task_control_queue,
+        )
+
+    def _control_listener_loop(self) -> None:
+        while not self._control_listener_stop.is_set():
+            connection = None
+            try:
+                connection = self._pika.BlockingConnection(
+                    self._pika.URLParameters(self._config.rabbitmq_url)
+                )
+                channel = connection.channel()
+                self._declare_channel_topology(channel=channel)
+                self._control_listener_ready.set()
+                logger.info(
+                    "控制消息监听连接已建立。queue=%s thread_name=%s",
+                    self._config.task_control_queue,
+                    threading.current_thread().name,
+                )
+                while not self._control_listener_stop.is_set():
+                    method_frame, _, body = channel.basic_get(
+                        queue=self._config.task_control_queue,
+                        auto_ack=False,
+                    )
+                    if method_frame is None:
+                        time.sleep(self._config.poll_interval_sec)
+                        continue
+                    self._handle_control_delivery(
+                        channel=channel,
+                        method_frame=method_frame,
+                        body=body,
+                        listener_name="后台监听器",
+                    )
+            except Exception:
+                if self._control_listener_stop.is_set():
+                    break
+                logger.exception(
+                    "控制消息监听异常，稍后重连。queue=%s",
+                    self._config.task_control_queue,
+                )
+                time.sleep(max(self._config.poll_interval_sec, 1.0))
+            finally:
+                if connection is not None and connection.is_open:
+                    connection.close()
+
+    def _handle_control_delivery(
+        self,
+        *,
+        channel,
+        method_frame,
+        body: bytes,
+        listener_name: str,
+    ) -> None:
+        try:
+            raw_message = json.loads(body.decode("utf-8"))
+            control_message = TaskControlMessage.from_raw(raw_message)
+        except Exception:
+            logger.exception(
+                "处理控制消息失败。delivery_tag=%s listener=%s",
+                method_frame.delivery_tag,
+                listener_name,
+            )
+            channel.basic_nack(
+                delivery_tag=method_frame.delivery_tag,
+                requeue=_should_requeue_current_exception(),
+            )
+            return
+
+        delivered = self._interaction_registry.route_control(control_message=control_message)
+        if not delivered:
+            self._publish_runtime_missing(control_message=control_message)
+            logger.warning(
+                "控制消息找不到对应运行时。execution_id=%s session_id=%s command=%s message_id=%s listener=%s",
+                control_message.execution_id,
+                control_message.session_id,
+                control_message.command,
+                control_message.message_id,
+                listener_name,
+            )
+
+        channel.basic_ack(delivery_tag=method_frame.delivery_tag)
+
+    def _publish_runtime_missing(self, *, control_message: TaskControlMessage) -> None:
+        payload = build_runtime_missing_event_payload(control_message=control_message)
+        routing_key = f"event.{control_message.engine_type}.runtime_missing"
+        try:
+            self._publisher.declare_exchange(exchange=self._config.event_exchange)
+            self._publisher.publish(
+                exchange=self._config.event_exchange,
+                routing_key=routing_key,
+                payload=payload,
+            )
+        except Exception:
+            logger.exception(
+                "发送运行时缺失事件失败。execution_id=%s session_id=%s routing_key=%s",
+                control_message.execution_id,
+                control_message.session_id,
+                routing_key,
+            )
+
 
 def _resolve_execution_terminal_marker(*, execution_id: str) -> Path:
     """返回执行终态标记文件路径。"""
@@ -637,8 +949,12 @@ def _run_task_execution_process(
     *,
     config: SpecterControlPlaneBridgeConfig,
     task_message: TaskScanMessage,
+    control_queue: Any,
+    status_queue: Any,
 ) -> None:
     """在子进程内执行单次扫描，便于父进程按需终止。"""
+    from app.specter_sourcecode_engine.interaction import InteractionRuntime
+
     logger.info(
         "源码扫描子进程已启动。execution_id=%s session_id=%s pid=%s parent_pid=%s callback_exchange=%s callback_routing_key=%s",
         task_message.execution_id,
@@ -651,11 +967,24 @@ def _run_task_execution_process(
     publisher = RabbitMQEventPublisher(rabbitmq_url=config.rabbitmq_url)
     handler = TaskHandler(config=config)
     emitter = TaskEventEmitter(task_message=task_message, publisher=publisher)
+    interaction_runtime = InteractionRuntime(
+        task_message=task_message,
+        control_queue=control_queue,
+        status_queue=status_queue,
+        emitter=emitter,
+        poll_interval_sec=config.poll_interval_sec,
+    )
     event_loop = asyncio.new_event_loop()
     try:
         publisher.declare_exchange(exchange=task_message.callback.exchange)
         asyncio.set_event_loop(event_loop)
-        active_task = event_loop.create_task(handler.handle(task_message=task_message, emitter=emitter))
+        active_task = event_loop.create_task(
+            handler.handle(
+                task_message=task_message,
+                emitter=emitter,
+                interaction_runtime=interaction_runtime,
+            )
+        )
         event_loop.run_until_complete(active_task)
     finally:
         try:

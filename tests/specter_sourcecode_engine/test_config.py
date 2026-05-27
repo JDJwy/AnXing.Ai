@@ -7,6 +7,8 @@ import yaml
 import app.specter_sourcecode_engine.config as config_module
 from app.specter_sourcecode_engine.config import (
     CANONICAL_ENGINE_TYPE,
+    DEFAULT_TASK_CONTROL_QUEUE,
+    DEFAULT_TASK_CONTROL_ROUTING_KEY,
     DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE,
     DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY,
     DEFAULT_EVENT_EXCHANGE,
@@ -32,6 +34,8 @@ def test_load_engine_config_reads_package_yaml(monkeypatch, tmp_path) -> None:
               routing_key: task.scan.specter_sourcecode_agent_engine
               cancel_queue: engine.task.cancel.specter_sourcecode_agent_engine
               cancel_routing_key: task.cancel.specter_sourcecode_agent_engine
+              control_queue: engine.task.control.specter_sourcecode_agent_engine
+              control_routing_key: task.control.specter_sourcecode_agent_engine
               artifact_refresh_reply_queue: engine.task.artifact_refresh.specter_sourcecode_agent_engine
               artifact_refresh_reply_routing_key: artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine
             event:
@@ -55,6 +59,8 @@ def test_load_engine_config_reads_package_yaml(monkeypatch, tmp_path) -> None:
     assert config.task_queue == "engine.task.specter_sourcecode_agent_engine"
     assert config.task_cancel_queue == "engine.task.cancel.specter_sourcecode_agent_engine"
     assert config.task_cancel_routing_key == "task.cancel.specter_sourcecode_agent_engine"
+    assert config.task_control_queue == "engine.task.control.specter_sourcecode_agent_engine"
+    assert config.task_control_routing_key == "task.control.specter_sourcecode_agent_engine"
     assert config.task_artifact_refresh_reply_queue == "engine.task.artifact_refresh.specter_sourcecode_agent_engine"
     assert (
         config.task_artifact_refresh_reply_routing_key
@@ -101,6 +107,8 @@ def test_load_engine_config_uses_canonical_defaults_without_yaml(monkeypatch, tm
         "SPECTER_CP_TASK_ROUTING_KEY",
         "SPECTER_CP_TASK_CANCEL_QUEUE",
         "SPECTER_CP_TASK_CANCEL_ROUTING_KEY",
+        "SPECTER_CP_TASK_CONTROL_QUEUE",
+        "SPECTER_CP_TASK_CONTROL_ROUTING_KEY",
         "SPECTER_CP_TASK_ARTIFACT_REFRESH_REPLY_QUEUE",
         "SPECTER_CP_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY",
         "SPECTER_CP_EVENT_EXCHANGE",
@@ -123,6 +131,8 @@ def test_load_engine_config_uses_canonical_defaults_without_yaml(monkeypatch, tm
     assert config.task_routing_key == f"task.scan.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_queue == f"engine.task.cancel.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_routing_key == f"task.cancel.{CANONICAL_ENGINE_TYPE}"
+    assert config.task_control_queue == DEFAULT_TASK_CONTROL_QUEUE
+    assert config.task_control_routing_key == DEFAULT_TASK_CONTROL_ROUTING_KEY
     assert config.task_artifact_refresh_reply_queue == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE
     assert (
         config.task_artifact_refresh_reply_routing_key
@@ -139,6 +149,8 @@ def test_packaged_yaml_matches_builtin_defaults() -> None:
 
     assert payload["rabbitmq"]["url"] == DEFAULT_RABBITMQ_URL
     assert payload["task"]["exchange"] == DEFAULT_TASK_EXCHANGE
+    assert payload["task"]["control_queue"] == DEFAULT_TASK_CONTROL_QUEUE
+    assert payload["task"]["control_routing_key"] == DEFAULT_TASK_CONTROL_ROUTING_KEY
     assert payload["task"]["artifact_refresh_reply_queue"] == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE
     assert (
         payload["task"]["artifact_refresh_reply_routing_key"]

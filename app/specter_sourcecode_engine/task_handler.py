@@ -23,6 +23,10 @@ from app.specter_sourcecode_engine.artifact_refresh import (
     request_artifact_upload_refresh as request_artifact_upload_refresh_via_mq,
 )
 from app.specter_sourcecode_engine.config import SpecterControlPlaneBridgeConfig
+from app.specter_sourcecode_engine.interaction import (
+    InteractionRuntime,
+    finalize_interaction_runtime,
+)
 from app.specter_sourcecode_engine.models import (
     ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     ArtifactUploadTarget,
@@ -58,7 +62,13 @@ class TaskHandler:
     def __init__(self, *, config: SpecterControlPlaneBridgeConfig) -> None:
         self._config = config
 
-    async def handle(self, *, task_message: TaskScanMessage, emitter: TaskEventEmitter) -> None:
+    async def handle(
+        self,
+        *,
+        task_message: TaskScanMessage,
+        emitter: TaskEventEmitter,
+        interaction_runtime: InteractionRuntime | None = None,
+    ) -> None:
         workdir = Path(
             tempfile.mkdtemp(prefix="specter-sourcecode-", dir=str(self._config.workdir))
         )
@@ -74,6 +84,8 @@ class TaskHandler:
             workdir,
             len(task_message.artifacts),
         )
+        if interaction_runtime is not None:
+            interaction_runtime.start()
         try:
             emitter.publish(
                 event_type="progress",
@@ -115,11 +127,16 @@ class TaskHandler:
                     )
                 )
 
+            run_scan_kwargs: dict[str, Any] = {
+                "task_message": task_message,
+                "source_root": source_root,
+                "tracer": tracer,
+            }
+            if interaction_runtime is not None:
+                run_scan_kwargs["preserve_runtime"] = True
             await asyncio.to_thread(
                 self._run_scan,
-                task_message=task_message,
-                source_root=source_root,
-                tracer=tracer,
+                **run_scan_kwargs,
             )
 
             await _cancel_task(task=heartbeat_task)
@@ -151,6 +168,10 @@ class TaskHandler:
                     artifact_upload_summary=artifact_upload_summary,
                 ),
             )
+            if interaction_runtime is not None:
+                interaction_runtime.notify_scan_completed()
+                await interaction_runtime.wait_until_closed()
+                await asyncio.to_thread(finalize_interaction_runtime, tracer=tracer)
             logger.info(
                 "源码扫描任务处理完成。execution_id=%s session_id=%s run_dir=%s",
                 task_message.execution_id,
@@ -225,6 +246,8 @@ class TaskHandler:
             )
             raise
         finally:
+            if interaction_runtime is not None:
+                interaction_runtime.stop()
             await _cancel_task(task=heartbeat_task)
             _cleanup_workdir(workdir)
 
@@ -234,6 +257,7 @@ class TaskHandler:
         task_message: TaskScanMessage,
         source_root: Path,
         tracer: ControlPlaneTracer,
+        preserve_runtime: bool = False,
     ) -> None:
         request = self._build_scan_request(task_message=task_message, source_root=source_root)
         env_overrides = self._build_env_overrides(task_message=task_message)
@@ -250,6 +274,7 @@ class TaskHandler:
             self._execute_scan_request(
                 request,
                 tracer=tracer,
+                preserve_runtime=preserve_runtime,
             )
 
     def _build_scan_request(
@@ -356,16 +381,24 @@ class TaskHandler:
         request: ScanExecutionRequest,
         *,
         tracer: ControlPlaneTracer,
+        preserve_runtime: bool = False,
     ) -> None:
         from app.specter_sourcecode_engine.execution import execute_scan_request
 
+        if preserve_runtime:
+            execute_scan_request(
+                request,
+                tracer=tracer,
+                preserve_runtime=True,
+            )
+            return
         execute_scan_request(
             request,
             tracer=tracer,
         )
 
     def _run_llm_preflight(self, *, execution_id: str) -> None:
-        from core.ai_gateway.client import run_llm_preflight_check
+        from core.ai_gateway.client import run_llm_preflight_check, set_completion_mode
 
         model_name = (Config.get("specter_llm") or "").strip()
         if not model_name:
@@ -397,6 +430,7 @@ class TaskHandler:
             api_key=api_key,
             api_base=api_base,
         )
+        set_completion_mode(mode)
         logger.info(
             "源码扫描 LLM 预检通过。execution_id=%s model=%s mode=%s",
             execution_id,

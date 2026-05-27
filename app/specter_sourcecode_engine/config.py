@@ -11,6 +11,8 @@ from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
 
 DEFAULT_RABBITMQ_URL = "amqp://specter:specter@127.0.0.1:15673/engine_bus"
 DEFAULT_TASK_EXCHANGE = "engine.task.exchange"
+DEFAULT_TASK_CONTROL_QUEUE = f"engine.task.control.{CANONICAL_ENGINE_TYPE}"
+DEFAULT_TASK_CONTROL_ROUTING_KEY = f"task.control.{CANONICAL_ENGINE_TYPE}"
 DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE = (
     f"engine.task.artifact_refresh.{CANONICAL_ENGINE_TYPE}"
 )
@@ -32,6 +34,8 @@ class SpecterControlPlaneBridgeConfig:
     task_routing_key: str
     task_cancel_queue: str
     task_cancel_routing_key: str
+    task_control_queue: str
+    task_control_routing_key: str
     task_artifact_refresh_reply_queue: str
     task_artifact_refresh_reply_routing_key: str
     event_exchange: str
@@ -102,6 +106,22 @@ def load_engine_config(
                 env_name="SPECTER_CP_TASK_CANCEL_ROUTING_KEY",
                 fallback=f"task.cancel.{CANONICAL_ENGINE_TYPE}",
                 dotted_key="task.cancel_routing_key",
+            )
+        ),
+        task_control_queue=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_CONTROL_QUEUE",
+                fallback=DEFAULT_TASK_CONTROL_QUEUE,
+                dotted_key="task.control_queue",
+            )
+        ),
+        task_control_routing_key=str(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_TASK_CONTROL_ROUTING_KEY",
+                fallback=DEFAULT_TASK_CONTROL_ROUTING_KEY,
+                dotted_key="task.control_routing_key",
             )
         ),
         task_artifact_refresh_reply_queue=str(

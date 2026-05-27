@@ -6,6 +6,7 @@ from app.specter_sourcecode_engine.models import (
     ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     CANONICAL_ENGINE_TYPE,
     TaskCancelMessage,
+    TaskControlMessage,
     TaskScanMessage,
 )
 
@@ -180,5 +181,78 @@ def test_task_cancel_message_requires_canonical_engine_type() -> None:
                 "execution_id": "exec-1",
                 "engine_type": "specter_sourcecode",
                 "command": "cancel",
+            }
+        )
+
+
+def test_task_control_message_from_raw_user_message() -> None:
+    message = TaskControlMessage.from_raw(
+        {
+            "message_id": "msg-1",
+            "command": "user_message",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "target_agent_id": "agent-root",
+            "content": "请解释这个漏洞",
+            "created_at": "2026-05-26T10:00:00Z",
+        }
+    )
+
+    assert message.command == "user_message"
+    assert message.target_agent_id == "agent-root"
+    assert message.content == "请解释这个漏洞"
+
+
+def test_task_control_message_from_raw_user_message_allows_null_target_agent_id() -> None:
+    message = TaskControlMessage.from_raw(
+        {
+            "message_id": "msg-1",
+            "command": "user_message",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "target_agent_id": None,
+            "content": "你是谁",
+            "created_at": "2026-05-26T10:00:00Z",
+        }
+    )
+
+    assert message.command == "user_message"
+    assert message.target_agent_id is None
+    assert message.content == "你是谁"
+
+
+def test_task_control_message_from_raw_end_interaction() -> None:
+    message = TaskControlMessage.from_raw(
+        {
+            "message_id": "msg-2",
+            "command": "end_interaction",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "created_at": "2026-05-26T10:30:00Z",
+        }
+    )
+
+    assert message.command == "end_interaction"
+    assert message.target_agent_id is None
+    assert message.content is None
+
+
+def test_task_control_message_requires_content_for_user_message() -> None:
+    with pytest.raises(ValueError, match="content"):
+        TaskControlMessage.from_raw(
+            {
+                "message_id": "msg-1",
+                "command": "user_message",
+                "task_id": "task-1",
+                "session_id": "session-1",
+                "execution_id": "exec-1",
+                "engine_type": CANONICAL_ENGINE_TYPE,
+                "created_at": "2026-05-26T10:00:00Z",
             }
         )

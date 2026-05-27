@@ -23,6 +23,7 @@ MINIMAL_EVENT_TYPES = {
     "artifact_ready",
     "task_completed",
     "task_failed",
+    "agent_message",
 }
 UNTHROTTLED_EVENT_TYPES = {
     "heartbeat",
@@ -34,6 +35,8 @@ UNTHROTTLED_EVENT_TYPES = {
     "agent_thinking",
     "tool_called",
     "tool_result",
+    "agent_message",
+    "runtime_missing",
 }
 STAGE_PROGRESS = {
     "building_rag": 20,
