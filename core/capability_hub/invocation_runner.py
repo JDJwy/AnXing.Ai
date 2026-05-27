@@ -342,11 +342,6 @@ async def process_tool_invocations(
 
         if tool_should_finish:
             should_agent_finish = True
-            logger.info(
-                "事件=tool_finish_gate 说明=完成工具已生效, 跳过本轮剩余工具调用 字段=tool=%s",
-                tool_inv.get("toolName", "unknown"),
-            )
-            break
 
     if all_images:
         content = [{"type": "text", "text": "Tool Results:\n\n" + "\n\n".join(observation_parts)}]

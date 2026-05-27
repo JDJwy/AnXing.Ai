@@ -75,20 +75,13 @@ class LLM:
         self._active_skills: list[str] = list(config.skills or [])
         self._total_stats = RequestStats()
         _LLM_INSTANCES.add(self)
-        self.memory_compressor = MemoryCompressor(
-            model_name=config.model_name,
-            timeout=getattr(config, "memory_compressor_timeout", None),
-            api_key=getattr(config, "api_key", None),
-            api_base=getattr(config, "api_base", None),
-        )
+        self.memory_compressor = MemoryCompressor(model_name=config.model_name)
         self.system_prompt = self._load_system_prompt(agent_name)
         self._request_seq = 0
         self._current_iteration: int | None = None
         self._log_delta_messages: list[dict[str, Any]] | None = None
 
-        reasoning = getattr(config, "reasoning_effort", None) or Config.get(
-            "specter_reasoning_effort"
-        )
+        reasoning = Config.get("specter_reasoning_effort")
         if reasoning:
             self._reasoning_effort = reasoning
         elif config.scan_mode == "quick":
@@ -131,11 +124,7 @@ class LLM:
 
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
         messages = self._prepare_messages(conversation_history)
-        max_retries = int(
-            getattr(self.config, "max_retries", None)
-            or Config.get("specter_llm_max_retries")
-            or "5"
-        )
+        max_retries = int(Config.get("specter_llm_max_retries") or "5")
         for attempt in range(max_retries + 1):
             request_start = time.time()
             logger.info(
@@ -305,11 +294,10 @@ class LLM:
             "timeout": self.config.timeout,
         }
 
-        if api_key := (getattr(self.config, "api_key", None) or Config.get("llm_api_key")):
+        if api_key := Config.get("llm_api_key"):
             args["api_key"] = api_key
         if api_base := (
-            getattr(self.config, "api_base", None)
-            or Config.get("llm_api_base")
+            Config.get("llm_api_base")
             or Config.get("openai_api_base")
             or Config.get("litellm_base_url")
             or Config.get("ollama_api_base")

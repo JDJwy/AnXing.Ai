@@ -19,17 +19,5 @@ class LLMConfig:
         self.skills = skills or []
 
         self.timeout = timeout or int(Config.get("llm_timeout") or "300")
-        self.api_key = Config.get("llm_api_key")
-        self.api_base = (
-            Config.get("llm_api_base")
-            or Config.get("openai_api_base")
-            or Config.get("litellm_base_url")
-            or Config.get("ollama_api_base")
-        )
-        self.reasoning_effort = Config.get("specter_reasoning_effort")
-        self.max_retries = int(Config.get("specter_llm_max_retries") or "5")
-        self.memory_compressor_timeout = int(
-            Config.get("specter_memory_compressor_timeout") or "120"
-        )
 
         self.scan_mode = scan_mode if scan_mode in ["quick", "standard", "deep"] else "deep"

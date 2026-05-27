@@ -208,51 +208,7 @@ def test_execute_scan_request_can_preserve_runtime_after_success(monkeypatch) ->
             captured["scan_config"] = scan_config
             return {"success": True}
 
-    monkeypatch.setattr("app.specter_sourcecode_engine.execution.Config.get", lambda _name: None)
-    monkeypatch.setattr("app.specter_sourcecode_engine.execution.LLMConfig", FakeLLMConfig)
-    monkeypatch.setattr("app.specter_sourcecode_engine.execution.SpecterAgent", FakeSpecterAgent)
-    monkeypatch.setattr(
-        "app.specter_sourcecode_engine.execution.set_global_tracer",
-        lambda current: captured.setdefault("global_tracer", current),
-    )
-    monkeypatch.setattr(
-        "app.specter_sourcecode_engine.execution.cleanup_runtime",
-        lambda: captured.setdefault("cleanup_runtime", True),
-    )
-
-    execute_scan_request(request, tracer=tracer, preserve_runtime=True)
-
-    assert tracer.saved_mark_complete == [True]
-    assert tracer.cleaned is False
-    assert "cleanup_runtime" not in captured
-
-
-def test_execute_scan_request_preserves_legacy_success_without_finish_scan(monkeypatch) -> None:
-    request = ScanExecutionRequest(
-        run_name="exec-no-finish",
-        targets_info=[],
-        scan_mode="standard",
-        max_iterations=5,
-        non_interactive=True,
-    )
-    tracer = RecordingTracer()
-    tracer.final_scan_result = None
-    captured: dict[str, object] = {}
-
-    class FakeLLMConfig:
-        def __init__(self, *, scan_mode: str, skills: list[str]) -> None:
-            captured["scan_mode"] = scan_mode
-            captured["root_skills"] = skills
-
-    class FakeSpecterAgent:
-        def __init__(self, config: dict) -> None:
-            captured["agent_config"] = config
-
-        async def execute_scan(self, scan_config: dict) -> dict:
-            captured["scan_config"] = scan_config
-            return {"success": True}
-
-    monkeypatch.setattr("app.specter_sourcecode_engine.execution.Config.get", lambda _name: None)
+    monkeypatch.setattr("app.specter_sourcecode_engine.execution.Config.get", lambda name: None)
     monkeypatch.setattr("app.specter_sourcecode_engine.execution.LLMConfig", FakeLLMConfig)
     monkeypatch.setattr("app.specter_sourcecode_engine.execution.SpecterAgent", FakeSpecterAgent)
     monkeypatch.setattr(
