@@ -25,23 +25,18 @@ def python_action(
     manager = get_python_session_manager()
 
     try:
-        match action:
-            case "new_session":
-                return manager.create_session(session_id, code, timeout)
-
-            case "execute":
-                _validate_code(action, code)
-                assert code is not None
-                return manager.execute_code(session_id, code, timeout)
-
-            case "close":
-                return manager.close_session(session_id)
-
-            case "list_sessions":
-                return manager.list_sessions()
-
-            case _:
-                _validate_action(action)  # type: ignore[unreachable]
+        if action == "new_session":
+            return manager.create_session(session_id, code, timeout)
+        elif action == "execute":
+            _validate_code(action, code)
+            assert code is not None
+            return manager.execute_code(session_id, code, timeout)
+        elif action == "close":
+            return manager.close_session(session_id)
+        elif action == "list_sessions":
+            return manager.list_sessions()
+        else:
+            _validate_action(action)
 
     except (ValueError, RuntimeError) as e:
         return {"stderr": str(e), "session_id": session_id, "stdout": "", "is_running": False}
