@@ -15,9 +15,9 @@ from .invocation_runner import (
 )
 from .capability_registry import (
     ImplementedInClientSideOnlyError,
+    get_openai_tools_format,
     get_tool_by_name,
     get_tool_names,
-    get_tools_prompt,
     needs_agent_state,
     register_tool,
     tools,
@@ -53,9 +53,9 @@ __all__ = [
     "execute_tool_invocation",
     "execute_tool_with_validation",
     "extract_screenshot_from_result",
+    "get_openai_tools_format",
     "get_tool_by_name",
     "get_tool_names",
-    "get_tools_prompt",
     "needs_agent_state",
     "process_tool_invocations",
     "register_tool",

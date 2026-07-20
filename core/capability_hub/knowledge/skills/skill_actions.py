@@ -1,6 +1,5 @@
 from typing import Any
 
-from app.agents.rag_capability import filter_rag_related_skills, resolve_scan_rag_capability
 from core.capability_hub.capability_registry import register_tool
 
 
@@ -35,33 +34,8 @@ def load_skill(agent_state: Any, skills: str) -> dict[str, Any]:
         if len(requested_skills) > 5:
             return {
                 "success": False,
-                "error": "Cannot specify more than 5 skills at once (use comma-separated format)",
+                "error": "一次最多指定 5 个技能（请使用逗号分隔格式）",
                 "requested_skills": requested_skills,
-                "loaded_skills": [],
-            }
-
-        rag_gate = resolve_scan_rag_capability()
-        rag_available = bool(rag_gate.get("rag_available"))
-        requested_skills, blocked_rag_skills = filter_rag_related_skills(
-            requested_skills,
-            rag_available=rag_available,
-        )
-        if blocked_rag_skills and not requested_skills:
-            return {
-                "success": False,
-                "error": (
-                    "RAG 相关技能已被阻止，因为当前 RAG 不可用 "
-                    f"(status={rag_gate.get('rag_health_status')})."
-                ),
-                "requested_skills": blocked_rag_skills,
-                "blocked_skills": blocked_rag_skills,
-                "loaded_skills": [],
-            }
-        if not requested_skills:
-            return {
-                "success": False,
-                "error": "过滤被阻止技能后，没有可加载的有效技能。",
-                "requested_skills": [],
                 "loaded_skills": [],
             }
 
@@ -71,14 +45,35 @@ def load_skill(agent_state: Any, skills: str) -> dict[str, Any]:
             return {
                 "success": False,
                 "error": (
-                    f"Invalid skills: {validation['invalid']}. "
-                    f"Available skills: {', '.join(available_skills)}"
+                    f"无效的技能: {validation['invalid']}。"
+                    f"可用技能: {', '.join(available_skills)}"
                 ),
                 "requested_skills": requested_skills,
                 "loaded_skills": [],
             }
 
+        # 模式白名单校验：检查请求的技能是否在当前模式的 allowed_skills 中
         current_agent = _agent_instances.get(agent_state.agent_id)
+        if current_agent is not None and hasattr(current_agent, "llm_config"):
+            mode_config = getattr(current_agent.llm_config, "mode_config", None)
+            if mode_config is not None and mode_config.allowed_skills is not None:
+                disallowed: list[str] = []
+                for skill in validation["valid"]:
+                    if not mode_config.is_skill_allowed(skill):
+                        disallowed.append(skill)
+                if disallowed:
+                    allowed_list = sorted(mode_config.allowed_skills)
+                    return {
+                        "success": False,
+                        "error": (
+                            f"技能 {disallowed} 不在当前模式 "
+                            f"({mode_config.name}) 的白名单中。"
+                            f"当前模式允许的技能: {', '.join(allowed_list)}"
+                        ),
+                        "requested_skills": requested_skills,
+                        "loaded_skills": [],
+                    }
+
         if current_agent is None or not hasattr(current_agent, "llm"):
             return {
                 "success": False,
@@ -118,17 +113,11 @@ def load_skill(agent_state: Any, skills: str) -> dict[str, Any]:
         }
     else:
         message = "Skills loaded into this agent prompt context."
-        if blocked_rag_skills:
-            message = (
-                f"{message} 已阻止 RAG 技能 {blocked_rag_skills}，因为当前 RAG 不可用 "
-                f"(status={rag_gate.get('rag_health_status')})."
-            )
         return {
             "success": True,
             "requested_skills": requested_skills,
             "loaded_skills": requested_skills,
             "newly_loaded_skills": newly_loaded,
             "already_loaded_skills": already_loaded,
-            "blocked_skills": blocked_rag_skills,
             "message": message,
         }

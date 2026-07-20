@@ -6,7 +6,6 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from core.foundation.logging import get_logger
 from core.foundation.resource_paths import get_specter_resource_path
 from core.skills import load_skills
-from core.capability_hub import get_tools_prompt
 
 
 logger = get_logger(__name__)
@@ -69,6 +68,25 @@ def _dedupe_preserve_order(items: list[str]) -> list[str]:
     return deduped
 
 
+def _get_mode_prompt_dir(mode_name: str) -> str | None:
+    """获取模式专属提示词目录路径。
+
+    目录存在时返回绝对路径字符串，不存在时返回 None。
+    """
+    prompts_root = get_specter_resource_path("prompts")
+    mode_prompt_dir = prompts_root / "modes" / mode_name
+    if mode_prompt_dir.exists():
+        return str(mode_prompt_dir)
+    return None
+
+
+def _resolve_scan_mode(llm_config: Any) -> str:
+    """从 llm_config 解析 scan_mode，优先从 mode_config 读取。"""
+    if hasattr(llm_config, "mode_config") and llm_config.mode_config is not None:
+        return llm_config.mode_config.name
+    return getattr(llm_config, "scan_mode", "c_project")
+
+
 def render_system_prompt(
     agent_name: str | None, llm_config: Any, skill_names_override: list[str] | None = None
 ) -> str:
@@ -76,38 +94,43 @@ def render_system_prompt(
         return ""
 
     try:
-        prompt_dir = get_specter_resource_path("agents", agent_name)
+        scan_mode = _resolve_scan_mode(llm_config)
+
+        # 模式专属提示词路径（优先）
+        mode_prompt_dir = _get_mode_prompt_dir(scan_mode)
+
+        # 技能目录
         skills_dir = get_specter_resource_path("skills")
+
         logger.debug(
-            "事件=prompt_paths 说明=加载提示词路径 字段=prompt_dir=%s,skills_dir=%s",
-            prompt_dir,
+            "事件=prompt_paths 说明=加载提示词路径 字段=skills_dir=%s,mode_prompt_dir=%s,scan_mode=%s",
             skills_dir,
-        )
-        env = Environment(
-            loader=FileSystemLoader([prompt_dir, skills_dir]),
-            autoescape=select_autoescape(enabled_extensions=(), default_for_string=False),
+            mode_prompt_dir,
+            scan_mode,
         )
 
-        tools_prompt = get_tools_prompt()
+        # Jinja2 加载器：优先模式专属目录，过滤 None 防止 FileSystemLoader 崩溃
+        loader_paths = [p for p in [mode_prompt_dir, skills_dir] if p is not None]
+        env = Environment(
+            loader=FileSystemLoader(loader_paths),
+            autoescape=select_autoescape(enabled_extensions=(), default_for_string=False),
+        )
 
         base_skills = (
             list(skill_names_override)
             if skill_names_override is not None
             else list(llm_config.skills or [])
         )
-        skills_to_load = _dedupe_preserve_order(
-            [
-                *base_skills,
-                "techniques/code_rag",
-                f"scan_modes/{llm_config.scan_mode}",
-            ]
-        )
+
+        skills_to_load = _dedupe_preserve_order(base_skills)
         logger.debug(
             "事件=prompt_skills_request 说明=请求加载技能 字段=skills_to_load=%s,scan_mode=%s",
             skills_to_load,
-            llm_config.scan_mode,
+            scan_mode,
         )
-        skill_content = load_skills(skills_to_load)
+
+        # 传递模式名称以支持模式优先技能查找
+        skill_content = load_skills(skills_to_load, mode_name=scan_mode)
         loaded_skill_names = list(skill_content.keys())
         loaded_set = set(loaded_skill_names)
         missing = []
@@ -128,29 +151,20 @@ def render_system_prompt(
             skill_previews,
         )
         if loaded_skill_names:
-            skills_parts = ["<specialized_knowledge>"]
-            for name in loaded_skill_names:
-                skills_parts.append(f"<{name}>")
-                skills_parts.append(skill_content.get(name, ""))
-                skills_parts.append(f"</{name}>")
-            skills_parts.append("</specialized_knowledge>")
-            skills_block = "\n".join(skills_parts)
+            loaded_skills_count = len(loaded_skill_names)
+            total_skill_chars = sum(len(v) for v in skill_content.values())
+            logger.debug(
+                "事件=prompt_skills_summary 说明=技能已加载待注入模板 字段=count=%s,total_chars=%s",
+                loaded_skills_count,
+                total_skill_chars,
+            )
         else:
-            skills_block = ""
+            logger.debug("事件=prompt_skills_summary 说明=无技能加载")
 
-        skills_len = len(skills_block)
-        skills_lines = skills_block.count("\n") + 1 if skills_block else 0
-        tools_len = len(tools_prompt)
-        tools_lines = tools_prompt.count("\n") + 1 if tools_prompt else 0
-        tools_count = tools_prompt.count("<tool name=")
-        tools_hash = _short_hash(tools_prompt)
-        skills_hash = _short_hash(skills_block)
         env.globals["get_skill"] = lambda name: skill_content.get(name, "")
 
         result = env.get_template("system_prompt.jinja").render(
-            get_tools_prompt=lambda: tools_prompt,
             loaded_skill_names=loaded_skill_names,
-            skills=skill_content,
         )
         prompt_text = str(result)
         total_len = len(prompt_text)
@@ -161,20 +175,13 @@ def render_system_prompt(
         anchor_skills = _anchor_preview(prompt_text, "<specialized_knowledge>")
         sample_begin, sample_middle, sample_end = _sample_sections(prompt_text)
         logger.debug(
-            "事件=prompt_render_stats 说明=系统提示词统计 字段=total_len=%s,total_lines=%s,tools_len=%s,tools_lines=%s,skills_len=%s,skills_lines=%s,tools_count=%s",
+            "事件=prompt_render_stats 说明=系统提示词统计 字段=total_len=%s,total_lines=%s",
             total_len,
             total_lines,
-            tools_len,
-            tools_lines,
-            skills_len,
-            skills_lines,
-            tools_count,
         )
         logger.debug(
-            "事件=prompt_render_hash 说明=系统提示词指纹 字段=prompt=%s,tools=%s,skills=%s",
+            "事件=prompt_render_hash 说明=系统提示词指纹 字段=prompt=%s",
             prompt_hash,
-            tools_hash,
-            skills_hash,
         )
         logger.debug(
             "事件=prompt_render_anchors 说明=关键锚点预览 字段=tool_usage_start=%s,tool_usage_end=%s,skills_start=%s",

@@ -1,3 +1,8 @@
+# 流式 XML 工具调用解析器（仅用于历史兼容）。
+# 此模块处理旧格式的 XML 工具调用（<function=X>...</function>），
+# 用于在终端中流式显示历史对话中的工具调用。
+# 新的 JSON 原生工具调用由 SDK/litellm 直接处理。
+# 注意：系统提示词已不再包含 XML 格式说明，此模块仅向后兼容。
 import html
 import re
 from dataclasses import dataclass

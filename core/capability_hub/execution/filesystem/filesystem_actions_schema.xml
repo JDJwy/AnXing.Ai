@@ -1,56 +1,83 @@
 <tools>
   <tool name="list_files">
-    <description>List files and directories within the specified directory.</description>
+    <description>列出指定目录中的文件和目录。默认会自动排除 VCS 目录（.git/.svn/.hg）、IDE 配置（.idea/.vscode）、依赖目录（node_modules/vendor/Pods）、构建产物（build/dist/target）、缓存目录（__pycache__/.pytest_cache/.venv）等无关文件，以减少输出量并保护小模型上下文窗口。当结果超过 500 项时，会智能优先保留源代码和配置文件。</description>
     <parameters>
       <parameter name="path" type="string" required="true">
-        <description>Directory path to list</description>
+        <description>要列出的目录路径</description>
       </parameter>
       <parameter name="recursive" type="boolean" required="false">
-        <description>Whether to list files recursively</description>
+        <description>是否递归列出文件。递归时会自动应用智能过滤规则。</description>
+      </parameter>
+      <parameter name="exclude_patterns" type="array" required="false">
+        <description>自定义排除模式列表（如 ["-not -path '*/custom_dir/*'"]）。默认使用内置的 DEFAULT_EXCLUDE_PATTERNS，已覆盖 51 种常见无关目录和文件。传入此参数会覆盖默认排除规则，需自行包含所需规则。</description>
+      </parameter>
+      <parameter name="max_results" type="integer" required="false">
+        <description>find 命令的最大输出条数，默认 500。这是 find 命令的 head 限制，用于防止超大项目耗尽内存。实际返回给 LLM 的数量可能更少（智能截断后最多 500 项）。</description>
+      </parameter>
+      <parameter name="smart_truncate" type="boolean" required="false">
+        <description>是否启用智能截断。当结果超过 500 项时，优先保留源代码、配置文件和项目文件（Makefile/CMakeLists/*.c/*.py 等），排除缓存、编译产物等低优先级文件。默认 true。建议保持启用以保护小模型上下文窗口。</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - files: List of files and directories - total_files: Total number of files found - total_dirs: Total number of directories found</description>
+      <description>响应包含：- files：文件列表 - directories：目录列表 - total_files：文件总数 - total_dirs：目录总数 - truncated：是否被智能截断 - original_count：原始数量（截断时） - excluded_count：排除数量（截断时）</description>
     </returns>
     <notes>
-  - Lists contents alphabetically
-  - Returns maximum 500 results to avoid overwhelming output
+  - 按字母顺序列出内容
+  - 自动排除 .git、node_modules、__pycache__、.venv、build 等 51 种无关目录/文件
+  - 智能截断时优先保留源代码和配置文件
+  - 适用于小模型上下文窗口有限的场景
+  - 两层防护：源头过滤 + 结果智能筛选
     </notes>
     <examples>
-  # List directory contents
   <function=list_files>
   <parameter=path>/home/user/project/src</parameter>
   </function>
 
-  # Recursive listing
   <function=list_files>
-  <parameter=path>/home/user/project/src</parameter>
+  <parameter=path>/home/user/project</parameter>
   <parameter=recursive>true</parameter>
+  </function>
+
+  <function=list_files>
+  <parameter=path>/workspace</parameter>
+  <parameter=recursive>true</parameter>
+  <parameter=max_results>1000</parameter>
+  </function>
+
+  <function=list_files>
+  <parameter=path>/workspace</parameter>
+  <parameter=recursive>true</parameter>
+  <parameter=exclude_patterns>["-not -path '*/custom_cache/*'", "-not -path '*/test_data/*'", "-not -path '*/.git/*'", "-not -path '*/node_modules/*'"]</parameter>
+  </function>
+
+  <function=list_files>
+  <parameter=path>/workspace</parameter>
+  <parameter=recursive>true</parameter>
+  <parameter=smart_truncate>false</parameter>
   </function>
     </examples>
   </tool>
   <tool name="search_files">
-    <description>Perform a regex search across files in a directory.</description>
+    <description>在目录中跨文件执行正则表达式搜索。</description>
     <parameters>
       <parameter name="path" type="string" required="true">
-        <description>Directory path to search</description>
+        <description>要搜索的目录路径</description>
       </parameter>
       <parameter name="regex" type="string" required="true">
-        <description>Regular expression pattern to search for</description>
+        <description>要搜索的正则表达式模式</description>
       </parameter>
       <parameter name="file_pattern" type="string" required="false">
-        <description>File pattern to filter (e.g., "*.py", "*.js")</description>
+        <description>文件模式过滤（例如"*.py"、"*.js"）</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - output: The search results as a string</description>
+      <description>响应包含：- output：搜索结果字符串</description>
     </returns>
     <notes>
-  - Searches recursively through subdirectories
-  - Uses ripgrep for fast searching
+  - 递归搜索子目录
+  - 使用 ripgrep 进行快速搜索
     </notes>
     <examples>
-  # Search Python files for a pattern
   <function=search_files>
   <parameter=path>/home/user/project/src</parameter>
   <parameter=regex>def\s+process_data</parameter>
@@ -59,54 +86,52 @@
     </examples>
   </tool>
   <tool name="str_replace_editor">
-    <description>A text editor tool for viewing, creating and editing files.</description>
+    <description>用于查看、创建和编辑文件的文本编辑器工具。</description>
     <parameters>
       <parameter name="command" type="string" required="true">
-        <description>Editor command to execute</description>
+        <description>要执行的编辑器命令</description>
       </parameter>
       <parameter name="path" type="string" required="true">
-        <description>Path to the file to edit</description>
+        <description>要编辑的文件路径</description>
       </parameter>
       <parameter name="file_text" type="string" required="false">
-        <description>Required parameter of create command, with the content of the file to be created</description>
+        <description>create 命令的必需参数，包含要创建的文件内容</description>
       </parameter>
       <parameter name="view_range" type="string" required="false">
-        <description>Optional parameter of view command when path points to a file. If none is given, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting [start_line, -1] shows all lines from start_line to the end of the file</description>
+        <description>当路径指向文件时 view 命令的可选参数。如果未提供，显示完整文件。如果提供，文件将显示在指定的行号范围内，例如 [11, 12] 将显示第11和12行。从1开始索引。设置 [start_line, -1] 显示从 start_line 到文件末尾的所有行</description>
       </parameter>
       <parameter name="old_str" type="string" required="false">
-        <description>Required parameter of str_replace command containing the string in path to replace</description>
+        <description>str_replace 命令的必需参数，包含路径中要替换的字符串</description>
       </parameter>
       <parameter name="new_str" type="string" required="false">
-        <description>Optional parameter of str_replace command containing the new string (if not given, no string will be added). Required parameter of insert command containing the string to insert</description>
+        <description>str_replace 命令的可选参数，包含新字符串（如果未给出，则不添加字符串）。insert 命令的必需参数，包含要插入的字符串</description>
       </parameter>
       <parameter name="insert_line" type="string" required="false">
-        <description>Required parameter of insert command. The new_str will be inserted AFTER the line insert_line of path</description>
+        <description>insert 命令的必需参数。new_str 将插入到路径中 insert_line 行之后</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing the result of the operation</description>
+      <description>响应包含操作结果</description>
     </returns>
     <notes>
-  Command details:
-  - view: Show file contents, optionally with line range
-  - create: Create a new file with given content
-  - str_replace: Replace old_str with new_str in file
-  - insert: Insert new_str after the specified line number
-  - undo_edit: Revert the last edit made to the file
+  命令详情：
+  - view：显示文件内容，可选行范围
+  - create：用给定内容创建新文件
+  - str_replace：将文件中的 old_str 替换为 new_str
+  - insert：在指定行号后插入 new_str
+  - undo_edit：撤销对文件的最后一次编辑
     </notes>
     <examples>
-  # View a file
   <function=str_replace_editor>
   <parameter=command>view</parameter>
   <parameter=path>/home/user/project/file.py</parameter>
   </function>
 
-  # Create a file
   <function=str_replace_editor>
   <parameter=command>create</parameter>
   <parameter=path>/home/user/project/exploit.py</parameter>
   <parameter=file_text>#!/usr/bin/env python3
-"""SQL Injection exploit for Acme Corp login endpoint."""
+"""登录端点的 SQL 注入利用脚本"""
 
 import requests
 import sys
@@ -123,14 +148,12 @@ def exploit(username: str) -> dict:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <username>")
+        print(f"用法: {sys.argv[0]} <username>")
         sys.exit(1)
-
     result = exploit(sys.argv[1])
-    print(f"Result: {result}")</parameter>
+    print(f"结果: {result}")</parameter>
   </function>
 
-  # Replace text in file
   <function=str_replace_editor>
   <parameter=command>str_replace</parameter>
   <parameter=path>/home/user/project/file.py</parameter>
@@ -138,13 +161,12 @@ if __name__ == "__main__":
   <parameter=new_str>new_function()</parameter>
   </function>
 
-  # Insert text after line 10
   <function=str_replace_editor>
   <parameter=command>insert</parameter>
   <parameter=path>/home/user/project/file.py</parameter>
   <parameter=insert_line>10</parameter>
   <parameter=new_str>def validate_input(user_input: str) -> bool:
-    """Validate user input to prevent injection attacks."""
+    """验证用户输入防止注入攻击"""
     forbidden_chars = ["'", '"', ";", "--", "/*", "*/"]
     for char in forbidden_chars:
         if char in user_input:
@@ -152,7 +174,6 @@ if __name__ == "__main__":
     return True</parameter>
   </function>
 
-  # Replace code block
   <function=str_replace_editor>
   <parameter=command>str_replace</parameter>
   <parameter=path>/home/user/project/auth.py</parameter>

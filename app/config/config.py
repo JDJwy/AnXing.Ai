@@ -19,10 +19,13 @@ class Config:
     litellm_base_url = None
     ollama_api_base = None
     specter_reasoning_effort = "high"
-    specter_llm_max_retries = "5"
-    specter_empty_response_no_action_limit = "3"
-    specter_memory_compressor_timeout = "30"
-    llm_timeout = "300"
+    specter_llm_max_retries = "3"
+    specter_llm_quota_retries = "2"
+    specter_llm_quota_base_delay = "15"
+    specter_empty_response_no_action_limit = "5"
+    specter_tool_retry_max = "3"
+    specter_memory_compressor_timeout = "90"
+    llm_timeout = "600"
     specter_mock_llm = "false"
     specter_llm_mode = "auto"
     specter_llm_warmup_mode = "non_stream"
@@ -35,6 +38,9 @@ class Config:
         "ollama_api_base",
         "specter_reasoning_effort",
         "specter_llm_max_retries",
+        "specter_llm_quota_retries",
+        "specter_llm_quota_base_delay",
+        "specter_tool_retry_max",
         "specter_memory_compressor_timeout",
         "llm_timeout",
         "specter_llm_mode",
@@ -42,39 +48,7 @@ class Config:
 
     # Tool & Feature Configuration
     perplexity_api_key = None
-    specter_disable_browser = "false"
-    rag_auto_index = "true"
-    rag_build_mode = "auto"
-    vector_db_path = None
-    embedding_provider = "openai"
-    embedding_model = "text-embedding-3-small"
-    embedding_api_key = None
-    embedding_base_url = None
-    embedding_dimension = None
-    embedding_timeout = "300"
-    embedding_batch_size = "50"
-    embedding_ollama_max_input_chars = None
-    embedding_local_provider = None
-    embedding_local_model = None
-    embedding_local_api_key = None
-    embedding_local_base_url = None
-    rag_embed_fail_fast = "true"
-    rag_embed_fail_threshold = "0.25"
-    rag_build_cooldown_seconds = "300"
-    rag_circuit_breaker_threshold = "3"
-    rag_hybrid_fallback_enabled = "true"
-    rag_parallel_retrieval_enabled = "true"
-    rag_relationship_expansion_enabled = "true"
-    rag_rrf_k = "60"
-    rag_relation_seed_top_n = "4"
-    rag_relation_max_neighbors = "16"
-    rag_semantic_enrichment_enabled = "true"
-    rag_semantic_llm_enabled = "false"
-    rag_semantic_llm_model = None
-    rag_semantic_llm_base_url = None
-    rag_semantic_llm_api_key = None
-    rag_semantic_max_code_chars = "4000"
-    rag_semantic_batch_size = "12"
+    specter_disable_browser = "true"
     thinking_stream_enabled = "true"
     thinking_visibility = "brief"
     thinking_throttle_ms = "300"
@@ -94,13 +68,13 @@ class Config:
 
     # Logging compatibility with previous Specter config
     specter_log_level = "INFO"
-    specter_log_file_level = "DEBUG"
+    specter_log_file_level = "INFO"
     specter_llm_log_level = "DEBUG"
     specter_log_dir = "runtime_data/logs"
     specter_log_file = "runtime.log"
     specter_llm_log_file = "llm.log"
-    specter_log_max_bytes = "10485760"
-    specter_log_backup_count = "5"
+    specter_log_max_bytes = "104857600"
+    specter_log_backup_count = "10"
     specter_llm_logger_prefixes = "core.ai_gateway"
     specter_debug = None
     specter_log_debug = None

@@ -1,41 +1,41 @@
 <tools>
   <tool name="browser_action">
-    <description>Perform browser actions using a Playwright-controlled browser with multiple tabs.
-  The browser is PERSISTENT and remains active until explicitly closed, allowing for
-  multi-step workflows and long-running processes across multiple tabs.</description>
+    <description>使用 Playwright 控制的多标签浏览器执行浏览器操作。
+  浏览器是持久的，在显式关闭前保持活跃，
+  允许跨多个标签的多步骤工作流和长时间运行的进程。</description>
     <parameters>
       <parameter name="action" type="string" required="true">
       </parameter>
       <parameter name="url" type="string" required="false">
-        <description>Required for 'launch', 'goto', and optionally for 'new_tab' actions. The URL to launch the browser at, navigate to, or load in new tab. Must include appropriate protocol (e.g., http://, https://, file://).</description>
+        <description>'launch'、'goto'操作必需，'new_tab'操作可选。启动浏览器、导航到或在新标签中加载的 URL。必须包含适当的协议（如 http://、https://、file://）。</description>
       </parameter>
       <parameter name="coordinate" type="string" required="false">
-        <description>Required for 'click', 'double_click', and 'hover' actions. Format: "x,y" (e.g., "432,321"). Coordinates should target the center of elements (buttons, links, etc.). Must be within the browser viewport resolution. Be very careful to calculate the coordinates correctly based on the previous screenshot.</description>
+        <description>'click'、'double_click'和'hover'操作必需。格式："x,y"（例如"432,321"）。坐标应指向元素的中心（按钮、链接等）。必须在浏览器视口分辨率内。务必基于前一张截图正确计算坐标。</description>
       </parameter>
       <parameter name="text" type="string" required="false">
-        <description>Required for 'type' action. The text to type in the field.</description>
+        <description>'type'操作必需。要在字段中输入的文本。</description>
       </parameter>
       <parameter name="tab_id" type="string" required="false">
-        <description>Required for 'switch_tab' and 'close_tab' actions. Optional for other actions to specify which tab to operate on. The ID of the tab to operate on. The first tab created during 'launch' has ID "tab_1". If not provided, actions will operate on the currently active tab.</description>
+        <description>'switch_tab'和'close_tab'操作必需。其他操作可选，用于指定要操作的标签。第一个在'launch'中创建的标签 ID 为"tab_1"。如果未提供，操作将在当前活动标签上执行。</description>
       </parameter>
       <parameter name="js_code" type="string" required="false">
-        <description>Required for 'execute_js' action. JavaScript code to execute in the page context. The code runs in the context of the current page and has access to the DOM and all page-defined variables and functions. The last evaluated expression's value is returned in the response.</description>
+        <description>'execute_js'操作必需。要在页面上下文中执行的 JavaScript 代码。代码在当前页面的上下文中运行，可以访问 DOM 以及所有页面定义的变量和函数。最后一个计算的表达式值将在响应中返回。</description>
       </parameter>
       <parameter name="duration" type="string" required="false">
-        <description>Required for 'wait' action. Number of seconds to pause execution. Can be fractional (e.g., 0.5 for half a second).</description>
+        <description>'wait'操作必需。暂停执行的秒数。可以是小数（例如0.5表示半秒）。</description>
       </parameter>
       <parameter name="key" type="string" required="false">
-        <description>Required for 'press_key' action. The key to press. Valid values include: - Single characters: 'a'-'z', 'A'-'Z', '0'-'9' - Special keys: 'Enter', 'Escape', 'ArrowLeft', 'ArrowRight', etc. - Modifier keys: 'Shift', 'Control', 'Alt', 'Meta' - Function keys: 'F1'-'F12'</description>
+        <description>'press_key' 操作必需。要按下的键。有效值包括：- 单字符：'a'-'z'、'A'-'Z'、'0'-'9' - 特殊键：'Enter'、'Escape'、'ArrowLeft'、'ArrowRight' 等 - 修饰键：'Shift'、'Control'、'Alt'、'Meta' - 功能键：'F1'-'F12'</description>
       </parameter>
       <parameter name="file_path" type="string" required="false">
-        <description>Required for 'save_pdf' action. The file path where to save the PDF.</description>
+        <description>'save_pdf'操作必需。保存 PDF 的文件路径。</description>
       </parameter>
       <parameter name="clear" type="boolean" required="false">
-        <description>For 'get_console_logs' action: whether to clear console logs after retrieving them. Default is False (keep logs).</description>
+        <description>'get_console_logs'操作：检索后是否清除控制台日志。默认为 False（保留日志）。</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - screenshot: Base64 encoded PNG of the current page state - url: Current page URL - title: Current page title - viewport: Current browser viewport dimensions - tab_id: ID of the current active tab - all_tabs: Dict of all open tab IDs and their URLs - message: Status message about the action performed - js_result: Result of JavaScript execution (for execute_js action) - pdf_saved: File path of saved PDF (for save_pdf action) - console_logs: Array of console messages (for get_console_logs action)   Limited to 50KB total and 200 most recent logs. Individual messages truncated at 1KB. - page_source: HTML source code (for view_source action)   Large pages are truncated to 100KB (keeping beginning and end sections).</description>
+      <description>响应包含：- screenshot：当前页面状态的 Base64 编码 PNG - url：当前页面 URL - title：当前页面标题 - viewport：当前浏览器视口尺寸 - tab_id：当前活动标签的 ID - all_tabs：所有打开的标签 ID 及其 URL 的字典 - message：关于执行操作的状态消息 - js_result：JavaScript 执行结果（execute_js 操作） - pdf_saved：保存的 PDF 文件路径（save_pdf 操作） - console_logs：控制台消息数组（get_console_logs 操作）限制总计50KB和最近200条日志。单条消息截断至1KB。 - page_source：HTML 源代码（view_source 操作）大页面截断至100KB（保留开头和结尾部分）。</description>
     </returns>
     <notes>
   Important usage rules:
@@ -99,37 +99,31 @@
         information from each one.
     </notes>
     <examples>
-  # Launch browser at URL (creates tab_1)
   <function=browser_action>
   <parameter=action>launch</parameter>
   <parameter=url>https://example.com</parameter>
   </function>
 
-  # Navigate to different URL
   <function=browser_action>
   <parameter=action>goto</parameter>
   <parameter=url>https://github.com</parameter>
   </function>
 
-  # Open new tab with different URL
   <function=browser_action>
   <parameter=action>new_tab</parameter>
   <parameter=url>https://another-site.com</parameter>
   </function>
 
-  # Wait for page load
   <function=browser_action>
   <parameter=action>wait</parameter>
   <parameter=duration>2.5</parameter>
   </function>
 
-  # Click login button at coordinates from screenshot
   <function=browser_action>
   <parameter=action>click</parameter>
   <parameter=coordinate>450,300</parameter>
   </function>
 
-  # Click username field and type
   <function=browser_action>
   <parameter=action>click</parameter>
   <parameter=coordinate>400,200</parameter>
@@ -140,7 +134,6 @@
   <parameter=text>user@example.com</parameter>
   </function>
 
-  # Click password field and type
   <function=browser_action>
   <parameter=action>click</parameter>
   <parameter=coordinate>400,250</parameter>
@@ -151,13 +144,11 @@
   <parameter=text>mypassword123</parameter>
   </function>
 
-  # Press Enter key
   <function=browser_action>
   <parameter=action>press_key</parameter>
   <parameter=key>Enter</parameter>
   </function>
 
-  # Execute JavaScript to get page stats (correct pattern - no return statement)
   <function=browser_action>
   <parameter=action>execute_js</parameter>
   <parameter=js_code>const images = document.querySelectorAll('img');
@@ -169,17 +160,14 @@ const links = document.querySelectorAll('a');
 }</parameter>
   </function>
 
-  # Scroll down
   <function=browser_action>
   <parameter=action>scroll_down</parameter>
   </function>
 
-  # Get console logs
   <function=browser_action>
   <parameter=action>get_console_logs</parameter>
   </function>
 
-  # View page source
   <function=browser_action>
   <parameter=action>view_source</parameter>
   </function>

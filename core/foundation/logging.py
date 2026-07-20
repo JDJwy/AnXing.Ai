@@ -209,21 +209,25 @@ def _unescape_result_text(text: str) -> str:
 
 
 def format_tool_results_for_log(text: str) -> str:
-    """Format <result> blocks for readability in LLM debug logs only."""
-    if "<tool_result>" not in text or "<result>" not in text:
-        return text
+    """Format tool result blocks for readability in LLM debug logs only.
 
-    def _replace_block(match: re.Match[str]) -> str:
-        raw = match.group(1).strip()
-        payload = _parse_result_payload(raw)
-        if payload is None:
-            formatted = _unescape_result_text(raw)
-        else:
-            expanded = _expand_multiline_strings(payload)
-            try:
-                formatted = json.dumps(expanded, ensure_ascii=False, indent=2)
-            except (TypeError, ValueError):
+    兼容旧的 <tool_result> 格式和新的纯文本格式。
+    """
+    if "<tool_result>" in text and "<result>" in text:
+
+        def _replace_block(match: re.Match[str]) -> str:
+            raw = match.group(1).strip()
+            payload = _parse_result_payload(raw)
+            if payload is None:
                 formatted = _unescape_result_text(raw)
-        return f"<result>{formatted}</result>"
+            else:
+                expanded = _expand_multiline_strings(payload)
+                try:
+                    formatted = json.dumps(expanded, ensure_ascii=False, indent=2)
+                except (TypeError, ValueError):
+                    formatted = _unescape_result_text(raw)
+            return f"<result>{formatted}</result>"
 
-    return _RESULT_BLOCK_RE.sub(_replace_block, text)
+        return _RESULT_BLOCK_RE.sub(_replace_block, text)
+
+    return text

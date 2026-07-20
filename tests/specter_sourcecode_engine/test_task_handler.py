@@ -54,8 +54,6 @@ def _build_task_message(
     with_refresh: bool = False,
     report_upload_url: str = "https://example.com/upload/report",
     finding_upload_url: str = "https://example.com/upload/csv",
-    rag_enabled: bool | None = None,
-    rag_source_identity: str | None = None,
     llm_skills: Any | None = None,
     input_bucket: str = "",
     input_object_key: str = "",
@@ -118,11 +116,6 @@ def _build_task_message(
                 },
             }
         )
-    rag_config: dict[str, object] = {}
-    if rag_enabled is not None:
-        rag_config["enabled"] = rag_enabled
-    if rag_source_identity is not None:
-        rag_config["source_identity"] = rag_source_identity
 
     llm_config: dict[str, object] = {
         "model_name": "openai/gpt-5",
@@ -155,15 +148,8 @@ def _build_task_message(
                 "scan_mode": "standard",
                 "runtime": {"max_iterations": 42},
                 "llm": llm_config,
-                "embedding": {
-                    "provider": "openai",
-                    "model": "text-embedding-3-small",
-                    "api_base": "https://example.com/embed",
-                    "api_key": "embedding-secret",
-                },
                 "perplexity": {"api_key": "perplexity-secret"},
                 "event_policy": {"heartbeat_interval_sec": 0},
-                "rag": rag_config,
             },
         }
     )
@@ -203,7 +189,7 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     assert request.run_name == "exec-1"
     assert request.max_iterations == 42
     assert request.targets_info[0]["details"]["workspace_subdir"] == "source"
-    assert request.root_skills == ["root_agent", "owasp_router"]
+    assert request.root_skills == ["root_agent", "c_project"]
     assert request.local_sources == [
         {
             "source_path": str(source_root),
@@ -214,91 +200,29 @@ def test_build_scan_request_and_env_overrides(tmp_path) -> None:
     assert env_overrides["SPECTER_LLM"] == "openai/gpt-5"
     assert env_overrides["LLM_API_KEY"] == "secret"
     assert env_overrides["LLM_API_BASE"] == "https://example.com/v1"
-    assert env_overrides["EMBEDDING_PROVIDER"] == "openai"
-    assert env_overrides["EMBEDDING_MODEL"] == "text-embedding-3-small"
-    assert env_overrides["EMBEDDING_BASE_URL"] == "https://example.com/embed"
-    assert env_overrides["EMBEDDING_API_KEY"] == "embedding-secret"
     assert env_overrides["PERPLEXITY_API_KEY"] == "perplexity-secret"
-
-
-def test_build_env_overrides_disables_rag_when_rag_enabled_is_false(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(rag_enabled=False)
-
-    env_overrides = handler._build_env_overrides(task_message=task_message)
-
-    assert env_overrides["RAG_AUTO_INDEX"] == "false"
-    assert env_overrides["RAG_BUILD_MODE"] == "off"
-
-
-def test_build_env_overrides_enables_rag_when_rag_enabled_is_true(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(rag_enabled=True)
-
-    env_overrides = handler._build_env_overrides(task_message=task_message)
-
-    assert env_overrides["RAG_AUTO_INDEX"] == "true"
-    assert env_overrides["RAG_BUILD_MODE"] == "auto"
-
-
-def test_build_scan_request_uses_explicit_rag_source_identity(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(rag_source_identity="tenant/proj/target@v1")
-    source_root = tmp_path / "source"
-    source_root.mkdir()
-
-    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
-
-    assert request.local_sources == [
-        {
-            "source_path": str(source_root),
-            "workspace_subdir": "source",
-            "source_identity": "tenant/proj/target@v1",
-        }
-    ]
-
-
-def test_build_scan_request_derives_rag_source_identity_from_input_spec(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(
-        input_bucket="sources",
-        input_object_key="demo/project/source.zip",
-        input_sha256="ABCDEF1234",
-    )
-    source_root = tmp_path / "source"
-    source_root.mkdir()
-
-    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
-
-    assert request.local_sources == [
-        {
-            "source_path": str(source_root),
-            "workspace_subdir": "source",
-            "source_identity": "sources/demo/project/source.zip@abcdef1234",
-        }
-    ]
 
 
 def test_build_scan_request_uses_explicit_llm_skills(tmp_path) -> None:
     handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(llm_skills=["code_rag", "deep", "code_rag", " "])
+    task_message = _build_task_message(llm_skills=["deep", "deep", " "])
     source_root = tmp_path / "source"
     source_root.mkdir()
 
     request = handler._build_scan_request(task_message=task_message, source_root=source_root)
 
-    assert request.root_skills == ["code_rag", "deep"]
+    assert request.root_skills == ["deep"]
 
 
 def test_build_scan_request_falls_back_when_llm_skills_invalid(tmp_path) -> None:
     handler = TaskHandler(config=_build_config(tmp_path))
-    task_message = _build_task_message(llm_skills="code_rag,deep")
+    task_message = _build_task_message(llm_skills="deep")
     source_root = tmp_path / "source"
     source_root.mkdir()
 
     request = handler._build_scan_request(task_message=task_message, source_root=source_root)
 
-    assert request.root_skills == ["root_agent", "owasp_router"]
+    assert request.root_skills == ["root_agent", "c_project"]
 
 
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:

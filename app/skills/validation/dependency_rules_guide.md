@@ -1,35 +1,35 @@
 ---
 name: dependency_rules
-description: Dependency and supply-chain checks derived from DeepAudit rules
+description: 基于 DeepAudit 规则的依赖和供应链检查
 ---
 
 
-# Dependency Risk Audit Rules
+# 依赖风险审计规则
 
-Use this skill for vulnerable/outdated component checks, patch status review, and third-party risk in build and runtime dependencies.
+使用此技能进行脆弱/过时组件检查、补丁状态审查，以及构建和运行时依赖中的第三方风险。
 
-Usage mode:
-- Use as a focused checklist for a dedicated subagent.
-- Report only issues with concrete code evidence.
+使用模式：
+- 作为专门子代理的聚焦检查清单。
+- 仅报告具有具体代码证据的问题。
 
 ## A06 易受攻击和过时的组件
-- Category: security
-- Severity: high
-- Description: 检测使用已知漏洞的依赖库
+- 类别：安全
+- 严重程度：高
+- 描述：检测使用已知漏洞的依赖库
 
-### Detection Checklist
+### 检测清单
 - 检查是否使用了已知漏洞的组件：过时的依赖库
 - 未修补的漏洞
 - 不安全的第三方组件
 
-### Fix Guidance
+### 修复指导
 - 定期更新依赖
 - 使用依赖扫描工具
 - 订阅安全公告
 
-### Reference
+### 参考
 - https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/
 
-## Reporting Notes
-- Prioritize high/critical first.
-- Avoid duplicate findings across related rules.
+## 报告说明
+- 优先处理高/严重级别。
+- 避免在相关规则间重复发现。

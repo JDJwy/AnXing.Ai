@@ -28,10 +28,10 @@ SCAN_COMPLETED_READY = "scan_completed_ready"
 INTERACTION_CLOSED = "interaction_closed"
 RUNTIME_MISSING_MESSAGE = "会话运行时已失效，无法继续按原 Agent 上下文对话。"
 
-_READONLY_SYSTEM_INSTRUCTION = """You are in read-only follow-up mode for an already generated security scan.
-Answer the user's question using the retained conversation context and scan evidence.
-Do not call tools. Do not create, modify, or retract findings. Do not change the final report.
-If the retained context is insufficient, say what is missing and suggest where the user can inspect the generated artifacts."""
+_READONLY_SYSTEM_INSTRUCTION = """你正处于对已完成的安全扫描的只读复访问模式。
+请使用保留的对话上下文和扫描证据回答用户问题。
+不要调用工具。不要创建、修改或撤销发现。不要更改最终报告。
+如果保留的上下文不足，请说明缺少什么内容，并建议用户在哪里可以查看已生成的产物。"""
 
 
 class InteractionRuntime:

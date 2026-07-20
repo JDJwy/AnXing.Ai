@@ -1,90 +1,90 @@
 ---
 name: multi_factor_evasion
-description: MFA bypass testing covering code reuse, brute force, response manipulation, and account recovery weaknesses
+description: 针对代码重用、暴力破解、响应篡改及账户恢复弱点的 MFA 绕过测试
 ---
 
-# MFA Bypass
+# MFA 绕过
 
-Multi-Factor Authentication can be circumvented through implementation weaknesses even when correctly integrated at the UI level. Always test MFA flows independently of the underlying authentication.
+即使多因素认证在 UI 层面正确集成，仍可能因实现缺陷而被绕过。务必独立于底层认证机制对 MFA 流程进行测试。
 
-## Attack Surface
+## 攻击面
 
-**Code Weaknesses**
-- TOTP/OTP codes not invalidated after use (replay attack)
-- Long validity windows (> 5 minutes for TOTP)
-- No rate-limiting on OTP submission endpoint
-- OTP transmitted in response body or URL
+**代码缺陷**
+- TOTP/OTP 码使用后未失效（重放攻击）
+- 有效期过长（TOTP 超过 5 分钟）
+- OTP 提交端点未限速
+- OTP 在响应体或 URL 中传输
 
-**Flow Weaknesses**
-- MFA step skippable by directly navigating to post-auth URL
-- Session token issued before MFA completion
-- `mfa_verified` flag set client-side (response manipulation)
-- Backup codes exposed in API response or account settings
+**流程缺陷**
+- 可直接导航至认证后 URL 跳过 MFA 步骤
+- 会话令牌在 MFA 完成前即已签发
+- `mfa_verified` 标志在客户端设置（响应篡改）
+- 备用码在 API 响应或账户设置中暴露
 
-**Account Recovery Weaknesses**
-- "Forgot MFA" flow bypasses MFA entirely with weak identity verification
-- SMS OTP subject to SIM swapping
-- Recovery codes not invalidated after use
+**账户恢复缺陷**
+- "忘记 MFA"流程完全绕过 MFA，仅依赖弱身份验证
+- 短信 OTP 易受 SIM 卡交换攻击
+- 恢复码使用后未失效
 
-## Testing Methodology
+## 测试方法
 
-### Step 1 – OTP Replay
-Submit a valid OTP, log out, log back in, and submit the same OTP again within the validity window. If it succeeds, codes are not invalidated after use.
+### 第 1 步 – OTP 重放
+提交一个有效的 OTP，登出，重新登录，然后在有效期内再次提交相同的 OTP。若成功，说明验证码使用后未失效。
 
-### Step 2 – Rate-Limit Test
-Send OTP submission requests in rapid succession (50–200 requests):
+### 第 2 步 – 限速测试
+快速连续发送 OTP 提交请求（50–200 次）：
 ```
 POST /api/mfa/verify
 {"otp": "000000"}
 ...
 {"otp": "999999"}
 ```
-If no lockout occurs after ~10 failures, brute force is possible.
+如果大约 10 次失败后仍未触发锁定，则暴力破解可行。
 
-### Step 3 – Response Manipulation
-Intercept MFA verification response. If the response contains:
+### 第 3 步 – 响应篡改
+拦截 MFA 验证响应。如果响应中包含：
 ```json
 {"success": false, "mfa_required": true}
 ```
-Modify to:
+修改为：
 ```json
 {"success": true, "mfa_required": false}
 ```
-and check if the application grants access.
+并检查应用是否授予访问权限。
 
-### Step 4 – Skip MFA Step
-After completing step 1 (username/password), directly request a protected resource before submitting the OTP. If the session cookie already grants access, MFA is not enforced server-side.
+### 第 4 步 – 跳过 MFA 步骤
+完成第一步（用户名/密码）后，在提交 OTP 之前直接请求受保护的资源。如果会话 Cookie 已授予访问权限，则 MFA 未在服务端实施。
 
-### Step 5 – Backup Code Exposure
+### 第 5 步 – 备用码泄露
 ```
 GET /api/account/mfa/backup-codes
 ```
-Check if backup codes are returned in plaintext or if exhausted codes remain valid.
+检查备用码是否以明文形式返回，或已用完的验证码是否仍然有效。
 
-### Step 6 – Parameter Tampering
+### 第 6 步 – 参数篡改
 ```
 POST /api/mfa/verify
 {"otp": "123456", "user_id": "victim_user_id"}
 ```
-Try substituting another user's ID to verify OTP in their context.
+尝试替换其他用户的 ID 来以其身份验证 OTP。
 
-### Step 7 – OTP in URL or Logs
-Check network requests for OTPs appearing in query parameters, referrer headers, or server access logs.
+### 第 7 步 – OTP 出现在 URL 或日志中
+检查网络请求中 OTP 是否出现在查询参数、来源引用标头或服务器访问日志中。
 
-## Severity Assessment
+## 严重性评估
 
-| Condition | Severity |
+| 条件 | 严重性 |
 |-----------|----------|
-| MFA step fully skippable | Critical |
-| OTP brute-forceable (no rate limit) | High |
-| Response manipulation grants access | High |
-| OTP replay within valid window | Medium |
-| Backup code exposure | Medium–High |
+| MFA 步骤可完全跳过 | 严重 |
+| OTP 可被暴力破解（无限速） | 高 |
+| 响应篡改可授予访问权限 | 高 |
+| OTP 在有效期内可重放 | 中 |
+| 备用码泄露 | 中–高 |
 
-## Remediation
+## 修复建议
 
-- Invalidate OTP immediately after first successful use
-- Enforce server-side MFA state; never trust client-supplied `mfa_verified` flags
-- Rate-limit OTP attempts (≤ 5 per minute, lockout after 10 failures)
-- Expire TOTP codes at the 30-second window boundary
-- Require re-authentication before revealing or regenerating backup codes
+- OTP 首次成功使用后立即使其失效
+- 服务端强制实施 MFA 状态；绝不信任客户端提交的 `mfa_verified` 标志
+- 限制 OTP 尝试频率（每分钟不超过 5 次，失败 10 次后锁定）
+- 在 30 秒窗口边界处使 TOTP 验证码过期
+- 显示或重新生成备用码前要求重新认证

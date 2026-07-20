@@ -1,75 +1,75 @@
 ---
 name: broken-function-level-authorization
-description: BFLA testing for action-level authorization failures across endpoints, admin functions, and API operations
+description: BFLA 测试，用于检测端点、管理功能和 API 操作中的操作级授权失败
 ---
 
-# Broken Function Level Authorization (BFLA)
+# 功能级授权失效 (BFLA)
 
-BFLA is action-level authorization failure: callers invoke functions (endpoints, mutations, admin tools) they are not entitled to. It appears when enforcement differs across transports, gateways, roles, or when services trust client hints. Bind subject × action at the service that performs the action.
+BFLA 是操作级授权失败：调用者调用了其无权使用的功能（端点、变更操作、管理工具）。当不同传输层、网关、角色之间的授权执行不一致，或服务信任客户端提示信息时，就会出现此问题。应在执行操作的服务上绑定主体与操作。
 
-## Attack Surface
+## 攻击面
 
-- Vertical authz: privileged/admin/staff-only actions reachable by basic users
-- Feature gates: toggles enforced at edge/UI, not at core services
-- Transport drift: REST vs GraphQL vs gRPC vs WebSocket with inconsistent checks
-- Gateway trust: backends trust X-User-Id/X-Role injected by proxies/edges
-- Background workers/jobs performing actions without re-checking authz
+- 垂直授权：普通用户可访问仅限特权/管理员/员工的操作
+- 功能开关：开关仅在边缘层/UI 层执行，核心服务未执行
+- 传输层漂移：REST、GraphQL、gRPC、WebSocket 之间的检查不一致
+- 网关信任：后端信任由代理/边缘层注入的 X-User-Id/X-Role 头
+- 后台工作进程/作业在执行操作时未重新检查授权
 
-## High-Value Actions
+## 高价值操作
 
-- Role/permission changes, impersonation/sudo, invite/accept into orgs
-- Approve/void/refund/credit issuance, price/plan overrides
-- Export/report generation, data deletion, account suspension/reactivation
-- Feature flag toggles, quota/grant adjustments, license/seat changes
-- Security settings: 2FA reset, email/phone verification overrides
+- 角色/权限变更、模拟登录/sudo、邀请/接受加入组织
+- 审批/作废/退款/信用发放、价格/套餐覆盖
+- 导出/报告生成、数据删除、账户停用/重新激活
+- 功能标志切换、配额/授权调整、许可证/席位变更
+- 安全设置：双因素认证重置、邮箱/手机验证覆盖
 
-## Reconnaissance
+## 侦察
 
-### Surface Enumeration
+### 攻击面枚举
 
-- Admin/staff consoles and APIs, support tools, internal-only endpoints exposed via gateway
-- Hidden buttons and disabled UI paths (feature-flagged) mapped to still-live endpoints
-- GraphQL schemas: mutations and admin-only fields/types; gRPC service descriptors (reflection)
-- Mobile clients often reveal extra endpoints/roles in app bundles or network logs
+- 管理/员工控制台和 API、支持工具、通过网关暴露的内部专用端点
+- 隐藏按钮和已禁用的 UI 路径（功能标记）映射到仍然活跃的端点
+- GraphQL schema：变更操作和仅限管理员的字段/类型；gRPC 服务描述符（反射）
+- 移动客户端通常在应用包或网络日志中暴露额外的端点/角色
 
-### Signals
+### 信号
 
-- 401/403 on UI but 200 via direct API call; differing status codes across transports
-- Actions succeed via background jobs when direct call is denied
-- Changing only headers (role/org) alters access without token change
+- UI 上返回 401/403，但直接 API 调用返回 200；不同传输层返回不同状态码
+- 直接调用被拒绝时，通过后台作业执行操作却成功
+- 仅更改头信息（角色/组织）即可改变访问权限，无需更换令牌
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Verb Drift and Aliases
+### 动词漂移与别名
 
-- Alternate methods: GET performing state change; POST vs PUT vs PATCH differences; X-HTTP-Method-Override/_method
-- Alternate endpoints performing the same action with weaker checks (legacy vs v2, mobile vs web)
+- 替代方法：GET 执行状态变更；POST 与 PUT 与 PATCH 的差异；X-HTTP-Method-Override/_method
+- 替代端点执行相同操作但检查较弱（旧版 vs v2、移动端 vs Web 端）
 
-### Edge vs Core Mismatch
+### 边缘层与核心层不匹配
 
-- Edge blocks an action but core service RPC accepts it directly; call internal service via exposed API route or SSRF
-- Gateway-injected identity headers override token claims; supply conflicting headers to test precedence
+- 边缘层阻止某个操作，但核心服务 RPC 直接接受该操作；通过暴露的 API 路由或 SSRF 调用内部服务
+- 网关注入的身份头覆盖令牌声明；提供冲突的头信息以测试优先级
 
-### Feature Flag Bypass
+### 功能标志绕过
 
-- Client-checked feature gates; call backend endpoints directly
-- Admin-only mutations exposed but hidden in UI; invoke via GraphQL or gRPC tools
+- 客户端检查的功能开关；直接调用后端端点
+- 仅限管理员的变更操作已暴露但在 UI 中隐藏；通过 GraphQL 或 gRPC 工具调用
 
-### Batch Job Paths
+### 批处理作业路径
 
-- Create export/import jobs where creation is allowed but finalize/approve lacks authz; finalize others' jobs
-- Replay webhooks/background tasks endpoints that perform privileged actions without verifying caller
+- 创建导出/导入作业时允许创建，但最终确认/审批缺少授权；最终确认他人的作业
+- 重放执行特权操作的 webhook/后台任务端点，而不验证调用者
 
-### Content-Type Paths
+### Content-Type 路径
 
-- JSON vs form vs multipart handlers using different middleware: send the action via the most permissive parser
+- JSON、表单、multipart 处理器使用不同的中间件：通过最宽松的解析器发送操作
 
-## Advanced Techniques
+## 高级技术
 
 ### GraphQL
 
-- Resolver-level checks per mutation/field; do not assume top-level auth covers nested mutations or admin fields
-- Abuse aliases/batching to sneak privileged fields; persisted queries sometimes bypass auth transforms
+- 每个变更/字段的解析器级检查；不要假设顶层授权覆盖嵌套变更或管理字段
+- 利用别名/批处理混入特权字段；持久化查询有时会绕过授权转换
 
 ```graphql
 mutation Promote($id:ID!){
@@ -79,76 +79,76 @@ mutation Promote($id:ID!){
 
 ### gRPC
 
-- Method-level auth via interceptors must enforce audience/roles; probe direct gRPC with tokens of lower role
-- Reflection lists services/methods; call admin methods that the gateway hid
+- 通过拦截器进行方法级授权必须强制执行受众/角色检查；使用较低角色令牌探测直接 gRPC
+- 反射列出服务/方法；调用网关隐藏的管理方法
 
 ### WebSocket
 
-- Handshake-only auth: ensure per-message authorization on privileged events (e.g., admin:impersonate)
-- Try emitting privileged actions after joining standard channels
+- 仅握手时授权：确保对特权事件（例如 admin:impersonate）进行每条消息的授权
+- 尝试在加入标准频道后发送特权操作
 
-### Multi-Tenant
+### 多租户
 
-- Actions requiring tenant admin enforced only by header/subdomain; attempt cross-tenant admin actions by switching selectors with same token
+- 需要租户管理员权限的操作仅通过头/子域名执行；通过切换选择器使用相同令牌尝试跨租户管理操作
 
-### Microservices
+### 微服务
 
-- Internal RPCs trust upstream checks; reach them through exposed endpoints or SSRF; verify each service re-enforces authz
+- 内部 RPC 信任上游检查；通过暴露的端点或 SSRF 访问它们；验证每个服务都重新执行授权
 
-## Bypass Techniques
+## 绕过技术
 
-### Header Trust
+### 头信任
 
-- Supply X-User-Id/X-Role/X-Organization headers; remove or contradict token claims; observe which source wins
+- 提供 X-User-Id/X-Role/X-Organization 头；移除或与令牌声明矛盾；观察哪个来源优先
 
-### Route Shadowing
+### 路由影子
 
-- Legacy/alternate routes (e.g., /admin/v1 vs /v2/admin) that skip new middleware chains
+- 跳过新中间件链的旧版/替代路由（例如 /admin/v1 与 /v2/admin）
 
-### Idempotency and Retries
+### 幂等性与重试
 
-- Retry or replay finalize/approve endpoints that apply state without checking actor on each call
+- 重试或重放最终确认/审批端点，这些端点在每次调用时不检查操作者即应用状态
 
-### Cache Key Confusion
+### 缓存键混淆
 
-- Cached authorization decisions at edge leading to cross-user reuse; test with Vary and session swaps
+- 边缘层缓存的授权决策导致跨用户重用；使用 Vary 和会话切换进行测试
 
-## Testing Methodology
+## 测试方法
 
-1. **Build Actor × Action matrix** - Unauth, basic, premium, staff/admin; enumerate actions per role
-2. **Obtain tokens/sessions** - For each role
-3. **Exercise every action** - Across all transports and encodings (JSON, form, multipart), including method overrides
-4. **Vary headers and selectors** - Org/tenant/project; test behind gateway vs direct-to-service
-5. **Include background flows** - Job creation/finalization, webhooks, queues; confirm re-validation
+1. **构建操作者 × 操作矩阵** - 未认证、基础用户、高级用户、员工/管理员；按角色枚举操作
+2. **获取令牌/会话** - 为每个角色获取
+3. **执行每个操作** - 跨所有传输层和编码方式（JSON、表单、multipart），包括方法覆盖
+4. **变化头信息和选择器** - 组织/租户/项目；测试网关后与直接访问服务的差异
+5. **包含后台流程** - 作业创建/最终确认、webhook、队列；确认重新验证
 
-## Validation
+## 验证
 
-1. Show a lower-privileged principal successfully invokes a restricted action (same inputs) while the proper role succeeds and another lower role fails
-2. Provide evidence across at least two transports or encodings demonstrating inconsistent enforcement
-3. Demonstrate that removing/altering client-side gates (buttons/flags) does not affect backend success
-4. Include durable state change proof: before/after snapshots, audit logs, and authoritative sources
+1. 展示低权限主体成功调用受限操作（相同输入），而正确角色成功、另一个低权限角色失败
+2. 提供至少两种传输层或编码方式的证据，证明授权执行不一致
+3. 证明移除/更改客户端限制（按钮/标志）不影响后端成功
+4. 包含持久状态变更证明：操作前后快照、审计日志和权威来源
 
-## False Positives
+## 误报
 
-- Read-only endpoints mislabeled as admin but publicly documented
-- Feature toggles intentionally open to all roles for preview/beta with clear policy
-- Simulated environments where admin endpoints are stubbed with no side effects
+- 仅读端点被错误标记为管理端点但已公开文档说明
+- 功能开关有意向所有角色开放用于预览/测试，并有明确策略
+- 模拟环境中管理端点被桩代码替代且无副作用
 
-## Impact
+## 影响
 
-- Privilege escalation to admin/staff actions
-- Monetary/state impact: refunds/credits/approvals without authorization
-- Tenant-wide configuration changes, impersonation, or data deletion
-- Compliance and audit violations due to bypassed approval workflows
+- 权限提升至管理员/员工操作
+- 金钱/状态影响：未经授权的退款/信用/审批
+- 租户范围的配置变更、模拟登录或数据删除
+- 因绕过审批工作流导致的合规与审计违规
 
-## Pro Tips
+## 专业提示
 
-1. Start from the role matrix; test every action with basic vs admin tokens across REST/GraphQL/gRPC
-2. Diff middleware stacks between routes; weak chains often exist on legacy or alternate encodings
-3. Inspect gateways for identity header injection; never trust client-provided identity
-4. Treat jobs/webhooks as first-class: finalize/approve must re-check the actor
-5. Prefer minimal PoCs: one request that flips a privileged field or invokes an admin method with a basic token
+1. 从角色矩阵开始；使用普通用户与管理令牌跨 REST/GraphQL/gRPC 测试每个操作
+2. 对比路由之间的中间件栈差异；弱链通常存在于旧版或替代编码方式上
+3. 检查网关是否存在身份头注入；永远不要信任客户端提供的身份信息
+4. 将作业/webhook 视为一等公民：最终确认/审批必须重新检查操作者
+5. 优先使用最小 PoC：一个请求，使用普通令牌翻转特权字段或调用管理方法
 
-## Summary
+## 总结
 
-Authorization must bind the actor to the specific action at the service boundary on every request and message. UI gates, gateways, or prior steps do not substitute for function-level checks.
+授权必须在每次请求和每条消息中将操作者绑定到服务边界的特定操作上。UI 限制、网关或前置步骤不能替代功能级检查。

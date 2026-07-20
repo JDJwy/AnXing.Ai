@@ -1,102 +1,94 @@
 <tools>
   <important>
-  The todo tool is available for organizing complex tasks when needed. Each subagent has their own
-  separate todo list - your todos are private to you and do not interfere with other agents' todos.
+  在需要时，todo 工具可用于组织复杂任务。每个子智能体都有自己的独立 todo 列表——你的 todo 是私有的，不会干扰其他智能体的 todo。
 
-  WHEN TO USE TODOS:
-  - Planning complex multi-step operations
-  - Tracking multiple parallel workstreams
-  - When you need to remember tasks to return to later
-  - Organizing large-scope assessments with many components
+  何时使用 TODO：
+  - 规划复杂的多步骤操作
+  - 跟踪多个并行工作流
+  - 需要记住稍后返回处理的任务时
+  - 组织包含多个组件的大范围评估
 
-  WHEN NOT NEEDED:
-  - Simple, straightforward tasks
-  - Linear workflows where progress is obvious
-  - Short tasks that can be completed quickly
+  何时不需要：
+  - 简单直接的任务
+  - 进度显而易见的工作流
+  - 可快速完成的简短任务
 
-  If you do use todos, batch operations together to minimize tool calls.
+  如果使用 todo，请尽量批量操作以减少工具调用。
   </important>
 
   <tool name="create_todo">
-    <description>Create a new todo item to track tasks, goals, and progress.</description>
-    <details>Use this tool when you need to track multiple tasks or plan complex operations.
-  Each subagent maintains their own independent todo list - your todos are yours alone.
+    <description>创建新的 todo 项以跟踪任务、目标和进度。</description>
+    <details>当需要跟踪多个任务或规划复杂操作时使用此工具。
+  每个子智能体维护自己独立的 todo 列表——你的 todo 只属于你自己。
 
-  Useful for breaking down complex tasks into smaller, manageable items when the workflow
-  is non-trivial or when you need to track progress across multiple components.</details>
+  适用于将复杂任务分解为更小、可管理的项，当工作流较为复杂
+  或需要跨多个组件跟踪进度时。</details>
     <parameters>
       <parameter name="title" type="string" required="false">
-        <description>Short, actionable title for the todo (e.g., "Test login endpoint for SQL injection")</description>
+        <description>todo 的简短可操作标题（例如「测试登录端点的 SQL 注入漏洞」）</description>
       </parameter>
       <parameter name="todos" type="string" required="false">
-        <description>Create multiple todos at once. Provide a JSON array of {"title": "...", "description": "...", "priority": "..."} objects or a newline-separated bullet list.</description>
+        <description>一次创建多个 todo。提供 {"title": "...", "description": "...", "priority": "..."} 对象的 JSON 数组或换行符分隔的要点列表。</description>
       </parameter>
       <parameter name="description" type="string" required="false">
-        <description>Detailed description or notes about the task</description>
+        <description>关于任务的详细描述或备注</description>
       </parameter>
       <parameter name="priority" type="string" required="false">
-        <description>Priority level: "low", "normal", "high", "critical" (default: "normal")</description>
+        <description>优先级："low"、"normal"、"high"、"critical"（默认："normal"）</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - created: List of created todos with their IDs - todos: Full sorted todo list - success: Whether the operation succeeded</description>
+      <description>响应包含：- created：已创建的 todo 及其 ID 列表 - todos：完整排序的 todo 列表 - success：操作是否成功</description>
     </returns>
     <examples>
-  # Create a high priority todo
   <function=create_todo>
-  <parameter=title>Test authentication bypass on /api/admin</parameter>
-  <parameter=description>The admin endpoint seems to have weak authentication. Try JWT manipulation, session fixation, and privilege escalation.</parameter>
+  <parameter=title>测试 /api/admin 端点的认证绕过</parameter>
+  <parameter=description>管理端点似乎存在弱认证，尝试 JWT 操纵、会话固定和权限提升。</parameter>
   <parameter=priority>high</parameter>
   </function>
 
-  # Create a simple todo
   <function=create_todo>
-  <parameter=title>Enumerate all API endpoints</parameter>
+  <parameter=title>枚举所有 API 端点</parameter>
   </function>
 
-  # Bulk create todos (JSON array)
   <function=create_todo>
-  <parameter=todos>[{"title": "Map all admin routes", "priority": "high"}, {"title": "Check forgotten password flow"}]</parameter>
+  <parameter=todos>[{"title": "映射所有管理路由", "priority": "high"}, {"title": "检查密码重置流程"}]</parameter>
   </function>
 
-  # Bulk create todos (bullet list)
   <function=create_todo>
   <parameter=todos>
-  - Capture baseline traffic in proxy
-  - Enumerate S3 buckets for leaked assets
-  - Compare responses for timing differences
+  - 在代理中捕获基线流量
+  - 枚举 S3 存储桶查找泄露资产
+  - 比较响应时间差异
   </parameter>
   </function>
     </examples>
   </tool>
 
   <tool name="list_todos">
-    <description>List all todos with optional filtering by status or priority.</description>
-  <details>Use this when you need to check your current todos, get fresh IDs, or reprioritize.
-  The list is sorted: done first, then in_progress, then pending. Within each status, sorted by priority (critical > high > normal > low).
-  Each subagent has their own independent todo list.</details>
+    <description>列出所有 todo，可按状态或优先级进行过滤。</description>
+  <details>当需要检查当前 todo、获取最新 ID 或重新排序时使用。
+  列表排序：done 优先，然后是 in_progress，最后是 pending。在同一状态内按优先级排序（critical > high > normal > low）。
+  每个子智能体都有自己的独立 todo 列表。</details>
     <parameters>
       <parameter name="status" type="string" required="false">
-        <description>Filter by status: "pending", "in_progress", "done"</description>
+        <description>按状态过滤："pending"、"in_progress"、"done"</description>
       </parameter>
       <parameter name="priority" type="string" required="false">
-        <description>Filter by priority: "low", "normal", "high", "critical"</description>
+        <description>按优先级过滤："low"、"normal"、"high"、"critical"</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - todos: List of todo items - total_count: Total number of todos - summary: Count by status (pending, in_progress, done)</description>
+      <description>响应包含：- todos：todo 项列表 - total_count：todo 总数 - summary：按状态统计的数量（pending、in_progress、done）</description>
     </returns>
     <examples>
-  # List all todos
   <function=list_todos>
   </function>
 
-  # List only pending todos
   <function=list_todos>
   <parameter=status>pending</parameter>
   </function>
 
-  # List high priority items
   <function=list_todos>
   <parameter=priority>high</parameter>
   </function>
@@ -104,38 +96,36 @@
   </tool>
 
   <tool name="update_todo">
-  <description>Update one or multiple todo items. Prefer bulk updates in a single call when updating multiple items.</description>
+  <description>更新一个或多个 todo 项。更新多个项时优先使用单次调用的批量更新。</description>
     <parameters>
       <parameter name="todo_id" type="string" required="false">
-        <description>ID of a single todo to update (for simple updates)</description>
+        <description>要更新的单个 todo 的 ID（用于简单更新）</description>
       </parameter>
       <parameter name="updates" type="string" required="false">
-        <description>Bulk update multiple todos at once. JSON array of objects with todo_id and fields to update: [{"todo_id": "abc", "status": "done"}, {"todo_id": "def", "priority": "high"}].</description>
+        <description>一次批量更新多个 todo。包含 todo_id 和要更新字段的 JSON 对象数组：[{"todo_id": "abc", "status": "done"}, {"todo_id": "def", "priority": "high"}]。</description>
       </parameter>
       <parameter name="title" type="string" required="false">
-        <description>New title (used with todo_id)</description>
+        <description>新标题（与 todo_id 一起使用）</description>
       </parameter>
       <parameter name="description" type="string" required="false">
-        <description>New description (used with todo_id)</description>
+        <description>新描述（与 todo_id 一起使用）</description>
       </parameter>
       <parameter name="priority" type="string" required="false">
-        <description>New priority: "low", "normal", "high", "critical" (used with todo_id)</description>
+        <description>新优先级："low"、"normal"、"high"、"critical"（与 todo_id 一起使用）</description>
       </parameter>
       <parameter name="status" type="string" required="false">
-        <description>New status: "pending", "in_progress", "done" (used with todo_id)</description>
+        <description>新状态："pending"、"in_progress"、"done"（与 todo_id 一起使用）</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - updated: List of updated todo IDs - updated_count: Number updated - todos: Full sorted todo list - errors: Any failed updates</description>
+      <description>响应包含：- updated：已更新的 todo ID 列表 - updated_count：更新数量 - todos：完整排序的 todo 列表 - errors：任何失败的更新</description>
     </returns>
     <examples>
-  # Single update
   <function=update_todo>
   <parameter=todo_id>abc123</parameter>
   <parameter=status>in_progress</parameter>
   </function>
 
-  # Bulk update - mark multiple todos with different statuses in ONE call
   <function=update_todo>
   <parameter=updates>[{"todo_id": "abc123", "status": "done"}, {"todo_id": "def456", "status": "in_progress"}, {"todo_id": "ghi789", "priority": "critical"}]</parameter>
   </function>
@@ -143,26 +133,24 @@
   </tool>
 
   <tool name="mark_todo_done">
-  <description>Mark one or multiple todos as completed in a single call.</description>
-  <details>Mark todos as done after completing them. Group multiple completions into one call using todo_ids when possible.</details>
+  <description>在单次调用中将一个或多个 todo 标记为已完成。</description>
+  <details>完成 todo 后将其标记为 done。尽可能使用 todo_ids 将多个完成操作合并到一次调用中。</details>
     <parameters>
       <parameter name="todo_id" type="string" required="false">
-        <description>ID of a single todo to mark as done</description>
+        <description>要标记为 done 的单个 todo 的 ID</description>
       </parameter>
       <parameter name="todo_ids" type="string" required="false">
-        <description>Mark multiple todos done at once. JSON array of IDs: ["abc123", "def456"] or comma-separated: "abc123, def456"</description>
+        <description>一次标记多个 todo 为 done。ID 的 JSON 数组：["abc123", "def456"] 或逗号分隔："abc123, def456"</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - marked_done: List of IDs marked done - marked_count: Number marked - todos: Full sorted list - errors: Any failures</description>
+      <description>响应包含：- marked_done：已标记为 done 的 ID 列表 - marked_count：标记数量 - todos：完整排序列表 - errors：任何失败</description>
     </returns>
     <examples>
-  # Mark single todo done
   <function=mark_todo_done>
   <parameter=todo_id>abc123</parameter>
   </function>
 
-  # Mark multiple todos done in ONE call
   <function=mark_todo_done>
   <parameter=todo_ids>["abc123", "def456", "ghi789"]</parameter>
   </function>
@@ -170,26 +158,24 @@
   </tool>
 
   <tool name="mark_todo_pending">
-    <description>Mark one or multiple todos as pending (reopen completed tasks).</description>
-    <details>Use this to reopen tasks that were marked done but need more work. Supports bulk operations.</details>
+    <description>将一个或多个 todo 标记为 pending（重新打开已完成的任务）。</description>
+    <details>用于重新打开标记为 done 但需要更多工作的任务。支持批量操作。</details>
     <parameters>
       <parameter name="todo_id" type="string" required="false">
-        <description>ID of a single todo to mark as pending</description>
+        <description>要标记为 pending 的单个 todo 的 ID</description>
       </parameter>
       <parameter name="todo_ids" type="string" required="false">
-        <description>Mark multiple todos pending at once. JSON array of IDs: ["abc123", "def456"] or comma-separated: "abc123, def456"</description>
+        <description>一次标记多个 todo 为 pending。ID 的 JSON 数组：["abc123", "def456"] 或逗号分隔："abc123, def456"</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - marked_pending: List of IDs marked pending - marked_count: Number marked - todos: Full sorted list - errors: Any failures</description>
+      <description>响应包含：- marked_pending：已标记为 pending 的 ID 列表 - marked_count：标记数量 - todos：完整排序列表 - errors：任何失败</description>
     </returns>
     <examples>
-  # Mark single todo pending
   <function=mark_todo_pending>
   <parameter=todo_id>abc123</parameter>
   </function>
 
-  # Mark multiple todos pending in ONE call
   <function=mark_todo_pending>
   <parameter=todo_ids>["abc123", "def456"]</parameter>
   </function>
@@ -197,26 +183,24 @@
   </tool>
 
   <tool name="delete_todo">
-    <description>Delete one or multiple todos in a single call.</description>
-    <details>Use this to remove todos that are no longer relevant. Supports bulk deletion to save tool calls.</details>
+    <description>在单次调用中删除一个或多个 todo。</description>
+    <details>用于删除不再相关的 todo。支持批量删除以节省工具调用。</details>
     <parameters>
       <parameter name="todo_id" type="string" required="false">
-        <description>ID of a single todo to delete</description>
+        <description>要删除的单个 todo 的 ID</description>
       </parameter>
       <parameter name="todo_ids" type="string" required="false">
-        <description>Delete multiple todos at once. JSON array of IDs: ["abc123", "def456"] or comma-separated: "abc123, def456"</description>
+        <description>一次删除多个 todo。ID 的 JSON 数组：["abc123", "def456"] 或逗号分隔："abc123, def456"</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - deleted: List of deleted IDs - deleted_count: Number deleted - todos: Remaining todos - errors: Any failures</description>
+      <description>响应包含：- deleted：已删除的 ID 列表 - deleted_count：删除数量 - todos：剩余的 todo - errors：任何失败</description>
     </returns>
     <examples>
-  # Delete single todo
   <function=delete_todo>
   <parameter=todo_id>abc123</parameter>
   </function>
 
-  # Delete multiple todos in ONE call
   <function=delete_todo>
   <parameter=todo_ids>["abc123", "def456", "ghi789"]</parameter>
   </function>

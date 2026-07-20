@@ -4,8 +4,6 @@ from datetime import datetime, timezone
 UTC = timezone.utc
 from typing import Any, Literal
 
-from app.agents.rag_capability import filter_rag_related_skills, resolve_scan_rag_capability
-from app.agents.skill_policy import ROOT_AGENT_SKILL
 from core.capability_hub.capability_registry import register_tool
 
 
@@ -26,20 +24,18 @@ _agent_states: dict[str, Any] = {}
 
 
 _SUBAGENT_LANGUAGE_PREFERENCE = (
-    "Prefer Simplified Chinese for all natural-language outputs, parent reports, "
-    "inter-agent messages, and tool parameter narratives. Preserve code, commands, "
-    "file paths, identifiers, payloads, CVE/CWE IDs, protocol tokens, and quoted "
-    "evidence in their original language."
+    "所有自然语言输出、向父代理的报告、代理间消息和工具参数描述请优先使用简体中文。"
+    "代码、命令、文件路径、标识符、载荷、CVE/CWE 编号、协议令牌和引证内容保持原始语言。"
 )
 
 
 def _build_agent_delegation_xml(state: Any, parent_name: str, context_status: str) -> str:
     return f"""<agent_delegation>
     <identity>
-        ⚠️ You are NOT your parent agent. You are a NEW, SEPARATE sub-agent (not root).
+        ⚠️ 你不是你的父代理。你是一个全新的、独立的子代理（不是根代理）。
 
-        Your Info: {state.agent_name} ({state.agent_id})
-        Parent Info: {parent_name} ({state.parent_id})
+        你的信息: {state.agent_name} ({state.agent_id})
+        父代理信息: {parent_name} ({state.parent_id})
     </identity>
 
     <your_task>{state.task}</your_task>
@@ -49,19 +45,19 @@ def _build_agent_delegation_xml(state: Any, parent_name: str, context_status: st
     </language_preference>
 
     <instructions>
-        - You have {context_status}
-        - Inherited context is for BACKGROUND ONLY - don't continue parent's work
-        - Maintain strict self-identity: never speak as or for your parent
-        - Do not merge your conversation with the parent's;
-        - Do not claim parent's actions or messages as your own
-        - Focus EXCLUSIVELY on your delegated task above
-        - Work independently with your own approach
-        - Use agent_finish when complete to report back to parent
-        - You are a SPECIALIST for this specific task
-        - You share the same container as other agents but have your own tool server instance
-        - All agents share /workspace directory and proxy history for better collaboration
-        - You can see files created by other agents and proxy traffic from previous work
-        - Build upon previous work but focus on your specific delegated task
+        - 你有 {context_status}
+        - 继承的上下文仅用于背景理解 —— 不要继续父代理的工作
+        - 保持严格的自我身份：永远不要以父代理的身份或代表父代理说话
+        - 不要将你的对话与父代理的对话合并
+        - 不要将父代理的行为或消息声称是你自己的
+        - 仅专注于上面委托给你的任务
+        - 使用你自己的方法独立工作
+        - 完成后使用 agent_finish 向父代理报告
+        - 你是针对此特定任务的专业代理
+        - 你与其他代理共享同一个容器，但拥有自己的工具服务器实例
+        - 所有代理共享 /workspace 目录和代理历史记录以便更好地协作
+        - 你可以看到其他代理创建的文件以及之前工作的代理流量
+        - 在之前工作的基础上继续，但专注于你被委托的具体任务
     </instructions>
 </agent_delegation>"""
 
@@ -71,18 +67,18 @@ def _run_agent_in_thread(
 ) -> dict[str, Any]:
     try:
         if inherited_messages:
-            state.add_message("user", "<inherited_context_from_parent>")
+            state.add_message("user", "<从父代理继承的上下文>")
             for msg in inherited_messages:
                 state.add_message(msg["role"], msg["content"])
-            state.add_message("user", "</inherited_context_from_parent>")
+            state.add_message("user", "</从父代理继承的上下文>")
 
         parent_info = _agent_graph["nodes"].get(state.parent_id, {})
-        parent_name = parent_info.get("name", "Unknown Parent")
+        parent_name = parent_info.get("name", "未知父代理")
 
         context_status = (
-            "inherited conversation context from your parent for background understanding"
+            "从父代理继承的对话上下文，用于背景理解"
             if inherited_messages
-            else "started with a fresh context"
+            else "以全新的上下文启动"
         )
 
         task_xml = _build_agent_delegation_xml(state, parent_name, context_status)
@@ -125,17 +121,17 @@ def _run_agent_in_thread(
 @register_tool(sandbox_execution=False)
 def view_agent_graph(agent_state: Any) -> dict[str, Any]:
     try:
-        structure_lines = ["=== AGENT GRAPH STRUCTURE ==="]
+        structure_lines = ["=== 代理图谱结构 ==="]
 
         def _build_tree(agent_id: str, depth: int = 0) -> None:
             node = _agent_graph["nodes"][agent_id]
             indent = "  " * depth
 
-            you_indicator = " ← This is you" if agent_id == agent_state.agent_id else ""
+            you_indicator = " ← 这是你" if agent_id == agent_state.agent_id else ""
 
             structure_lines.append(f"{indent}* {node['name']} ({agent_id}){you_indicator}")
-            structure_lines.append(f"{indent}  Task: {node['task']}")
-            structure_lines.append(f"{indent}  Status: {node['status']}")
+            structure_lines.append(f"{indent}  任务: {node['task']}")
+            structure_lines.append(f"{indent}  状态: {node['status']}")
 
             children = [
                 edge["to"]
@@ -144,7 +140,7 @@ def view_agent_graph(agent_state: Any) -> dict[str, Any]:
             ]
 
             if children:
-                structure_lines.append(f"{indent}   Children:")
+                structure_lines.append(f"{indent}   子代理:")
                 for child_id in children:
                     _build_tree(child_id, depth + 2)
 
@@ -160,7 +156,7 @@ def view_agent_graph(agent_state: Any) -> dict[str, Any]:
         if root_agent_id and root_agent_id in _agent_graph["nodes"]:
             _build_tree(root_agent_id)
         else:
-            structure_lines.append("No agents in the graph yet")
+            structure_lines.append("图中尚无代理")
 
         graph_structure = "\n".join(structure_lines)
 
@@ -186,8 +182,8 @@ def view_agent_graph(agent_state: Any) -> dict[str, Any]:
 
     except Exception as e:  # noqa: BLE001
         return {
-            "error": f"Failed to view agent graph: {e}",
-            "graph_structure": "Error retrieving graph structure",
+            "error": f"查看代理图谱失败: {e}",
+            "graph_structure": "获取图谱结构时出错",
         }
     else:
         return {
@@ -209,35 +205,32 @@ def create_agent(
     agent_state: Any,
     task: str,
     name: str,
-    inherit_context: bool = True,
+    inherit_context: bool = False,
     skills: str | None = None,
 ) -> dict[str, Any]:
     try:
         parent_id = agent_state.agent_id
-        rag_gate = resolve_scan_rag_capability()
-        rag_available = bool(rag_gate.get("rag_available"))
 
         skill_list = []
         if skills:
             skill_list = [s.strip() for s in skills.split(",") if s.strip()]
-        skill_list, removed_rag_skills = filter_rag_related_skills(
-            skill_list,
-            rag_available=rag_available,
-        )
 
         if len(skill_list) > 5:
             return {
                 "success": False,
                 "error": (
-                    "Cannot specify more than 5 skills for an agent (use comma-separated format)"
+                    "为代理指定的技能不能超过 5 个（请使用逗号分隔格式）"
                 ),
                 "agent_id": None,
             }
 
+        # 延迟导入避免模块初始化阶段的 core→app 循环依赖
+        from app.agents.skill_policy import ROOT_AGENT_SKILL
+
         if ROOT_AGENT_SKILL in skill_list:
             return {
                 "success": False,
-                "error": "Skill 'root_agent' is reserved for the root agent and cannot be used by subagents.",
+                "error": "技能 'root_agent' 保留给根代理使用，子代理不能使用。",
                 "agent_id": None,
             }
 
@@ -250,8 +243,8 @@ def create_agent(
                 return {
                     "success": False,
                     "error": (
-                        f"Invalid skills: {validation['invalid']}. "
-                        f"Available skills: {', '.join(available_skills)}"
+                        f"无效的技能: {validation['invalid']}。"
+                        f"可用技能: {', '.join(available_skills)}"
                     ),
                     "agent_id": None,
                 }
@@ -262,9 +255,9 @@ def create_agent(
 
         parent_agent = _agent_instances.get(parent_id)
         shared_counter = None
-        max_iterations = 300
-        if parent_agent and hasattr(parent_agent, "state"):
-            max_iterations = int(getattr(parent_agent.state, "max_iterations", 300))
+        max_iterations = 100
+        # 子 agent 固定为 100 轮，不继承父 agent 轮次
+        # 子 agent 承担的是专项分析任务，100 轮足够，避免父子合计过多轮次
         if parent_agent and isinstance(
             getattr(parent_agent, "shared_iteration_counter", None), SharedIterationCounter
         ):
@@ -276,12 +269,9 @@ def create_agent(
             parent_id=parent_id,
             max_iterations=max_iterations,
         )
-        state.update_context("rag_available", rag_available)
-        state.update_context("rag_health_status", rag_gate.get("rag_health_status"))
-        state.update_context("rag_disabled_reason", rag_gate.get("rag_disabled_reason"))
 
         timeout = None
-        scan_mode = "deep"
+        scan_mode = "c_project"
         if parent_agent and hasattr(parent_agent, "llm_config"):
             if hasattr(parent_agent.llm_config, "timeout"):
                 timeout = parent_agent.llm_config.timeout
@@ -317,24 +307,13 @@ def create_agent(
         _running_agents[state.agent_id] = thread
 
     except Exception as e:  # noqa: BLE001
-        return {"success": False, "error": f"Failed to create agent: {e}", "agent_id": None}
+        return {"success": False, "error": f"创建代理失败: {e}", "agent_id": None}
     else:
-        message = f"Agent '{name}' created and started asynchronously"
-        if removed_rag_skills:
-            message = (
-                f"{message}; 因 RAG 不可用已移除技能 {removed_rag_skills} "
-                f"(status={rag_gate.get('rag_health_status')})"
-            )
+        message = f"代理 '{name}' 已创建并异步启动"
         return {
             "success": True,
             "agent_id": state.agent_id,
             "message": message,
-            "rag_gate": {
-                "rag_available": rag_available,
-                "rag_health_status": rag_gate.get("rag_health_status"),
-                "rag_disabled_reason": rag_gate.get("rag_disabled_reason"),
-                "removed_skills": removed_rag_skills,
-            },
             "agent_info": {
                 "id": state.agent_id,
                 "name": name,
@@ -356,7 +335,7 @@ def send_message_to_agent(
         if target_agent_id not in _agent_graph["nodes"]:
             return {
                 "success": False,
-                "error": f"Target agent '{target_agent_id}' not found in graph",
+                "error": f"图中未找到目标代理 '{target_agent_id}'",
                 "message_id": None,
             }
 
@@ -402,7 +381,7 @@ def send_message_to_agent(
         return {
             "success": True,
             "message_id": message_id,
-            "message": f"Message sent from '{sender_name}' to '{target_name}'",
+            "message": f"消息已从 '{sender_name}' 发送至 '{target_name}'",
             "delivery_status": "delivered",
             "target_agent": {
                 "id": target_agent_id,
@@ -412,7 +391,7 @@ def send_message_to_agent(
         }
 
     except Exception as e:  # noqa: BLE001
-        return {"success": False, "error": f"Failed to send message: {e}", "message_id": None}
+        return {"success": False, "error": f"发送消息失败: {e}", "message_id": None}
 
 
 @register_tool(sandbox_execution=False)
@@ -429,8 +408,8 @@ def agent_finish(
             return {
                 "agent_completed": False,
                 "error": (
-                    "This tool can only be used by subagents. "
-                    "Root/main agents must use finish_scan instead."
+                    "此工具仅可由子代理使用。"
+                    "根代理/主代理必须使用 finish_scan 代替。"
                 ),
                 "parent_notified": False,
             }
@@ -438,7 +417,7 @@ def agent_finish(
         agent_id = agent_state.agent_id
 
         if agent_id not in _agent_graph["nodes"]:
-            return {"agent_completed": False, "error": "Current agent not found in graph"}
+            return {"agent_completed": False, "error": "图中未找到当前代理"}
 
         agent_node = _agent_graph["nodes"][agent_id]
 
@@ -470,7 +449,7 @@ def agent_finish(
         <agent_name>{agent_node["name"]}</agent_name>
         <agent_id>{agent_id}</agent_id>
         <task>{agent_node["task"]}</task>
-        <status>{"SUCCESS" if success else "FAILED"}</status>
+        <status>{"成功" if success else "失败"}</status>
         <completion_time>{agent_node["finished_at"]}</completion_time>
     </agent_info>
     <results>
@@ -524,7 +503,7 @@ def agent_finish(
     except Exception as e:  # noqa: BLE001
         return {
             "agent_completed": False,
-            "error": f"Failed to complete agent: {e}",
+            "error": f"完成代理失败: {e}",
             "parent_notified": False,
         }
 
@@ -534,7 +513,7 @@ def stop_agent(agent_id: str) -> dict[str, Any]:
         if agent_id not in _agent_graph["nodes"]:
             return {
                 "success": False,
-                "error": f"Agent '{agent_id}' not found in graph",
+                "error": f"图中未找到代理 '{agent_id}'",
                 "agent_id": agent_id,
             }
 
@@ -543,7 +522,7 @@ def stop_agent(agent_id: str) -> dict[str, Any]:
         if agent_node["status"] in ["completed", "error", "failed", "stopped"]:
             return {
                 "success": True,
-                "message": f"Agent '{agent_node['name']}' was already stopped",
+                "message": f"代理 '{agent_node['name']}' 已停止",
                 "agent_id": agent_id,
                 "previous_status": agent_node["status"],
             }
@@ -571,23 +550,23 @@ def stop_agent(agent_id: str) -> dict[str, Any]:
             pass
 
         agent_node["result"] = {
-            "summary": "Agent stop requested by user",
+            "summary": "用户请求停止代理",
             "success": False,
             "stopped_by_user": True,
         }
 
         return {
             "success": True,
-            "message": f"Stop request sent to agent '{agent_node['name']}'",
+            "message": f"已向代理 '{agent_node['name']}' 发送停止请求",
             "agent_id": agent_id,
             "agent_name": agent_node["name"],
-            "note": "Agent will stop gracefully after current iteration",
+            "note": "代理将在当前迭代后优雅停止",
         }
 
     except Exception as e:  # noqa: BLE001
         return {
             "success": False,
-            "error": f"Failed to stop agent: {e}",
+            "error": f"停止代理失败: {e}",
             "agent_id": agent_id,
         }
 
@@ -597,7 +576,7 @@ def send_user_message_to_agent(agent_id: str, message: str) -> dict[str, Any]:
         if agent_id not in _agent_graph["nodes"]:
             return {
                 "success": False,
-                "error": f"Agent '{agent_id}' not found in graph",
+                "error": f"图中未找到代理 '{agent_id}'",
                 "agent_id": agent_id,
             }
 
@@ -624,7 +603,7 @@ def send_user_message_to_agent(agent_id: str, message: str) -> dict[str, Any]:
 
         return {
             "success": True,
-            "message": f"Message sent to agent '{agent_node['name']}'",
+            "message": f"消息已发送至代理 '{agent_node['name']}'",
             "agent_id": agent_id,
             "agent_name": agent_node["name"],
         }
@@ -632,7 +611,7 @@ def send_user_message_to_agent(agent_id: str, message: str) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         return {
             "success": False,
-            "error": f"Failed to send message to agent: {e}",
+            "error": f"向代理发送消息失败: {e}",
             "agent_id": agent_id,
         }
 
@@ -640,7 +619,7 @@ def send_user_message_to_agent(agent_id: str, message: str) -> dict[str, Any]:
 @register_tool(sandbox_execution=False)
 def wait_for_message(
     agent_state: Any,
-    reason: str = "Waiting for messages from other agents",
+    reason: str = "等待其他代理的消息",
 ) -> dict[str, Any]:
     try:
         agent_id = agent_state.agent_id
@@ -662,12 +641,12 @@ def wait_for_message(
             pass
 
     except Exception as e:  # noqa: BLE001
-        return {"success": False, "error": f"Failed to enter waiting state: {e}", "status": "error"}
+        return {"success": False, "error": f"进入等待状态失败: {e}", "status": "error"}
     else:
         return {
             "success": True,
             "status": "waiting",
-            "message": f"Agent '{agent_name}' is now waiting for messages",
+            "message": f"代理 '{agent_name}' 正在等待消息",
             "reason": reason,
             "agent_info": {
                 "id": agent_id,
@@ -675,9 +654,9 @@ def wait_for_message(
                 "status": "waiting",
             },
             "resume_conditions": [
-                "Message from another agent",
-                "Message from user",
-                "Direct communication",
-                "Waiting timeout reached",
+                "收到其他代理的消息",
+                "收到用户消息",
+                "直接通信",
+                "等待超时",
             ],
         }

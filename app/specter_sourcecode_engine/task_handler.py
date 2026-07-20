@@ -289,11 +289,6 @@ class TaskHandler:
             if isinstance(engine_config.get("runtime"), dict)
             else {}
         )
-        rag_config = engine_config.get("rag", {}) if isinstance(engine_config.get("rag"), dict) else {}
-        source_identity = _resolve_rag_source_identity(
-            task_message=task_message,
-            rag_config=rag_config,
-        )
         targets_info = [
             {
                 "type": "local_code",
@@ -309,28 +304,21 @@ class TaskHandler:
             "source_path": str(source_root),
             "workspace_subdir": "source",
         }
-        if source_identity:
-            local_source["source_identity"] = source_identity
         local_sources = [local_source]
         return ScanExecutionRequest(
             run_name=task_message.execution_id,
             targets_info=targets_info,
-            scan_mode=str(engine_config.get("scan_mode", "deep")),
+            scan_mode=str(engine_config.get("scan_mode", "c_project")),
             instruction=str(engine_config.get("instruction", "")),
             local_sources=local_sources,
             root_skills=root_skills,
-            max_iterations=int(runtime_config.get("max_iterations", 300)),
+            max_iterations=int(runtime_config.get("max_iterations", 200)),
             non_interactive=True,
         )
 
     def _build_env_overrides(self, *, task_message: TaskScanMessage) -> dict[str, str]:
         engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
         llm_config = engine_config.get("llm", {}) if isinstance(engine_config.get("llm"), dict) else {}
-        embedding_config = (
-            engine_config.get("embedding", {})
-            if isinstance(engine_config.get("embedding"), dict)
-            else {}
-        )
         perplexity_config = (
             engine_config.get("perplexity", {})
             if isinstance(engine_config.get("perplexity"), dict)
@@ -341,8 +329,6 @@ class TaskHandler:
             if isinstance(engine_config.get("sandbox"), dict)
             else {}
         )
-        rag_config = engine_config.get("rag", {}) if isinstance(engine_config.get("rag"), dict) else {}
-        rag_enabled = rag_config.get("enabled") if isinstance(rag_config.get("enabled"), bool) else None
         overrides = {
             "SPECTER_LLM": _optional_str(llm_config.get("model_name")),
             "LLM_API_KEY": _optional_str(llm_config.get("api_key")),
@@ -353,10 +339,6 @@ class TaskHandler:
             "SPECTER_MEMORY_COMPRESSOR_TIMEOUT": _optional_str(
                 llm_config.get("memory_compressor_timeout_sec")
             ),
-            "EMBEDDING_PROVIDER": _optional_str(embedding_config.get("provider")),
-            "EMBEDDING_MODEL": _optional_str(embedding_config.get("model")),
-            "EMBEDDING_BASE_URL": _optional_str(embedding_config.get("api_base")),
-            "EMBEDDING_API_KEY": _optional_str(embedding_config.get("api_key")),
             "PERPLEXITY_API_KEY": _optional_str(perplexity_config.get("api_key")),
             "SPECTER_IMAGE": _optional_str(sandbox_config.get("image")),
             "SPECTER_RUNTIME_BACKEND": _optional_str(sandbox_config.get("backend")),
@@ -367,12 +349,6 @@ class TaskHandler:
                 sandbox_config.get("connect_timeout_sec")
             ),
             "SPECTER_SANDBOX_MODE": _optional_bool_str(sandbox_config.get("sandbox_mode")),
-            "RAG_AUTO_INDEX": _optional_bool_str(rag_enabled),
-            "RAG_BUILD_MODE": (
-                "auto"
-                if rag_enabled is True
-                else ("off" if rag_enabled is False else None)
-            ),
         }
         return {key: value for key, value in overrides.items() if value is not None}
 
@@ -1115,28 +1091,6 @@ def _resolve_root_skills(
     if configured_skills:
         return configured_skills
     return derive_root_skills(targets_info)
-
-
-def _resolve_rag_source_identity(
-    *,
-    task_message: TaskScanMessage,
-    rag_config: dict[str, Any],
-) -> str | None:
-    configured = _optional_str(rag_config.get("source_identity"))
-    if configured:
-        return configured
-    bucket = _optional_str(task_message.input_spec.bucket)
-    object_key = _optional_str(task_message.input_spec.object_key)
-    source_sha256 = _optional_str(task_message.input_spec.sha256)
-    if source_sha256:
-        source_sha256 = source_sha256.lower()
-    if bucket and object_key and source_sha256:
-        return f"{bucket}/{object_key}@{source_sha256}"
-    if bucket and object_key:
-        return f"{bucket}/{object_key}"
-    if source_sha256:
-        return f"sha256:{source_sha256}"
-    return None
 
 
 @contextlib.contextmanager

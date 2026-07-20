@@ -10,135 +10,11 @@ from app.agents import SpecterAgent
 from app.agents.skill_policy import derive_root_skills
 from app.config import Config
 from core.ai_gateway.config import LLMConfig
-from core.rag import build_scan_rag
 from core.ops_signal.scan_journal import Tracer, get_global_tracer, set_global_tracer
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 
 logger = logging.getLogger(__name__)
-
-
-class NullRagBuildProgress:
-    def __enter__(self) -> "NullRagBuildProgress":
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        return None
-
-    def on_file_progress(self, progress_update: Any) -> None:
-        return None
-
-    def on_embedding_progress(self, processed: int, total: int) -> None:
-        return None
-
-    def on_storage_progress(self, processed: int, total: int) -> None:
-        return None
-
-
-class RagBuildProgress:
-    def __init__(self) -> None:
-        self.console = Console()
-        self.progress = Progress(
-            SpinnerColumn(),
-            TextColumn("{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            console=self.console,
-            transient=True,
-        )
-        self._file_task: int | None = None
-        self._embedding_task: int | None = None
-        self._storage_task: int | None = None
-
-    def __enter__(self) -> "RagBuildProgress":
-        self.progress.start()
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        self.progress.stop()
-
-    def on_file_progress(self, progress_update: Any) -> None:
-        total = max(int(getattr(progress_update, "total_files", 0) or 0), 1)
-        current_file = getattr(progress_update, "current_file", "") or "Scanning files"
-        description = f"RAG scan files: {current_file[-60:]}"
-        if self._file_task is None:
-            self._file_task = self.progress.add_task(description, total=total)
-        self.progress.update(
-            self._file_task,
-            total=total,
-            completed=int(getattr(progress_update, "processed_files", 0) or 0),
-            description=description,
-        )
-
-    def on_embedding_progress(self, processed: int, total: int) -> None:
-        total = max(total, 1)
-        if self._embedding_task is None:
-            self._embedding_task = self.progress.add_task("RAG embed chunks", total=total)
-        self.progress.update(self._embedding_task, total=total, completed=processed)
-
-    def on_storage_progress(self, processed: int, total: int) -> None:
-        total = max(total, 1)
-        if self._storage_task is None:
-            self._storage_task = self.progress.add_task("RAG store vectors", total=total)
-        self.progress.update(self._storage_task, total=total, completed=processed)
-
-def _derive_rag_build_outcome(summary: dict[str, Any]) -> str:
-    outcome = str(summary.get("rag_build_outcome") or "").strip()
-    if outcome:
-        return outcome
-    backend = str(summary.get("rag_backend") or "vector").strip().lower()
-    status = str(summary.get("rag_health_status") or "").strip().lower()
-    if summary.get("reason") == "index_build_failed":
-        return "build_failed"
-    if backend == "lexical":
-        return "lexical_fallback"
-    if status == "disabled":
-        return "vector_disabled"
-    if status == "pending_smoke":
-        return "vector_pending_smoke"
-    return "vector_ready"
-
-
-def _log_rag_build_result(summary: dict[str, Any]) -> None:
-    outcome = _derive_rag_build_outcome(summary)
-    log_fields = (
-        "outcome=%s,enabled=%s,files=%s,chunks=%s,dropped_chunks=%s,provider=%s,model=%s,mode=%s,"
-        "rag_backend=%s,rag_health_status=%s,rag_disabled_reason=%s,embedding_failure_rate=%s,"
-        "embedding_failed_chunks=%s,policy=%s"
-    )
-    args = (
-        outcome,
-        summary.get("enabled"),
-        summary.get("indexed_files"),
-        summary.get("indexed_chunks"),
-        summary.get("dropped_chunks"),
-        summary.get("embedding_provider"),
-        summary.get("embedding_model"),
-        summary.get("embedding_mode"),
-        summary.get("rag_backend"),
-        summary.get("rag_health_status"),
-        summary.get("rag_disabled_reason"),
-        summary.get("embedding_failure_rate"),
-        summary.get("embedding_failed_chunks"),
-        summary.get("rag_policy"),
-    )
-    if outcome == "vector_ready":
-        logger.info(
-            f"事件=rag_index_ready 说明=AST RAG知识库可用 字段={log_fields}",
-            *args,
-        )
-        return
-    if outcome in {"vector_pending_smoke", "lexical_fallback"}:
-        logger.warning(
-            f"事件=rag_index_warning 说明=AST RAG知识库降级可用 字段={log_fields}",
-            *args,
-        )
-        return
-    logger.error(
-        f"事件=rag_index_failed 说明=AST RAG知识库不可用 字段={log_fields}",
-        *args,
-    )
 
 
 def _notify_tracer_stage(tracer: Tracer, stage: str, **payload: Any) -> None:
@@ -152,11 +28,11 @@ def run_cli(
     *,
     tracer: Tracer | None = None,
     install_signal_handlers: bool = True,
-) -> None:  # noqa: PLR0915
+) -> None:
     logger.info("事件=scan_config 说明=初始化扫描配置")
 
-    scan_mode = getattr(args, "scan_mode", "deep")
-    max_iterations = int(getattr(args, "max_iterations", 300) or 300)
+    scan_mode = getattr(args, "scan_mode", "c_project")
+    max_iterations = int(getattr(args, "max_iterations", 200) or 200)
     scan_config = {
         "scan_id": args.run_name,
         "targets": args.targets_info,
@@ -175,9 +51,13 @@ def run_cli(
 
     root_skills = derive_root_skills(args.targets_info)
     llm_config = LLMConfig(scan_mode=scan_mode, skills=root_skills)
+    # 使用模式配置的 max_iterations 作为默认值
+    final_max_iterations = max_iterations
+    if max_iterations == 200 and llm_config.mode_config:
+        final_max_iterations = llm_config.mode_config.max_iterations
     agent_config = {
         "llm_config": llm_config,
-        "max_iterations": max_iterations,
+        "max_iterations": final_max_iterations,
         "non_interactive": True,
         "scan_targets": args.targets_info,
     }
@@ -232,84 +112,6 @@ def run_cli(
     logger.info("事件=scan_mode 说明=扫描模式 字段=mode=%s", scan_mode)
     if args.instruction:
         logger.info("事件=instructions 说明=收到用户自定义指令")
-
-    rag_auto_index = (Config.get("rag_auto_index") or "true").lower() != "false"
-    rag_build_mode = (Config.get("rag_build_mode") or "auto").strip().lower()
-    if rag_build_mode not in {"auto", "force", "off"}:
-        logger.warning(
-            "事件=rag_build_mode_invalid 说明=RAG构建模式无效，回退auto 字段=rag_build_mode=%s",
-            rag_build_mode,
-        )
-        rag_build_mode = "auto"
-    rag_summary: dict[str, Any] | None = None
-    if rag_auto_index and rag_build_mode != "off" and getattr(args, "local_sources", None):
-        logger.info(
-            "事件=rag_index_prepare 说明=为白盒目标构建AST RAG知识库 字段=scan_id=%s,sources=%s,build_mode=%s",
-            args.run_name,
-            len(args.local_sources),
-            rag_build_mode,
-        )
-        try:
-            _notify_tracer_stage(
-                tracer,
-                "building_rag",
-                message="开始构建 AST RAG 知识库",
-                source_count=len(args.local_sources),
-                build_mode=rag_build_mode,
-            )
-            rag_progress_cls = (
-                NullRagBuildProgress if getattr(args, "disable_rag_progress", False) else RagBuildProgress
-            )
-            with rag_progress_cls() as rag_progress:
-                rag_summary = asyncio.run(
-                    build_scan_rag(
-                        scan_id=args.run_name,
-                        local_sources=args.local_sources,
-                        build_mode=rag_build_mode,
-                        progress_callback=rag_progress.on_file_progress,
-                        embedding_progress_callback=rag_progress.on_embedding_progress,
-                        storage_progress_callback=rag_progress.on_storage_progress,
-                    )
-                )
-            _log_rag_build_result(rag_summary)
-            if rag_summary.get("rag_health_status") == "pending_smoke":
-                logger.warning(
-                    "事件=rag_pending_smoke 说明=RAG阶段A通过阶段B未运行，首次rag_query将触发smoke"
-                )
-        except Exception:
-            logger.exception("事件=rag_index_failed 说明=AST RAG知识库构建失败")
-            rag_summary = {
-                "enabled": False,
-                "reason": "index_build_failed",
-                "rag_build_outcome": "build_failed",
-                "rag_backend": "vector",
-                "rag_health_status": "disabled",
-                "rag_disabled_reason": "build_failed",
-                "embedding_failure_rate": None,
-                "embedding_failed_chunks": None,
-                "dropped_chunks": None,
-                "message": (
-                    "AST RAG indexing failed. Continue the scan with terminal and "
-                    "keyword search tools."
-                ),
-            }
-            _log_rag_build_result(rag_summary)
-    elif getattr(args, "local_sources", None):
-        reason = "disabled" if not rag_auto_index else "build_mode_off"
-        message = (
-            "AST RAG auto indexing is disabled by RAG_AUTO_INDEX."
-            if not rag_auto_index
-            else "AST RAG auto indexing is disabled by RAG_BUILD_MODE=off."
-        )
-        rag_summary = {
-            "enabled": False,
-            "reason": reason,
-            "message": message,
-        }
-
-    if rag_summary is not None:
-        scan_config["rag_summary"] = rag_summary
-        tracer.set_scan_config(scan_config)
 
     try:
         _notify_tracer_stage(tracer, "running_scan", message="开始执行扫描任务")

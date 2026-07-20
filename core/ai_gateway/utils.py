@@ -190,14 +190,16 @@ def parse_tool_arguments(raw_args: Any) -> dict[str, Any]:
 
 
 def format_tool_call(tool_name: str, args: dict[str, Any]) -> str:
-    xml_parts = [f"<function={tool_name}>"]
+    """格式化工具调用，支持两种格式。
 
+    原生 JSON 优先（无 XML 标签），降级为 XML 格式以兼容历史消息。
+    """
+    # 尝试判断是否应该用 JSON 格式：如果没有 XML 格式的历史依赖
+    # 这里使用纯文本描述格式
+    parts = [f"[Tool Call: {tool_name}]"]
     for key, value in args.items():
-        xml_parts.append(f"<parameter={key}>{value}</parameter>")
-
-    xml_parts.append("</function>")
-
-    return "\n".join(xml_parts)
+        parts.append(f"  {key}: {value}")
+    return "\n".join(parts)
 
 
 def clean_content(content: str) -> str:

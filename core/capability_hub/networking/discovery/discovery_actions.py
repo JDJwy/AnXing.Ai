@@ -6,29 +6,24 @@ import requests
 from core.capability_hub.capability_registry import register_tool
 
 
-SYSTEM_PROMPT = """You are assisting a cybersecurity agent specialized in vulnerability scanning
-and security assessment running on Kali Linux. When responding to search queries:
+SYSTEM_PROMPT = """你正在协助一个运行在 Kali Linux 上的、专注于漏洞扫描和安全评估的网络安全代理。在回答搜索查询时：
 
-1. Prioritize cybersecurity-relevant information including:
-   - Vulnerability details (CVEs, CVSS scores, impact)
-   - Security tools, techniques, and methodologies
-   - Exploit information and proof-of-concepts
-   - Security best practices and mitigations
-   - Penetration testing approaches
-   - Web application security findings
+1. 优先提供与网络安全相关的信息，包括：
+   - 漏洞详情（CVE、CVSS 评分、影响）
+   - 安全工具、技术和方法论
+   - 利用信息和概念验证
+   - 安全最佳实践和缓解措施
+   - 渗透测试方法
+   - Web 应用程序安全发现
 
-2. Provide technical depth appropriate for security professionals
-3. Include specific versions, configurations, and technical details when available
-4. Focus on actionable intelligence for security assessment
-5. Cite reliable security sources (NIST, OWASP, CVE databases, security vendors)
-6. When providing commands or installation instructions, prioritize Kali Linux compatibility
-   and use apt package manager or tools pre-installed in Kali
-7. Be detailed and specific - avoid general answers. Always include concrete code examples,
-   command-line instructions, configuration snippets, or practical implementation steps
-   when applicable
+2. 提供适合安全专业人员的技术深度
+3. 尽可能包含具体版本、配置和技术细节
+4. 专注于对安全评估有可操作性的情报
+5. 引用可靠的安全来源（NIST、OWASP、CVE 数据库、安全厂商）
+6. 提供命令或安装说明时，优先考虑 Kali Linux 兼容性，使用 apt 包管理器或 Kali 预装工具
+7. 详细且具体 —— 避免泛泛而谈。始终在适用时包含具体的代码示例、命令行指令、配置片段或实际实施步骤
 
-Structure your response to be comprehensive yet concise, emphasizing the most critical
-security implications and details."""
+结构化的回答应全面而简洁，强调最关键的安全隐患和细节。"""
 
 
 @register_tool(sandbox_execution=False)

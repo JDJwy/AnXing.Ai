@@ -1,75 +1,75 @@
 ---
 name: js_prototype_chain_abuse
-description: Prototype pollution testing covering client-side and server-side JavaScript object prototype manipulation
+description: 原型污染测试，涵盖客户端和服务端 JavaScript 对象原型操纵
 ---
 
-# Prototype Pollution
+# 原型污染
 
-Prototype pollution allows attackers to inject properties into JavaScript's `Object.prototype`, affecting all objects in the application. This can lead to XSS, RCE, authentication bypass, or denial of service.
+原型污染允许攻击者向 JavaScript 的 `Object.prototype` 注入属性，影响应用中的所有对象。这可能导致 XSS、RCE、认证绕过或拒绝服务。
 
-## Attack Surface
+## 攻击面
 
-**Client-Side**
-- URL query parameters parsed into objects (e.g., `?__proto__[admin]=true`)
-- Hash fragment, JSON merge operations
-- Vulnerable libraries: lodash, jQuery (old), Hoek, merge/deepmerge, qs
+**客户端**
+- 解析为对象的 URL 查询参数（例如 `?__proto__[admin]=true`）
+- Hash 片段、JSON 合并操作
+- 脆弱库：lodash、jQuery（旧版）、Hoek、merge/deepmerge、qs
 
-**Server-Side (Node.js)**
-- JSON body deserialization
-- Deep merge / extend utilities
-- Template engines evaluating polluted properties
+**服务端（Node.js）**
+- JSON 请求体反序列化
+- 深度合并/扩展工具
+- 评估污染属性的模板引擎
 
-## Testing Methodology
+## 测试方法
 
-### Step 1 – Client-Side Detection
-In browser console, inject via URL:
+### 步骤 1 – 客户端检测
+在浏览器控制台中，通过 URL 注入：
 ```
 https://target.com/?__proto__[polluted]=yes
 ```
-Then check: `({}).polluted === "yes"` — if `true`, the app is vulnerable.
+然后检查：`({}).polluted === "yes"` — 如果为 `true`，则应用存在漏洞。
 
-### Step 2 – JSON Body Injection
+### 步骤 2 – JSON 请求体注入
 ```json
 {"__proto__": {"isAdmin": true}}
 {"constructor": {"prototype": {"isAdmin": true}}}
 ```
-Send in POST body; check if subsequent requests gain elevated privileges.
+在 POST 请求体中发送；检查后续请求是否获得提升的权限。
 
-### Step 3 – Gadget Hunting (Server-Side RCE)
-Common gadgets in Node.js:
-- `child_process.spawn` options polluted with `shell: true`
-- Template engines: Handlebars, Pug, EJS checking polluted properties
-- `JSON.parse` / `Object.assign` sinks
+### 步骤 3 – Gadget 搜寻（服务端 RCE）
+Node.js 中的常见 gadgets：
+- `child_process.spawn` 选项被 `shell: true` 污染
+- 模板引擎：Handlebars、Pug、EJS 检查污染属性
+- `JSON.parse` / `Object.assign` 插槽
 
 ```json
 {"__proto__": {"outputFunctionName": "_x; process.mainModule.require('child_process').execSync('id > /tmp/pwned'); //"}}
 ```
-(Pug template RCE gadget)
+（Pug 模板 RCE gadget）
 
-### Step 4 – Property Names to Try
+### 步骤 4 – 尝试的属性名
 - `__proto__`
 - `constructor.prototype`
 - `__proto__.constructor.prototype`
 
-### Step 5 – DoS via Pollution
+### 步骤 5 – 通过污染实现 DoS
 ```json
 {"__proto__": {"toString": null}}
 ```
-Overriding built-in methods can crash Node.js processes.
+覆盖内置方法可能导致 Node.js 进程崩溃。
 
-## Severity Assessment
+## 严重程度评估
 
-| Condition | Severity |
-|-----------|----------|
-| Server-side RCE via gadget chain | Critical |
-| Authentication/authorization bypass | High |
-| Client-side XSS via polluted sink | High |
-| Denial of service | Medium |
+| 条件 | 严重程度 |
+|------|----------|
+| 通过 gadget 链实现服务端 RCE | 严重 |
+| 认证/授权绕过 | 高 |
+| 通过污染插槽实现客户端 XSS | 高 |
+| 拒绝服务 | 中 |
 
-## Remediation
+## 修复
 
-- Use `Object.create(null)` for dictionaries that hold user-supplied keys
-- Validate/sanitize keys: reject `__proto__`, `constructor`, `prototype`
-- Use `Map` instead of plain objects for user-controlled key-value pairs
-- Upgrade vulnerable libraries (lodash ≥ 4.17.21, qs ≥ 6.10.3)
-- Set `--frozen-intrinsics` in Node.js (experimental)
+- 使用 `Object.create(null)` 作为保存用户提供键的字典
+- 验证/清理键：拒绝 `__proto__`、`constructor`、`prototype`
+- 对用户控制的键值对使用 `Map` 而非普通对象
+- 升级脆弱库（lodash ≥ 4.17.21、qs ≥ 6.10.3）
+- 在 Node.js 中设置 `--frozen-intrinsics`（实验性）

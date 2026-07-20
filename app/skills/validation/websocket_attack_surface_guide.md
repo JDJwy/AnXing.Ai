@@ -1,28 +1,28 @@
 ---
 name: websocket_attack_surface
-description: WebSocket security testing covering cross-site WebSocket hijacking, input validation, and authentication bypass
+description: WebSocket 安全测试，涵盖跨站 WebSocket 劫持、输入验证和认证绕过
 ---
 
-# WebSocket Security
+# WebSocket 安全
 
-WebSockets maintain persistent bidirectional connections and are often exempt from the same security controls applied to HTTP endpoints, making them a high-value attack surface.
+WebSocket 维持持久的双向连接，通常不受应用于 HTTP 端点的相同安全控制约束，使其成为高价值的攻击面。
 
-## Attack Surface
+## 攻击面
 
-**Connection Weaknesses**
-- Missing `Origin` header validation → Cross-Site WebSocket Hijacking (CSWSH)
-- No authentication token in handshake (relies on cookies without `SameSite`)
-- Upgrade endpoint accessible without session validation
+**连接弱点**
+- 缺少 `Origin` 头部验证 → 跨站 WebSocket 劫持（CSWSH）
+- 握手中无认证令牌（依赖不带 `SameSite` 的 Cookie）
+- 升级端点无需会话验证即可访问
 
-**Message-Level Issues**
-- Unsanitized messages processed as commands or SQL/OS calls
-- JSON message injection (parameter tampering, privilege escalation)
-- XSS via WebSocket message reflected into DOM
-- Binary protocol manipulation
+**消息级问题**
+- 未清理的消息作为命令或 SQL/操作系统调用处理
+- JSON 消息注入（参数篡改、权限提升）
+- 通过 WebSocket 消息反射到 DOM 导致 XSS
+- 二进制协议操纵
 
-## Testing Methodology
+## 测试方法
 
-### Step 1 – Inspect Handshake
+### 步骤 1 – 检查握手
 ```
 GET /ws HTTP/1.1
 Upgrade: websocket
@@ -30,10 +30,10 @@ Connection: Upgrade
 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
 Origin: https://target.com
 ```
-Capture in Burp; note cookies and any auth tokens in the request.
+在 Burp 中捕获；注意请求中的 Cookie 和任何认证令牌。
 
-### Step 2 – Cross-Site WebSocket Hijacking (CSWSH)
-Create attacker page:
+### 步骤 2 – 跨站 WebSocket 劫持（CSWSH）
+创建攻击者页面：
 ```html
 <script>
 var ws = new WebSocket("wss://target.com/ws");
@@ -42,43 +42,43 @@ ws.onmessage = function(e) {
 };
 </script>
 ```
-If the server accepts cross-origin connections using session cookies, sensitive data is stolen.
+如果服务端接受使用会话 Cookie 的跨源连接，敏感数据将被窃取。
 
-### Step 3 – Change Origin Header in Burp
-Intercept the WebSocket upgrade request and change `Origin` to `https://attacker.com`. If the server still upgrades, origin validation is absent.
+### 步骤 3 – 在 Burp 中更改 Origin 头部
+拦截 WebSocket 升级请求并将 `Origin` 更改为 `https://attacker.com`。如果服务端仍然升级，则缺少来源验证。
 
-### Step 4 – Message Injection / Tampering
-After connecting, modify message fields:
+### 步骤 4 – 消息注入/篡改
+连接后，修改消息字段：
 ```json
 {"action": "getUser", "userId": "1"}
 → {"action": "getUser", "userId": "2"}
 ```
-Look for IDOR, privilege escalation, or injections in message payloads.
+查找 IDOR、权限提升或消息载荷中的注入。
 
-### Step 5 – Injection via Messages
+### 步骤 5 – 通过消息进行注入
 ```json
 {"message": "<img src=x onerror=alert(1)>"}
 {"query": "'; DROP TABLE users; --"}
 {"cmd": "ls /"}
 ```
 
-### Step 6 – Authentication Bypass
-Try connecting to `wss://target.com/ws` without cookies or with expired tokens. Check if the server allows unauthenticated message processing.
+### 步骤 6 – 认证绕过
+尝试在不带 Cookie 或使用过期令牌的情况下连接到 `wss://target.com/ws`。检查服务端是否允许未认证的消息处理。
 
-## Severity Assessment
+## 严重程度评估
 
-| Condition | Severity |
-|-----------|----------|
-| CSWSH leaking sensitive user data | High |
-| Authentication bypass on WebSocket endpoint | High |
-| Command/SQL injection via messages | Critical |
-| XSS via reflected WebSocket message | Medium–High |
-| IDOR via message tampering | Medium |
+| 条件 | 严重程度 |
+|------|----------|
+| CSWSH 泄露敏感用户数据 | 高 |
+| WebSocket 端点上的认证绕过 | 高 |
+| 通过消息进行命令/SQL 注入 | 严重 |
+| 通过反射的 WebSocket 消息进行 XSS | 中-高 |
+| 通过消息篡改进行 IDOR | 中 |
 
-## Remediation
+## 修复
 
-- Validate `Origin` header server-side against an explicit allowlist
-- Require an explicit auth token (not just session cookie) in the WebSocket handshake
-- Apply the same input validation to WebSocket messages as HTTP endpoints
-- Use `SameSite=Strict` cookies to prevent CSWSH
-- Implement per-connection rate limiting and message size limits
+- 在服务端对照显式白名单验证 `Origin` 头部
+- 在 WebSocket 握手中要求显式认证令牌（不仅是会话 Cookie）
+- 对 WebSocket 消息应用与 HTTP 端点相同的输入验证
+- 使用 `SameSite=Strict` Cookie 防止 CSWSH
+- 实现每连接速率限制和消息大小限制

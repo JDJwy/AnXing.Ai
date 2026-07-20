@@ -457,7 +457,7 @@ def warm_up_llm() -> None:
     )
 
     test_messages = [
-        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "system", "content": "你是一个有帮助的助手。"},
         {"role": "user", "content": "Reply with just 'OK'."},
     ]
 
@@ -552,9 +552,10 @@ def parse_arguments() -> argparse.Namespace:
         "-m",
         "--scan-mode",
         type=str,
-        choices=["quick", "standard", "deep"],
-        default="deep",
-        help="Scan mode.",
+        choices=["c_project", "web", "pentest", "afl"],
+        default="c_project",
+        help="Scan mode: c_project (C/C++ audit), web (Web source audit), "
+             "pentest (Web black-box pentest), afl (AFL fuzzing).",
     )
 
     parser.add_argument(

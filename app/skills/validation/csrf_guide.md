@@ -1,198 +1,198 @@
 ---
 name: csrf
-description: CSRF testing covering token bypass, SameSite cookies, CORS misconfigurations, and state-changing request abuse
+description: CSRF 测试，涵盖令牌绕过、SameSite Cookie、CORS 错误配置和状态变更请求滥用
 ---
 
 # CSRF
 
-Cross-site request forgery abuses ambient authority (cookies, HTTP auth) across origins. Do not rely on CORS alone; enforce non-replayable tokens and strict origin checks for every state change.
+跨站请求伪造滥用了跨源的隐式认证（Cookie、HTTP 认证）。不要仅依赖 CORS；对每次状态变更强制执行不可重放的令牌和严格的来源检查。
 
-## Attack Surface
+## 攻击面
 
-**Session Types**
-- Web apps with cookie-based sessions and HTTP auth
-- JSON/REST, GraphQL (GET/persisted queries), file upload endpoints
+**会话类型**
+- 使用基于 Cookie 的会话和 HTTP 认证的 Web 应用
+- JSON/REST、GraphQL（GET/持久化查询）、文件上传端点
 
-**Authentication Flows**
-- Login/logout, password/email change, MFA toggles
+**认证流程**
+- 登录/登出、密码/邮箱变更、MFA 开关
 
 **OAuth/OIDC**
-- Authorize, token, logout, disconnect/connect endpoints
+- 授权、令牌、登出、断开/连接端点
 
-## High-Value Targets
+## 高价值目标
 
-- Credentials and profile changes (email/password/phone)
-- Payment and money movement, subscription/plan changes
-- API key/secret generation, PAT rotation, SSH keys
-- 2FA/TOTP enable/disable; backup codes; device trust
-- OAuth connect/disconnect; logout; account deletion
-- Admin/staff actions and impersonation flows
-- File uploads/deletes; access control changes
+- 凭证和个人资料变更（邮箱/密码/电话）
+- 支付和资金转移、订阅/套餐变更
+- API 密钥/机密生成、PAT 轮换、SSH 密钥
+- 2FA/TOTP 启用/禁用；备份码；设备信任
+- OAuth 连接/断开；登出；账户删除
+- 管理员/员工操作和模拟流程
+- 文件上传/删除；访问控制变更
 
-## Reconnaissance
+## 侦察
 
-### Session and Cookies
+### 会话和 Cookie
 
-- Inspect cookies: HttpOnly, Secure, SameSite (Strict/Lax/None)
-- Lax allows cookies on top-level cross-site GET; None requires Secure
-- Determine if Authorization headers or bearer tokens are used (generally not CSRF-prone) versus cookies (CSRF-prone)
+- 检查 Cookie：HttpOnly、Secure、SameSite（Strict/Lax/None）
+- Lax 允许在顶层跨站点 GET 上发送 Cookie；None 需要 Secure
+- 确定是否使用 Authorization 头部或 bearer 令牌（通常不易受 CSRF 影响）vs Cookie（易受 CSRF 影响）
 
-### Token and Header Checks
+### 令牌和头部检查
 
-- Locate anti-CSRF tokens (hidden inputs, meta tags, custom headers)
-- Test removal, reuse across requests, reuse across sessions, binding to method/path
-- Verify server checks Origin and/or Referer on state changes
-- Test null/missing and cross-origin values
+- 定位反 CSRF 令牌（隐藏输入、meta 标签、自定义头部）
+- 测试移除、跨请求重用、跨会话重用、绑定到方法/路径
+- 验证服务端在状态变更时检查 Origin 和/或 Referer
+- 测试 null/缺失和跨源值
 
-### Method and Content-Types
+### 方法和内容类型
 
-- Confirm whether GET, HEAD, or OPTIONS perform state changes
-- Try simple content-types to avoid preflight: `application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`
-- Probe parsers that auto-coerce `text/plain` or form-encoded bodies into JSON
+- 确认 GET、HEAD 或 OPTIONS 是否执行状态变更
+- 尝试使用简单内容类型以避免预检：`application/x-www-form-urlencoded`、`multipart/form-data`、`text/plain`
+- 探测自动将 `text/plain` 或表单编码体强制转换为 JSON 的解析器
 
-### CORS Profile
+### CORS 配置
 
-- Identify `Access-Control-Allow-Origin` and `-Credentials`
-- Overly permissive CORS is not a CSRF fix and can turn CSRF into data exfiltration
-- Test per-endpoint CORS differences; preflight vs simple request behavior can diverge
+- 识别 `Access-Control-Allow-Origin` 和 `-Credentials`
+- 过于宽松的 CORS 不是 CSRF 修复措施，且可能将 CSRF 转化为数据窃取
+- 测试每个端点的 CORS 差异；预检与简单请求的行为可能不同
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Navigation CSRF
+### 导航 CSRF
 
-- Auto-submitting form to target origin; works when cookies are sent and no token/origin checks are enforced
-- Top-level GET navigation can trigger state if server misuses GET or links actions to GET callbacks
+- 自动向目标源提交表单；当 Cookie 被发送且无令牌/来源检查时有效
+- 如果服务端误用 GET 或将操作链接到 GET 回调，顶层 GET 导航可能触发状态变更
 
-### Simple Content-Type CSRF
+### 简单内容类型 CSRF
 
-- `application/x-www-form-urlencoded` and `multipart/form-data` POSTs do not require preflight
-- `text/plain` form bodies can slip through validators and be parsed server-side
+- `application/x-www-form-urlencoded` 和 `multipart/form-data` POST 不需要预检
+- `text/plain` 表单体可绕过验证器并在服务端解析
 
 ### JSON CSRF
 
-- If server parses JSON from `text/plain` or form-encoded bodies, craft parameters to reconstruct JSON
-- Some frameworks accept JSON keys via form fields (e.g., `data[foo]=bar`) or treat duplicate keys leniently
+- 如果服务端从 `text/plain` 或表单编码体解析 JSON，构造参数以重建 JSON
+- 某些框架通过表单字段接受 JSON 键（例如 `data[foo]=bar`）或宽松处理重复键
 
-### Login/Logout CSRF
+### 登录/登出 CSRF
 
-- Force logout to clear CSRF tokens, then chain login CSRF to bind victim to attacker's account
-- Login CSRF: submit attacker credentials to victim's browser; later actions occur under attacker's account
+- 强制登出以清除 CSRF 令牌，然后链式登录 CSRF 将受害者绑定到攻击者的账户
+- 登录 CSRF：向受害者浏览器提交攻击者凭据；后续操作在攻击者账户下进行
 
-### OAuth/OIDC Flows
+### OAuth/OIDC 流程
 
-- Abuse authorize/logout endpoints reachable via GET or form POST without origin checks
-- Exploit relaxed SameSite on top-level navigations
-- Open redirects or loose redirect_uri validation can chain with CSRF to force unintended authorizations
+- 滥用通过 GET 或表单 POST 可达且无来源检查的授权/登出端点
+- 利用顶层导航上的宽松 SameSite
+- 开放重定向或宽松的 redirect_uri 验证可与 CSRF 链式结合，迫使未授权的授权
 
-### File and Action Endpoints
+### 文件和操作端点
 
-- File upload/delete often lack token checks; forge multipart requests to modify storage
-- Admin actions exposed as simple POST links are frequently CSRFable
+- 文件上传/删除通常缺少令牌检查；伪造 multipart 请求以修改存储
+- 作为简单 POST 链接暴露的管理操作通常可 CSRF
 
 ### GraphQL CSRF
 
-- If queries/mutations are allowed via GET or persisted queries, exploit top-level navigation with encoded payloads
-- Batched operations may hide mutations within a nominally safe request
+- 如果查询/变更允许通过 GET 或持久化查询，利用编码载荷进行顶层导航
+- 批量操作可能在名义上安全的请求中隐藏变更
 
 ### WebSocket CSRF
 
-- Browsers send cookies on WebSocket handshake
-- Enforce Origin checks server-side; without them, cross-site pages can open authenticated sockets and issue actions
+- 浏览器在 WebSocket 握手中发送 Cookie
+- 在服务端强制执行 Origin 检查；无此检查时，跨站点页面可打开已验证的 socket 并发出操作
 
-## Bypass Techniques
+## 绕过技巧
 
-### SameSite Nuance
+### SameSite 细微差别
 
-- Lax-by-default cookies are sent on top-level cross-site GET but not POST
-- Exploit GET state changes and GET-based confirmation steps
-- Legacy or nonstandard clients may ignore SameSite; validate across browsers/devices
+- Lax 默认 Cookie 在顶层跨站点 GET 中发送但不在 POST 中发送
+- 利用 GET 状态变更和基于 GET 的确认步骤
+- 遗留或非标准客户端可能忽略 SameSite；跨浏览器/设备验证
 
-### Origin/Referer Obfuscation
+### Origin/Referer 混淆
 
-- Sandbox/iframes can produce null Origin; some frameworks incorrectly accept null
-- `about:blank`/`data:` URLs alter Referer
-- Ensure server requires explicit Origin/Referer match
+- Sandbox/iframe 可产生 null Origin；某些框架错误地接受 null
+- `about:blank`/`data:` URL 更改 Referer
+- 确保服务端要求显式的 Origin/Referer 匹配
 
-### Method Override
+### 方法覆盖
 
-- Backends honoring `_method` or `X-HTTP-Method-Override` may allow destructive actions through a simple POST
+- 后端遵守 `_method` 或 `X-HTTP-Method-Override` 可能通过简单 POST 允许破坏性操作
 
-### Token Weaknesses
+### 令牌弱点
 
-- Accepting missing/empty tokens
-- Tokens not tied to session, user, or path
-- Tokens reused indefinitely; tokens in GET
-- Double-submit cookie without Secure/HttpOnly, or with predictable token sources
+- 接受缺失/空令牌
+- 令牌未绑定到会话、用户或路径
+- 令牌可无限重用；在 GET 中使用令牌
+- 不带 Secure/HttpOnly 的双重提交 Cookie，或带可预测的令牌源
 
-### Content-Type Switching
+### 内容类型切换
 
-- Switch between form, multipart, and `text/plain` to reach different code paths
-- Use duplicate keys and array shapes to confuse parsers
+- 在表单、multipart 和 `text/plain` 之间切换以访问不同的代码路径
+- 使用重复键和数组形态混淆解析器
 
-### Header Manipulation
+### 头部操纵
 
-- Strip Referer via meta refresh or navigate from `about:blank`
-- Test null Origin acceptance
-- Leverage misconfigured CORS to add custom headers that servers mistakenly treat as CSRF tokens
+- 通过 meta refresh 或从 `about:blank` 导航去除 Referer
+- 测试 null Origin 接受
+- 利用错误配置的 CORS 添加自定义头部，服务端误将其视为 CSRF 令牌
 
 ## Special Contexts
 
-### Mobile/SPA
+### 移动/SPA
 
-- Deep links and embedded WebViews may auto-send cookies; trigger actions via crafted intents/links
-- SPAs that rely solely on bearer tokens are less CSRF-prone, but hybrid apps mixing cookies and APIs can still be vulnerable
+- 深度链接和嵌入式 WebView 可能自动发送 Cookie；通过构造的意图/链接触发操作
+- 仅依赖 bearer 令牌的 SPA 不易受 CSRF 影响，但混合 Cookie 和 API 的应用仍可能脆弱
 
-### Integrations
+### 集成
 
-- Webhooks and back-office tools sometimes expose state-changing GETs intended for staff
-- Confirm CSRF defenses there too
+- Webhook 和后台工具有时暴露面向员工的状态变更 GET
+- 确认那里也有 CSRF 防御
 
-## Chaining Attacks
+## 链式攻击
 
-- CSRF + IDOR: force actions on other users' resources once references are known
-- CSRF + Clickjacking: guide user interactions to bypass UI confirmations
-- CSRF + OAuth mix-up: bind victim sessions to unintended clients
+- CSRF + IDOR：一旦知道引用，强制对其他用户资源执行操作
+- CSRF + 点击劫持：引导用户交互以绕过 UI 确认
+- CSRF + OAuth 混淆：将受害者会话绑定到非预期的客户端
 
-## Testing Methodology
+## 测试方法
 
-1. **Inventory endpoints** - All state-changing endpoints including admin/staff
-2. **Note request details** - Method, content-type, whether reachable via simple requests
-3. **Assess session model** - Cookies with SameSite attrs, custom headers, tokens
-4. **Check defenses** - Anti-CSRF tokens and Origin/Referer enforcement
-5. **Attempt preflightless delivery** - Form POST, text/plain, multipart/form-data
-6. **Test navigation** - Top-level GET navigation
-7. **Cross-browser validation** - Behavior differs by SameSite and navigation context
+1. **盘查端点** - 所有状态变更端点，包括管理员/员工
+2. **记录请求详情** - 方法、内容类型、是否可通过简单请求到达
+3. **评估会话模型** - 带 SameSite 属性的 Cookie、自定义头部、令牌
+4. **检查防御** - 反 CSRF 令牌和 Origin/Referer 执行
+5. **尝试无预检投递** - 表单 POST、text/plain、multipart/form-data
+6. **测试导航** - 顶层 GET 导航
+7. **跨浏览器验证** - 行为因 SameSite 和导航上下文而异
 
-## Validation
+## 验证
 
-1. Demonstrate a cross-origin page that triggers a state change without user interaction beyond visiting
-2. Show that removing the anti-CSRF control (token/header) is accepted, or that Origin/Referer are not verified
-3. Prove behavior across at least two browsers or contexts (top-level nav vs XHR/fetch)
-4. Provide before/after state evidence for the same account
-5. If defenses exist, show the exact condition under which they are bypassed (content-type, method override, null Origin)
+1. 展示一个跨源页面，在仅访问的情况下触发状态变更而无需用户交互
+2. 显示移除反 CSRF 控制（令牌/头部）被接受，或 Origin/Referer 未被验证
+3. 在至少两个浏览器或上下文中证明行为（顶层导航 vs XHR/fetch）
+4. 为同一账户提供前后状态证据
+5. 如果存在防御，展示绕过它们的确切条件（内容类型、方法覆盖、null Origin）
 
-## False Positives
+## 误报
 
-- Token verification present and required; Origin/Referer enforced consistently
-- No cookies sent on cross-site requests (SameSite=Strict, no HTTP auth) and no state change via simple requests
-- Only idempotent, non-sensitive operations affected
+- 存在并要求令牌验证；Origin/Referer 一致执行
+- 跨站点请求不发送 Cookie（SameSite=Strict，无 HTTP 认证）且无简单请求的状态变更
+- 仅影响幂等、非敏感操作
 
-## Impact
+## 影响
 
-- Account state changes (email/password/MFA), session hijacking via login CSRF
-- Financial operations, administrative actions
-- Durable authorization changes (role/permission flips, key rotations) and data loss
+- 账户状态变更（邮箱/密码/MFA），通过登录 CSRF 进行会话劫持
+- 金融操作、管理操作
+- 持久授权变更（角色/权限翻转、密钥轮换）和数据丢失
 
-## Pro Tips
+## 专业建议
 
-1. Prefer preflightless vectors (form-encoded, multipart, text/plain) and top-level GET if available
-2. Test login/logout, OAuth connect/disconnect, and account linking first
-3. Validate Origin/Referer behavior explicitly; do not assume frameworks enforce them
-4. Toggle SameSite and observe differences across navigation vs XHR
-5. For GraphQL, attempt GET queries or persisted queries that carry mutations
-6. Always try method overrides and parser differentials
-7. Combine with clickjacking when visual confirmations block CSRF
+1. 优先使用无预检向量（表单编码、multipart、text/plain）和顶层 GET（如可用）
+2. 首先测试登录/登出、OAuth 连接/断开和账户链接
+3. 显式验证 Origin/Referer 行为；不要假设框架执行它们
+4. 切换 SameSite 并观察导航 vs XHR 的差异
+5. 对于 GraphQL，尝试携带变更的 GET 查询或持久化查询
+6. 始终尝试方法覆盖和解析器差异
+7. 当视觉确认阻止 CSRF 时结合点击劫持
 
-## Summary
+## 总结
 
-CSRF is eliminated only when state changes require a secret the attacker cannot supply and the server verifies the caller's origin. Tokens and Origin checks must hold across methods, content-types, and transports.
+只有当状态变更需要攻击者无法提供的密钥且服务端验证调用者来源时，CSRF 才能被消除。令牌和 Origin 检查必须在方法、内容类型和传输之间保持一致。

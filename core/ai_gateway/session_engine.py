@@ -1,10 +1,13 @@
+import contextlib
+import json
+import random
 import time
 import weakref
 from dataclasses import dataclass
 from typing import Any
 
 import litellm
-from litellm import completion_cost, supports_reasoning
+from litellm import completion_cost, supports_function_calling, supports_reasoning
 from litellm.utils import supports_prompt_caching, supports_vision
 
 from app.config import Config
@@ -20,6 +23,7 @@ from core.ai_gateway.utils import (
     parse_native_tool_invocations,
     parse_tool_invocations,
 )
+from core.capability_hub import get_openai_tools_format, get_tool_names
 from core.foundation.logging import format_tool_results_for_log, get_logger
 
 
@@ -84,6 +88,9 @@ class LLM:
         reasoning = Config.get("specter_reasoning_effort")
         if reasoning:
             self._reasoning_effort = reasoning
+        elif hasattr(config, "mode_config") and config.mode_config is not None:
+            # 从模式配置中读取 reasoning_effort
+            self._reasoning_effort = config.mode_config.reasoning_effort
         elif config.scan_mode == "quick":
             self._reasoning_effort = "medium"
         else:
@@ -125,6 +132,8 @@ class LLM:
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
         messages = self._prepare_messages(conversation_history)
         max_retries = int(Config.get("specter_llm_max_retries") or "5")
+        quota_max_retries = int(Config.get("specter_llm_quota_retries") or "2")
+        quota_base_delay = int(Config.get("specter_llm_quota_base_delay") or "10")
         for attempt in range(max_retries + 1):
             request_start = time.time()
             logger.info(
@@ -161,9 +170,22 @@ class LLM:
                     native_tool_calls = parse_native_tool_invocations(message)
                     native_refusal = extract_native_refusal_text(message)
 
-                normalized_content = fix_incomplete_tool_call(_truncate_to_first_function(content))
-                xml_tool_calls = parse_tool_invocations(normalized_content)
-                parsed_tool_calls = merge_tool_invocations(native_tool_calls, xml_tool_calls)
+                # 只使用原生 JSON tool_calls
+                if native_tool_calls:
+                    parsed_tool_calls = merge_tool_invocations(native_tool_calls, None)
+                    normalized_content = content
+                else:
+                    # 尝试 XML 解析作为历史对话回放兼容（旧格式消息的向后兼容）
+                    normalized_content = fix_incomplete_tool_call(
+                        _truncate_to_first_function(content)
+                    )
+                    xml_tool_calls = parse_tool_invocations(normalized_content)
+                    if xml_tool_calls:
+                        logger.debug(
+                            "事件=xml_tool_call_history 说明=解析到历史 XML 格式工具调用（仅用于历史兼容）"
+                        )
+                    parsed_tool_calls = merge_tool_invocations(None, xml_tool_calls)
+
                 if not normalized_content and native_refusal:
                     normalized_content = native_refusal
                 response_mode = getattr(
@@ -185,8 +207,11 @@ class LLM:
                 )
             except Exception as e:  # noqa: BLE001
                 elapsed_ms = int((time.time() - request_start) * 1000)
+                is_quota = self._is_quota_error(e)
+                retry_type = "quota" if is_quota else "general"
+                effective_max = quota_max_retries if is_quota else max_retries
                 logger.warning(
-                    "事件=llm_call_error 说明=大模型调用失败 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,elapsed_ms=%d,error=%s",
+                    "事件=llm_call_error 说明=大模型调用失败 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,elapsed_ms=%d,error=%s,retry_type=%s",
                     self.config.model_name,
                     self.agent_id or "unknown",
                     self._current_iteration if self._current_iteration is not None else -1,
@@ -194,10 +219,11 @@ class LLM:
                     max_retries + 1,
                     elapsed_ms,
                     describe_exception_briefly(e),
+                    retry_type,
                 )
-                if attempt >= max_retries or not self._should_retry(e):
+                if attempt >= effective_max or not self._should_retry(e, is_quota):
                     self._raise_error(e)
-                wait = min(10, 2 * (2**attempt))
+                wait = self._backoff_delay(attempt, is_quota, quota_base_delay)
                 time.sleep(wait)
 
         raise LLMRequestFailedError("LLM request failed: retries exhausted")
@@ -306,7 +332,45 @@ class LLM:
         if self._supports_reasoning():
             args["reasoning_effort"] = self._reasoning_effort
 
+        # 原生 JSON 工具调用：通过 tools 参数将工具定义传递给模型，
+        # 模型会以原生 JSON tool_calls 格式响应。
+        if self._supports_native_tools():
+            # 获取模式工具白名单，按模式过滤工具
+            allowed_tool_set = None
+            if hasattr(self.config, "mode_config") and self.config.mode_config:
+                allowed_tool_set = self.config.mode_config.allowed_tools
+            tools_spec = get_openai_tools_format(allowed_tools=allowed_tool_set)
+            if tools_spec:
+                args["tools"] = tools_spec
+                # tool_choice="auto" 兼容 DashScope（不支持 "required"）
+                args["tool_choice"] = "auto"
+
         return args
+
+    # 已知支持原生 tools 但 litellm 能力表未覆盖的模型白名单
+    _NATIVE_TOOLS_WHITELIST = frozenset({
+        "dashscope/qwen3.5-35b-a3b",
+        "dashscope/qwen3.5-35b-a3b-instruct",
+    })
+
+    def _supports_native_tools(self) -> bool:
+        """判断当前模型是否支持原生 tools 参数（OpenAI-compatible tool calling）。
+
+        白名单优先——已知支持但 litellm 能力表未覆盖的模型直接返回 True。
+        其他模型使用 litellm 静态检测；无法判断时默认传 tools。
+        ollama 本地模型不保证原生 tools 支持，排除在外。
+        """
+        model = (self.config.model_name or "").lower()
+        if not model:
+            return False
+        if model in self._NATIVE_TOOLS_WHITELIST:
+            return True
+        if model.startswith("ollama"):
+            return False
+        try:
+            return bool(supports_function_calling(model))
+        except Exception:
+            return True
 
     def _update_usage_stats(self, response: Any) -> None:
         try:
@@ -337,11 +401,81 @@ class LLM:
         except Exception:  # noqa: BLE001, S110  # nosec B110
             pass
 
-    def _should_retry(self, e: Exception) -> bool:
+    def _should_retry(self, e: Exception, is_quota: bool = False) -> bool:
+        """判断异常是否应该触发重试。
+
+        区分两类错误：
+        - Quota/限流错误（429 或错误消息含 quota/rate_limit 等关键词）：
+          仅重试有限的次数（由 specter_llm_quota_retries 控制），
+          且退避间隔更长。
+        - 其他可重试错误（408, 409, 500+）：使用标准重试策略。
+        - 未知错误（无 status_code）：不再重试，直接失败。
+        """
         code = getattr(e, "status_code", None) or getattr(
             getattr(e, "response", None), "status_code", None
         )
-        return code is None or litellm._should_retry(code)
+        if code is None:
+            return False
+        return litellm._should_retry(code)
+
+    @staticmethod
+    def _is_quota_error(e: Exception) -> bool:
+        """检测是否为 quota/限流错误。
+
+        优先检查 status_code，其次通过错误消息关键词判断，
+        覆盖不同提供商（OpenAI、Anthropic、DashScope 等）的表述差异。
+        """
+        code = getattr(e, "status_code", None) or getattr(
+            getattr(e, "response", None), "status_code", None
+        )
+        if code == 429:
+            return True
+
+        error_text = str(e).lower()
+        quota_keywords = (
+            "quota",
+            "quota_exceeded",
+            "insufficient_quota",
+            "rate_limit",
+            "rate limit",
+            "ratelimit",
+            "too many requests",
+            "too_many_requests",
+            "request_throttled",
+            "throttle",
+            "exceeded your current quota",
+            "billing",
+        )
+        for keyword in quota_keywords:
+            if keyword in error_text:
+                return True
+        return False
+
+    @staticmethod
+    def _backoff_delay(
+        attempt: int,
+        is_quota: bool = False,
+        quota_base_delay: int = 10,
+    ) -> float:
+        """计算退避等待时间（秒），含随机抖动避免惊群效应。
+
+        普通错误：min(30, 2 * (2**attempt)) + jitter
+          2s → 4s → 8s → 16s → 30s → 30s
+
+        Quota 错误：min(60, quota_base_delay * (2**attempt)) + jitter
+          10s → 20s → 40s → 60s → 60s（以默认 base=10 为例）
+        """
+        if is_quota:
+            base = quota_base_delay * (2**attempt)
+            max_wait = 60
+        else:
+            base = 2 * (2**attempt)
+            max_wait = 30
+
+        wait = min(max_wait, base)
+        # 添加 ±50% 随机抖动，避免多个请求同时重试
+        jitter = random.uniform(-wait * 0.5, wait * 0.5)
+        return max(0.5, wait + jitter)
 
     def _raise_error(self, e: Exception) -> None:
         raise LLMRequestFailedError(

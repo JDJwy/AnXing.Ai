@@ -9,8 +9,8 @@ def _validate_root_agent(agent_state: Any) -> dict[str, Any] | None:
         return {
             "success": False,
             "error": "finish_scan_wrong_agent",
-            "message": "This tool can only be used by the root/main agent",
-            "suggestion": "If you are a subagent, use agent_finish from the agent mesh tool instead",
+            "message": "此工具仅可由根代理/主代理使用",
+            "suggestion": "如果你是子代理，请使用 agent mesh 工具中的 agent_finish 代替",
         }
     return None
 

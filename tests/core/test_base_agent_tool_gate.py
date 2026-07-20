@@ -31,7 +31,7 @@ def _build_agent(response: LLMResponse) -> tuple[BaseAgent, dict[str, bool]]:
     async def _fake_execute_actions(actions, tracer):
         del actions, tracer
         executed["called"] = True
-        return False
+        return False, False
 
     agent.state = state
     agent.llm = _StubLLM(response)
@@ -66,7 +66,12 @@ def test_empty_content_without_actions_adds_corrective_message() -> None:
     assert agent.state.context["empty_no_action_count"] == 1
 
 
-def test_repeated_empty_content_without_actions_triggers_fast_fail() -> None:
+def test_repeated_empty_content_without_actions_triggers_fast_fail(monkeypatch) -> None:
+    # 强制空响应阈值为 3，与测试预期对齐
+    monkeypatch.setattr(
+        BaseAgent.__module__ + ".Config",
+        type("Config", (), {"get": staticmethod(lambda name, default=None: "3" if name == "specter_empty_response_no_action_limit" else default)}),
+    )
     response = LLMResponse(content="", tool_invocations=None)
     agent, _ = _build_agent(response)
 

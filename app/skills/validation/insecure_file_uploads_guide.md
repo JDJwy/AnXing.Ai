@@ -1,188 +1,188 @@
 ---
 name: insecure-file-uploads
-description: File upload security testing covering extension bypass, content-type manipulation, and path traversal
+description: 文件上传安全测试，涵盖扩展名绕过、content-type 操纵和路径遍历
 ---
 
-# Insecure File Uploads
+# 不安全文件上传
 
-Upload surfaces are high risk: server-side execution (RCE), stored XSS, malware distribution, storage takeover, and DoS. Modern stacks mix direct-to-cloud uploads, background processors, and CDNs—authorization and validation must hold across every step.
+上传面是高风险的：服务端执行（RCE）、存储型 XSS、恶意软件分发、存储接管和 DoS。现代技术栈混合了直接到云的上传、后台处理器和 CDN——授权和验证必须在每个步骤中都成立。
 
-## Attack Surface
+## 攻击面
 
-- Web/mobile/API uploads, direct-to-cloud (S3/GCS/Azure) presigned flows, resumable/multipart protocols (tus, S3 MPU)
-- Image/document/media pipelines (ImageMagick/GraphicsMagick, Ghostscript, ExifTool, PDF engines, office converters)
-- Admin/bulk importers, archive uploads (zip/tar), report/template uploads, rich text with attachments
-- Serving paths: app directly, object storage, CDN, email attachments, previews/thumbnails
+- Web/移动/API 上传、直接到云（S3/GCS/Azure）的预签名流程、可恢复/分段协议（tus、S3 MPU）
+- 图片/文档/媒体处理管道（ImageMagick/GraphicsMagick、Ghostscript、ExifTool、PDF 引擎、Office 转换器）
+- 管理/批量导入器、归档上传（zip/tar）、报告/模板上传、带附件的富文本
+- 提供路径：应用直接提供、对象存储、CDN、邮件附件、预览/缩略图
 
-## Reconnaissance
+## 侦察
 
-### Surface Map
+### 表面映射
 
-- Endpoints/fields: upload, file, avatar, image, attachment, import, media, document, template
-- Direct-to-cloud params: key, bucket, acl, Content-Type, Content-Disposition, x-amz-meta-*, cache-control
-- Resumable APIs: create/init → upload/chunk → complete/finalize; check if metadata/headers can be altered late
-- Background processors: thumbnails, PDF→image, virus scan queues; identify timing and status transitions
+- 端点/字段：upload、file、avatar、image、attachment、import、media、document、template
+- 直接到云参数：key、bucket、acl、Content-Type、Content-Disposition、x-amz-meta-*、cache-control
+- 可恢复 API：create/init → upload/chunk → complete/finalize；检查元数据/请求头能否在后期更改
+- 后台处理器：缩略图、PDF→图片、病毒扫描队列；识别时序和状态转换
 
-### Capability Probes
+### 能力探测
 
-- Small probe files of each claimed type; diff resulting Content-Type, Content-Disposition, and X-Content-Type-Options on download
-- Magic bytes vs extension: JPEG/GIF/PNG headers; mismatches reveal reliance on extension or MIME sniffing
-- SVG/HTML probe: do they render inline (text/html or image/svg+xml) or download (attachment)?
-- Archive probe: simple zip with nested path traversal entries and symlinks to detect extraction rules
+- 每种声明类型的小型探测文件；对比下载时的 Content-Type、Content-Disposition 和 X-Content-Type-Options 差异
+- 魔术字节 vs 扩展名：JPEG/GIF/PNG 头部；不匹配揭示对扩展名或 MIME 嗅探的依赖
+- SVG/HTML 探测：它们是内联渲染（text/html 或 image/svg+xml）还是下载（attachment）？
+- 归档探测：包含嵌套路径遍历条目和符号链接的简单 zip，检测提取规则
 
 ## Detection Channels
 
-### Server Execution
+### 服务端执行
 
-- Web shell execution (language dependent), config/handler uploads (.htaccess, .user.ini, web.config) enabling execution
-- Interpreter-side template/script evaluation during conversion (ImageMagick/Ghostscript/ExifTool)
+- Web shell 执行（取决于语言）、配置/处理器上传（.htaccess、.user.ini、web.config）启用执行
+- 解释器端模板/脚本在转换期间求值（ImageMagick/Ghostscript/ExifTool）
 
-### Client Execution
+### 客户端执行
 
-- Stored XSS via SVG/HTML/JS if served inline without correct headers; PDF JavaScript; office macros in previewers
+- 如果 SVG/HTML/JS 以错误的头部内联提供，则存储型 XSS；PDF JavaScript；预览器中的 Office 宏
 
-### Header and Render
+### 头部和渲染
 
-- Missing X-Content-Type-Options: nosniff enabling browser sniff to script
-- Content-Type reflection from upload vs server-set; Content-Disposition: inline vs attachment
+- 缺少 X-Content-Type-Options: nosniff 使浏览器可嗅探为脚本
+- 上传的 Content-Type 反射 vs 服务端设置；Content-Disposition: inline vs attachment
 
-### Process Side Effects
+### 进程副作用
 
-- AV/CDR race or absence; background job status allows access before scan completes; password-protected archives bypass scanning
+- AV/CDR 竞态或缺失；后台任务状态允许在扫描完成前访问；受密码保护的归档绕过扫描
 
-## Core Payloads
+## 核心载荷
 
-### Web Shells and Configs
+### Web Shell 和配置
 
-- PHP: GIF polyglot (starts with GIF89a) followed by `<?php echo 1; ?>`; place where PHP is executed
-- .htaccess to map extensions to code (AddType/AddHandler); .user.ini (auto_prepend/append_file) for PHP-FPM
-- ASP/JSP equivalents where supported; IIS web.config to enable script execution
+- PHP：GIF 多语言（以 GIF89a 开头）后跟 `<?php echo 1; ?>`；放置在 PHP 执行的位置
+- .htaccess 将扩展名映射到代码（AddType/AddHandler）；.user.ini（auto_prepend/append_file）用于 PHP-FPM
+- ASP/JSP 等效项（在支持的情况下）；IIS web.config 启用脚本执行
 
-### Stored XSS
+### 存储型 XSS
 
-- SVG with onload/onerror handlers served as image/svg+xml or text/html
-- HTML file with script when served as text/html or sniffed due to missing nosniff
+- 以 image/svg+xml 或 text/html 提供的带 onload/onerror 处理器的 SVG
+- 以 text/html 提供或因缺少 nosniff 而被嗅探的带脚本的 HTML 文件
 
-### MIME Magic Polyglots
+### MIME 魔术多语言
 
-- Double extensions: avatar.jpg.php, report.pdf.html; mixed casing: .pHp, .PhAr
-- Magic-byte spoofing: valid JPEG header then embedded script; verify server uses content inspection, not extensions alone
+- 双重扩展名：avatar.jpg.php、report.pdf.html；大小写混用：.pHp、.PhAr
+- 魔术字节伪造：有效 JPEG 头部后嵌入脚本；验证服务器使用内容检查，而非仅依赖扩展名
 
-### Archive Attacks
+### 归档攻击
 
-- Zip Slip: entries with `../../` to escape extraction dir; symlink-in-zip pointing outside target; nested zips
-- Zip bomb: extreme compression ratios to exhaust resources in processors
+- Zip Slip：带 `../../` 的条目逃逸解压目录；指向目标外的 zip 内符号链接；嵌套 zip
+- Zip 炸弹：极端压缩比耗尽处理器资源
 
-### Toolchain Exploits
+### 工具链利用
 
-- ImageMagick/GraphicsMagick legacy vectors (policy.xml may mitigate): crafted SVG/PS/EPS invoking external commands or reading files
-- Ghostscript in PDF/PS with file operators (%pipe%)
-- ExifTool metadata parsing bugs; overly large or crafted EXIF/IPTC/XMP fields
+- ImageMagick/GraphicsMagick 遗留向量（policy.xml 可能缓解）：构造 SVG/PS/EPS 调用外部命令或读取文件
+- PDF/PS 中带文件操作符（%pipe%）的 Ghostscript
+- ExifTool 元数据解析错误；过大或构造的 EXIF/IPTC/XMP 字段
 
-### Cloud Storage Vectors
+### 云存储向量
 
-- S3/GCS presigned uploads: attacker controls Content-Type/Disposition; set text/html or image/svg+xml and inline rendering
-- Public-read ACL or permissive bucket policies expose uploads broadly
-- Object key injection via user-controlled path prefixes
-- Signed URL reuse and stale URLs; serving directly from bucket without attachment + nosniff headers
+- S3/GCS 预签名上传：攻击者控制 Content-Type/Disposition；设置 text/html 或 image/svg+xml 并内联渲染
+- Public-read ACL 或宽松的存储桶策略将上传广泛暴露
+- 通过用户控制的路径前缀进行对象键注入
+- 签名 URL 重用和过期 URL；直接从存储桶提供而不带 attachment + nosniff 头部
 
-## Advanced Techniques
+## 高级技术
 
-### Resumable Multipart
+### 可恢复分段上传
 
-- Change metadata between init and complete (e.g., swap Content-Type/Disposition at finalize)
-- Upload benign chunks, then swap last chunk or complete with different source
+- 在 init 和 complete 之间更改元数据（例如在 finalize 时更换 Content-Type/Disposition）
+- 上传良性块，然后更换最后一块或使用不同源完成
 
-### Filename and Path
+### 文件名和路径
 
-- Unicode homoglyphs, trailing dots/spaces, device names, reserved characters to bypass validators
-- Null-byte truncation on legacy stacks; overlong paths; case-insensitive collisions overwriting existing files
+- Unicode 同形字、尾部点/空格、设备名、保留字符绕过验证器
+- 遗留栈上的空字节截断；过长路径；大小写不敏感冲突覆盖现有文件
 
-### Processing Races
+### 处理竞态
 
-- Request file immediately after upload but before AV/CDR completes
-- Trigger heavy conversions (large images, deep PDFs) to widen race windows
+- 在上传后但 AV/CDR 完成前立即请求文件
+- 触发重型转换（大图片、深层 PDF）以扩大竞态窗口
 
-### Metadata Abuse
+### 元数据滥用
 
-- Oversized EXIF/XMP/IPTC blocks to trigger parser flaws
-- Payloads in document properties of Office/PDF rendered by previewers
+- 超大 EXIF/XMP/IPTC 块触发解析器缺陷
+- Office/PDF 文档属性中的载荷被预览器渲染
 
-### Header Manipulation
+### 头部操纵
 
-- Force inline rendering with Content-Type + inline Content-Disposition
-- Cache poisoning via CDN with keys missing Vary on Content-Type/Disposition
+- 使用 Content-Type + inline Content-Disposition 强制内联渲染
+- 通过 CDN 进行缓存投毒，键缺少对 Content-Type/Disposition 的 Vary
 
-## Bypass Techniques
+## 绕过技巧
 
-### Validation Gaps
+### 验证缺口
 
-- Client-side only checks; relying on JS/MIME provided by browser
-- Trusting multipart boundary part headers blindly
-- Extension allowlists without server-side content inspection
+- 仅客户端检查；依赖于浏览器提供的 JS/MIME
+- 盲目信任 multipart 边界部分头部
+- 有扩展名白名单但无服务端内容检查
 
-### Evasion Tricks
+### 规避技巧
 
-- Double extensions, mixed case, hidden dotfiles, extra dots (file..png), long paths with allowed suffix
-- Multipart name vs filename vs path discrepancies; duplicate parameters and late parameter precedence
+- 双重扩展名、大小写混用、隐藏点文件、额外点号（file..png）、带允许后缀的长路径
+- Multipart 名称 vs 文件名 vs 路径不一致；重复参数和靠后参数的优先级
 
 ## Special Contexts
 
-### Rich Text Editors
+### 富文本编辑器
 
-- RTEs allow image/attachment uploads and embed links; verify sanitization and serving headers
+- RTE 允许图片/附件上传和嵌入链接；验证清理和服务头部
 
-### Mobile Clients
+### 移动客户端
 
-- Mobile SDKs may send nonstandard MIME or metadata; servers sometimes trust client-side transformations
+- 移动 SDK 可能发送非标准 MIME 或元数据；服务端有时信任客户端侧的转换
 
-### Serverless and CDN
+### 无服务器和 CDN
 
-- Direct-to-bucket uploads with Lambda/Workers post-processing; verify security decisions are not delegated to frontends
-- CDN caching of uploaded content; ensure correct cache keys and headers
+- 直接到存储桶的上传配合 Lambda/Workers 后处理；验证安全决策不是委派给前端
+- CDN 缓存上传的内容；确保正确的缓存键和头部
 
-## Testing Methodology
+## 测试方法
 
-1. **Map the pipeline** - Client → ingress → storage → processors → serving. Note where validation and auth occur
-2. **Identify allowed types** - Size limits, filename rules, storage keys, and who serves the content
-3. **Collect baselines** - Capture resulting URLs and headers for legitimate uploads
-4. **Exercise bypass families** - Extension games, MIME/content-type, magic bytes, polyglots, metadata payloads, archive structure
-5. **Validate execution** - Can uploaded content execute on server or client?
+1. **映射流水线** - 客户端 → 入口 → 存储 → 处理器 → 提供。注意验证和授权发生在何处
+2. **识别允许的类型** - 大小限制、文件名规则、存储键、以及谁提供内容
+3. **收集基线** - 捕获合法上传的结果 URL 和头部
+4. **执行绕过系列** - 扩展名游戏、MIME/content-type、魔术字节、多语言、元数据载荷、归档结构
+5. **验证执行** - 上传的内容能否在服务端或客户端执行？
 
-## Validation
+## 验证
 
-1. Demonstrate execution or rendering of active content: web shell reachable, or SVG/HTML executing JS when viewed
-2. Show filter bypass: upload accepted despite restrictions with evidence on retrieval
-3. Prove header weaknesses: inline rendering without nosniff or missing attachment
-4. Show race or pipeline gap: access before AV/CDR; extraction outside intended directory
-5. Provide reproducible steps: request/response for upload and subsequent access
+1. 展示活动内容的执行或渲染：Web shell 可访问，或 SVG/HTML 在被查看时执行 JS
+2. 展示过滤器绕过：尽管有限制，上传被接受并有检索证据
+3. 证明头部弱点：缺少 nosniff 或 attachment 的内联渲染
+4. 展示竞态或流水线缺口：AV/CDR 前的访问；提取到预期目录之外
+5. 提供可复现步骤：上传和后续访问的请求/响应
 
-## False Positives
+## 误报
 
-- Upload stored but never served back; or always served as attachment with strict nosniff
-- Converters run in locked-down sandboxes with no external IO and no script engines
-- AV/CDR blocks the payload and quarantines; access before scan is impossible by design
+- 上传已存储但从未提供回去；或始终以带有严格 nosniff 的 attachment 提供
+- 转换器在锁定沙箱中运行，没有外部 IO 和脚本引擎
+- AV/CDR 阻止载荷并隔离；按设计无法在扫描前访问
 
-## Impact
+## 影响
 
-- Remote code execution on application stack or media toolchain host
-- Persistent cross-site scripting and session/token exfiltration via served uploads
-- Malware distribution via public storage/CDN; brand/reputation damage
-- Data loss or corruption via overwrite/zip slip; service degradation via zip bombs
+- 在应用栈或媒体工具链主机上远程代码执行
+- 通过提供的上传实现持久型跨站脚本和会话/令牌窃取
+- 通过公共存储/CDN 进行恶意软件分发；品牌/声誉损害
+- 通过覆盖/zip slip 导致数据丢失或损坏；通过 zip 炸弹导致服务降级
 
-## Pro Tips
+## 专业建议
 
-1. Keep PoCs minimal: tiny SVG/HTML for XSS, a single-line PHP/ASP where relevant
-2. Always capture download response headers and final MIME; that decides browser behavior
-3. Prefer transforming risky formats to safe renderings (SVG→PNG) rather than complex sanitization
-4. In presigned flows, constrain all headers and object keys server-side
-5. For archives, extract in a chroot/jail with explicit allowlist; drop symlinks and reject traversal
-6. Test finalize/complete steps in resumable flows; many validations only run on init
-7. Verify background processors with EICAR and tiny polyglots
-8. When you cannot get execution, aim for stored XSS or header-driven script execution
-9. Validate that CDNs honor attachment/nosniff
-10. Document full pipeline behavior per asset type
+1. 保持 PoC 最小化：用于 XSS 的小型 SVG/HTML，在相关时使用单行 PHP/ASP
+2. 始终捕获下载响应头部和最终 MIME；这决定浏览器行为
+3. 优先将风险格式转换为安全渲染（SVG→PNG），而非复杂的清理
+4. 在预签名流程中，在服务端约束所有头部和对象键
+5. 对于归档，在带显式白名单的 chroot/jail 中提取；丢弃符号链接并拒绝遍历
+6. 测试可恢复流程中的 finalize/complete 步骤；许多验证仅在 init 时运行
+7. 使用 EICAR 和小型多语言验证后台处理器
+8. 当无法获得执行时，瞄准存储型 XSS 或头部驱动的脚本执行
+9. 验证 CDN 是否遵守 attachment/nosniff
+10. 记录每种资产类型的完整流水线行为
 
-## Summary
+## 总结
 
-Secure uploads are a pipeline property. Enforce strict type, size, and header controls; transform or strip active content; never execute or inline-render untrusted uploads; and keep storage private with controlled, signed access.
+安全上传是流水线属性。强制执行严格的类型、大小和头部控制；转换或剥离活动内容；绝不执行或内联渲染不可信的上传；并通过受控的签名访问保持存储私有。

@@ -1,166 +1,124 @@
 <tools>
   <tool name="finish_scan">
-    <description>Complete the security scan by providing the final assessment fields as full penetration test report.
+    <description>通过提供完整的渗透测试报告字段来完成安全扫描。
 
-IMPORTANT: This tool can ONLY be used by the root/main agent.
-Subagents must use agent_finish from agents_graph tool instead.
+重要：此工具仅限根/主智能体使用。子智能体必须使用 agent_finish 工具。
 
-IMPORTANT: This tool will NOT allow finishing if any agents are still running or stopping.
-You must wait for all agents to complete before using this tool.
+重要：若仍有智能体处于运行或停止中状态，将不允许完成。必须等待所有智能体完成后再使用此工具。
 
-This tool directly updates the scan report data:
-- executive_summary
-- methodology
-- technical_analysis
-- recommendations
+此工具直接更新扫描报告数据：
+- executive_summary（执行摘要）
+- methodology（方法）
+- technical_analysis（技术分析）
+- recommendations（建议）
 
-All fields are REQUIRED and map directly to the final report.
+所有字段均为必填，直接映射到最终报告。
 
-This must be the last tool called in the scan. It will:
-1. Verify you are the root agent
-2. Check all subagents have completed
-3. Update the scan with your provided fields
-4. Mark the scan as completed
-5. Stop agent execution
+此工具必须是扫描中最后调用的工具。它将：
+1. 验证你是根智能体
+2. 检查所有子智能体已完成
+3. 用你提供的字段更新扫描
+4. 将扫描标记为已完成
+5. 停止智能体执行
 
-Use this tool when:
-- You are the main/root agent conducting the security assessment
-- ALL subagents have completed their tasks (no agents are "running" or "stopping")
-- You have completed all testing phases
-- You are ready to conclude the entire security assessment
+使用时机：
+- 你是执行安全评估的主/根智能体
+- 所有子智能体已完成任务（无智能体处于"运行"或"停止中"状态）
+- 你已完成所有测试阶段
+- 你准备结束整个安全评估
 
-IMPORTANT: Calling this tool multiple times will OVERWRITE any previous scan report.
-Make sure you include ALL findings and details in a single comprehensive report.
+重要：多次调用此工具会覆盖之前的扫描报告。确保在单份综合报告中包含所有发现和细节。
 
-If agents are still running, the tool will:
-- Show you which agents are still active
-- Suggest using wait_for_message to wait for completion
-- Suggest messaging agents if immediate completion is needed
+若智能体仍在运行，工具将：
+- 显示哪些智能体仍活跃
+- 建议使用 wait_for_message 等待完成
+- 建议向智能体发送消息以请求立即完成
 
-NOTE: Make sure the vulnerabilities found were reported with create_vulnerability_report tool, otherwise they will not be tracked and you will not be rewarded.
-But make sure to not report the same vulnerability multiple times.
+注意：确保发现的漏洞已通过 create_vulnerability_report 工具报告，否则不会被跟踪。但不要重复报告同一漏洞。
 
-Professional, customer-facing penetration test report rules (PDF-ready):
-- Do NOT include internal or system details: never mention local/absolute paths (e.g., "/workspace"), internal tools, agents, orchestrators, sandboxes, models, system prompts/instructions, connection/tooling issues, or tester environment details.
-- Tone and style: formal, objective, third-person, concise. No internal checklists or engineering runbooks. Content must read as a polished client deliverable.
-- Structure across fields should align to standard pentest reports:
-  - Executive summary: business impact, risk posture, notable criticals, remediation theme.
-  - Methodology: industry-standard methods (e.g., OWASP, OSSTMM, NIST), scope, constraints—no internal execution notes.
-  - Technical analysis: consolidated findings overview referencing created vulnerability reports; avoid raw logs.
-  - Recommendations: prioritized, actionable, aligned to risk and best practices.
+专业面向客户的渗透测试报告规则（PDF 就绪）：
+- 不包含内部或系统细节：绝不提及本地/绝对路径（如"/workspace"）、内部工具、智能体、编排器、沙箱、模型、系统提示/指令、连接/工具问题或测试环境细节。
+- 语气和风格：正式、客观、第三人称、简洁。没有内部检查清单或工程手册。内容应为打磨后的客户可交付成果。
+- 各字段的结构应与标准渗透测试报告一致：
+  - 执行摘要：业务影响、风险态势、值得注意的严重问题、修复主题。
+  - 方法：行业标准方法（如 OWASP、OSSTMM、NIST）、范围、限制——不包含内部执行说明。
+  - 技术分析：引用了创建的漏洞报告的汇总发现概览；避免原始日志。
+  - 建议：按优先级排列、可操作、与风险和最佳实践保持一致。
 </description>
     <parameters>
       <parameter name="executive_summary" type="string" required="true">
-        <description>High-level summary for non-technical stakeholders. Include: risk posture assessment, key findings in business context, potential business impact (data exposure, compliance, reputation), and an overarching remediation theme. Write in clear, accessible language for executive leadership.</description>
+        <description>面向非技术利益相关者的高层摘要。包括：风险态势评估、业务背景下的关键发现、潜在业务影响（数据暴露、合规性、声誉）以及总体修复主题。使用清晰易懂的语言为管理层撰写。</description>
       </parameter>
       <parameter name="methodology" type="string" required="true">
-        <description>Testing methodology and scope. Include: frameworks and standards followed (e.g., OWASP WSTG, PTES), engagement type and approach (black-box, gray-box), in-scope assets and target environment, categories of testing activities performed, and evidence validation standards applied.</description>
+        <description>测试方法和范围。包括：遵循的框架和标准（如 OWASP WSTG、PTES）、评估类型和方法（黑盒、灰盒）、范围内资产和目标环境、执行的测试活动类别以及应用的证据验证标准。</description>
       </parameter>
       <parameter name="technical_analysis" type="string" required="true">
-        <description>Consolidated overview of confirmed findings and risk patterns. Include: severity model used, a high-level summary of each finding with its severity rating, and systemic root causes or recurring themes observed across findings. Reference individual vulnerability reports for reproduction details — do not duplicate full evidence here.</description>
+        <description>已确认发现和风险模式的综合概述。包括：使用的严重性模型、每个发现的高层摘要及其严重性评级，以及观察到的系统性根本原因或跨发现的重复主题。引用单独的漏洞报告以获取复现细节——不要在此处重复完整证据。</description>
       </parameter>
       <parameter name="recommendations" type="string" required="true">
-        <description>Prioritized, actionable remediation guidance organized by urgency (Immediate, Short-term, Medium-term). Each recommendation should provide specific technical remediation steps. Conclude with retest and validation guidance.</description>
+        <description>按紧急程度组织的可操作修复指导（立即、短期、中期）。每个建议应提供具体的技术修复步骤。最后提供复测和验证指导。</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing success status, vulnerability count, and completion message. If agents are still running, returns details about active agents and suggested actions.</description>
+      <description>响应包含成功状态、漏洞计数和完成消息。如果智能体仍在运行，返回有关活动智能体和建议操作的详细信息。</description>
     </returns>
     <examples>
 
 <function=finish_scan>
-  <parameter=executive_summary>An external penetration test of the Acme Customer Portal and associated API identified multiple security weaknesses that, if exploited, could result in unauthorized access to customer data, cross-tenant exposure, and access to internal network resources.
+  <parameter=executive_summary>对目标应用及其 API 的安全评估发现多个安全弱点，若被利用可能导致未授权数据访问和内部网络资源暴露。
 
-Overall risk posture: Elevated.
+整体风险态势：偏高。
 
-Key findings
-- Confirmed server-side request forgery (SSRF) in a URL preview capability that enables the application to initiate outbound requests to attacker-controlled destinations and internal network ranges.
-- Identified broken access control patterns in business-critical workflows that can enable cross-tenant data access (tenant isolation failures).
-- Observed session and authorization hardening gaps that materially increase risk when combined with other weaknesses.
+关键发现：
+- 确认 URL 预览功能中存在服务端请求伪造（SSRF），可访问内部网络
+- 识别出业务关键工作流中的访问控制缺陷，可导致跨租户数据访问
+- 观察到会话和授权加固不足，与其他弱点组合时风险显著增加
 
-Business impact
-- Increased likelihood of sensitive data exposure across customers/tenants, including invoices, orders, and account information.
-- Increased risk of internal service exposure through server-side outbound request functionality (including link-local and private network destinations).
-- Increased potential for account compromise and administrative abuse if tokens are stolen or misused.
+业务影响：
+- 敏感数据跨客户/租户暴露的可能性增加
+- 通过服务端出站请求功能暴露内部服务的风险增加
+- 令牌被盗用时账户接管和管理滥用的可能性增加
 
-Remediation theme
-Prioritize eliminating SSRF pathways and centralizing authorization enforcement (deny-by-default). Follow with session hardening and monitoring improvements, then validate with a focused retest.</parameter>
-  <parameter=methodology>The assessment was conducted in accordance with the OWASP Web Security Testing Guide (WSTG) and aligned to industry-standard penetration testing methodology.
+修复主题：优先消除 SSRF 路径并集中化授权执行（默认拒绝），随后加固会话管理和监控。</parameter>
+  <parameter=methodology>评估依据 OWASP Web 安全测试指南（WSTG）和行业标准渗透测试方法论执行。
 
-Engagement details
-- Assessment type: External penetration test (black-box with limited gray-box context)
-- Target environment: Production-equivalent staging
+评估类型：外部渗透测试（黑盒+有限灰盒上下文）
+范围：Web 应用及 API
 
-Scope (in-scope assets)
-- Web application: https://app.acme-corp.com
-- API base: https://app.acme-corp.com/api/v1/
+测试活动：
+- 侦察和攻击面映射
+- 认证和会话管理审查
+- 授权和租户隔离测试
+- 输入处理和服务端请求测试
+- 文件处理和内容渲染审查
+- 配置审查
 
-High-level testing activities
-- Reconnaissance and attack-surface mapping (routes, parameters, workflows)
-- Authentication and session management review (token handling, session lifetime, sensitive actions)
-- Authorization and tenant-isolation testing (object access and privilege boundaries)
-- Input handling and server-side request testing (URL fetchers, imports, previews, callbacks)
-- File handling and content rendering review (uploads, previews, unsafe content types)
-- Configuration review (transport security, security headers, caching behavior, error handling)
+证据标准：仅将具有可复现影响的已验证问题作为发现记录。</parameter>
+  <parameter=technical_analysis>已确认发现和风险模式的综合概述。
 
-Evidence handling and validation standard
-Only validated issues with reproducible impact were treated as findings. Each finding was documented with clear reproduction steps and sufficient evidence to support remediation and verification testing.</parameter>
-  <parameter=technical_analysis>This section provides a consolidated view of the confirmed findings and observed risk patterns. Detailed reproduction steps and evidence are documented in the individual vulnerability reports.
+已确认发现：
+1) URL 预览中的服务端请求伪造（严重）— 应用服务端获取用户提供的 URL 生成预览，验证控制不足以阻止对内部和链路本地目标的访问
+2) 订单/发票工作流中的租户隔离破坏（高）— 多个端点未一致执行租户所有权验证，可导致跨租户数据访问
+3) 管理操作加固不足（中）— 敏感操作缺乏纵深防御控制
+4) 不安全的文件预览/内容处理模式（中）— 文件预览行为可能暴露脚本执行或内容类型混淆
 
-Severity model
-Severity reflects a combination of exploitability and potential impact to confidentiality, integrity, and availability, considering realistic attacker capabilities.
+系统性根因：授权执行分散且不一致；出站请求功能缺乏默认拒绝策略；加固控制应用不均匀。</parameter>
+  <parameter=recommendations>按紧急程度组织的修复建议：
 
-Confirmed findings
-1) Server-side request forgery (SSRF) in URL preview (Critical)
-The application fetches user-supplied URLs server-side to generate previews. Validation controls were insufficient to prevent access to internal and link-local destinations. This creates a pathway to internal network enumeration and potential access to sensitive internal services. Redirect and DNS/normalization bypass risk must be assumed unless controls are comprehensive and applied on every request hop.
+立即优先：
+1. 修复服务端请求伪造 — 实施严格的目标白名单和默认拒绝策略，DNS 解析后阻止私有/环回/链路本地地址范围，每次重定向后重新验证
+2. 实施网络层出站控制 — 限制应用运行时网络出站，通过策略执行代理路由合法出站请求
+3. 执行租户范围授权 — 在业务关键资源的每个读写路径上实施一致的租户所有权验证
 
-2) Broken tenant isolation in order/invoice workflows (High)
-Multiple endpoints accepted object identifiers without consistently enforcing tenant ownership. This is indicative of broken function- and object-level authorization checks. In practice, this can enable cross-tenant access to business-critical resources (viewing or modifying data outside the attacker’s tenant boundary).
+短期优先：
+4. 集中化和加固授权逻辑 — 将授权执行整合到集中策略层，高风险操作要求重新认证
+5. 加固会话管理 — 强制安全 Cookie 属性，认证事件后实施会话轮换
 
-3) Administrative action hardening gaps (Medium)
-Several sensitive actions lacked defense-in-depth controls (e.g., re-authentication for high-risk actions, consistent authorization checks across related endpoints, and protections against session misuse). While not all behaviors were immediately exploitable in isolation, they increase the likelihood and blast radius of account compromise when chained with other vulnerabilities.
+中期优先：
+6. 加固文件处理和内容渲染 — 强制严格的内容类型白名单，对活动内容类型强制下载
+7. 改进安全监控和检测 — 对高风险事件实施告警
 
-4) Unsafe file preview/content handling patterns (Medium)
-File preview and rendering behaviors can create exposure to script execution or content-type confusion if unsafe formats are rendered inline. Controls should be consistent: strong content-type validation, forced download where appropriate, and hardening against active content.
-
-Systemic themes and root causes
-- Authorization enforcement appears distributed and inconsistent across endpoints instead of centralized and testable.
-- Outbound request functionality lacks a robust, deny-by-default policy for destination validation.
-- Hardening controls (session lifetime, sensitive-action controls, logging) are applied unevenly, increasing the likelihood of successful attack chains.</parameter>
-  <parameter=recommendations>The following recommendations are prioritized by urgency and potential risk reduction.
-
-Immediate priority
-These items address the most severe confirmed risks and should be prioritized for immediate remediation.
-
-1. Remediate server-side request forgery
-Implement a strict destination allowlist with a deny-by-default policy for all server-initiated outbound requests. Block private, loopback, and link-local address ranges (IPv4 and IPv6) at the application layer after DNS resolution. Re-validate destination addresses on every redirect hop. Apply URL normalization to prevent bypass via ambiguous encodings, alternate IP notations, or DNS rebinding.
-
-2. Enforce network-level egress controls
-Restrict application runtime network egress to prevent outbound connections to internal and link-local address spaces at the network layer. Route legitimate outbound requests through a policy-enforcing egress proxy with request logging and alerting.
-
-3. Enforce tenant-scoped authorization
-Implement consistent tenant-ownership validation on every read and write path for business-critical resources, including orders, invoices, and account data. Adopt centralized, deny-by-default authorization middleware that enforces object- and function-level access controls uniformly across all endpoints.
-
-Short-term priority
-These items reduce residual risk and harden defensive controls.
-
-4. Centralize and harden authorization logic
-Consolidate authorization enforcement into a centralized policy layer. Require re-authentication for high-risk administrative actions. Add regression tests covering cross-tenant access, privilege escalation, and negative authorization cases.
-
-5. Harden session management
-Enforce secure cookie attributes (Secure, HttpOnly, SameSite). Implement session rotation after authentication events and privilege changes. Reduce session lifetime for privileged contexts. Apply consistent CSRF protections to all state-changing operations.
-
-Medium-term priority
-These items strengthen defense-in-depth and improve operational visibility.
-
-6. Harden file handling and content rendering
-Enforce strict content-type allowlists for file uploads and previews. Force download disposition for active content types. Implement content sanitization and scanning where applicable. Prevent inline rendering of potentially executable formats.
-
-7. Improve security monitoring and detection
-Implement alerting for high-risk events: repeated authorization failures, anomalous outbound request patterns, sensitive administrative actions, and unusual access to business-critical resources. Ensure sufficient logging granularity to support incident investigation.
-
-Retest and validation
-Conduct a focused retest after remediation of immediate-priority items to verify the effectiveness of SSRF controls, tenant isolation enforcement, and session hardening. Validate that no bypasses exist through redirect chains, DNS rebinding, or encoding edge cases. Repeat authorization regression tests to confirm consistent enforcement across all endpoints.</parameter>
+复测验证：在修复立即优先项后进行聚焦复测，验证 SSRF 控制、租户隔离执行和会话加固的有效性。</parameter>
 </function>
     </examples>
   </tool>

@@ -242,7 +242,7 @@ def test_readonly_completion_args_do_not_include_tools(monkeypatch) -> None:
     assert "tools" not in completion_args
     assert "functions" not in completion_args
     assert completion_args["messages"][0]["content"].startswith(
-        "You are in read-only follow-up mode"
+        "你正处于对已完成的安全扫描的只读复访问模式"
     )
 
 

@@ -1,96 +1,96 @@
 ---
 name: standard
-description: Balanced security assessment with systematic methodology and full attack surface coverage
+description: 平衡的安全评估，采用系统化方法论和全面攻击面覆盖
 ---
 
-# Standard Testing Mode
+# 标准测试模式
 
-Balanced security assessment with structured methodology. Thorough coverage without exhaustive depth.
+平衡的安全评估，采用结构化方法论。全面覆盖，不追求穷举深度。
 
-## Approach
+## 方法
 
-Systematic testing across the full attack surface. Understand the application before exploiting it.
+在整个攻击面上进行系统化测试。在利用之前先理解应用。
 
-## Phase 1: Reconnaissance
+## 阶段 1：侦察
 
-**Whitebox (source available)**
-- Map codebase structure: modules, entry points, routing
-- Identify architecture pattern (MVC, microservices, monolith)
-- Trace input vectors: forms, APIs, file uploads, headers, cookies
-- Review authentication and authorization flows
-- Analyze database interactions and ORM usage
-- Check dependencies for known CVEs
-- Understand the data model and sensitive data locations
+**白盒（有源代码）**
+- 映射代码库结构：模块、入口点、路由
+- 识别架构模式（MVC、微服务、单体）
+- 追踪输入向量：表单、API、文件上传、请求头、Cookie
+- 审查认证和授权流程
+- 分析数据库交互和 ORM 使用
+- 检查依赖项中已知的 CVE
+- 理解数据模型和敏感数据位置
 
-**Blackbox (no source)**
-- Crawl application thoroughly, interact with every feature
-- Enumerate endpoints, parameters, and functionality
-- Fingerprint technology stack
-- Map user roles and access levels
-- Capture traffic with proxy to understand request/response patterns
+**黑盒（无源代码）**
+- 彻底爬取应用，与每个功能交互
+- 枚举端点、参数和功能
+- 识别技术栈指纹
+- 映射用户角色和访问级别
+- 用代理捕获流量以理解请求/响应模式
 
-## Phase 2: Business Logic Analysis
+## 阶段 2：业务逻辑分析
 
-Before testing for vulnerabilities, understand the application:
+在测试漏洞之前，理解应用：
 
-- **Critical flows** - payments, registration, data access, admin functions
-- **Role boundaries** - what actions are restricted to which users
-- **Data access rules** - what data should be isolated between users
-- **State transitions** - order lifecycle, account status changes
-- **Trust boundaries** - where does privilege or sensitive data flow
+- **关键流程** - 支付、注册、数据访问、管理功能
+- **角色边界** - 哪些操作对哪些用户受限
+- **数据访问规则** - 哪些数据应在用户之间隔离
+- **状态转换** - 订单生命周期、账户状态变更
+- **信任边界** - 权限或敏感数据流向何方
 
-## Phase 3: Systematic Testing
+## 阶段 3：系统化测试
 
-Test each attack surface methodically. Spawn focused subagents for different areas.
+有条不紊地测试每个攻击面。为不同领域生成聚焦的子智能体。
 
-**Input Validation**
-- Injection testing on all input fields (SQL, XSS, command, template)
-- File upload bypass attempts
-- Search and filter parameter manipulation
-- Redirect and URL parameter handling
+**输入验证**
+- 对所有输入字段进行注入测试（SQL、XSS、命令、模板）
+- 文件上传绕过尝试
+- 搜索和过滤器参数操纵
+- 重定向和 URL 参数处理
 
-**Authentication & Session**
-- Brute force protection
-- Session token entropy and handling
-- Password reset flow analysis
-- Logout session invalidation
-- Authentication bypass techniques
+**认证和会话**
+- 暴力破解防护
+- 会话令牌熵和处理
+- 密码重置流程分析
+- 注销会话失效
+- 认证绕过技术
 
-**Access Control**
-- Horizontal: user A accessing user B's resources
-- Vertical: unprivileged user accessing admin functions
-- API endpoints vs UI access control consistency
-- Direct object reference manipulation
+**访问控制**
+- 水平：用户 A 访问用户 B 的资源
+- 垂直：非特权用户访问管理功能
+- API 端点与 UI 访问控制的一致性
+- 直接对象引用操纵
 
-**Business Logic**
-- Multi-step process bypass (skip steps, reorder)
-- Race conditions on state-changing operations
-- Boundary conditions: negative values, zero, extremes
-- Transaction replay and manipulation
+**业务逻辑**
+- 多步骤流程绕过（跳过步骤、重排序）
+- 状态变更操作的竞态条件
+- 边界条件：负值、零、极端值
+- 事务重放和操纵
 
-## Phase 4: Exploitation
+## 阶段 4：利用
 
-- Every finding requires a working proof-of-concept
-- Demonstrate actual impact, not theoretical risk
-- Chain vulnerabilities to show maximum severity
-- Document full attack path from entry to impact
-- Use python tool for complex exploit development
+- 每个发现都需要一个可工作的 PoC
+- 展示实际影响，而非理论风险
+- 链接漏洞以展示最大严重性
+- 记录从入口点到影响的完整攻击路径
+- 使用 python 工具进行复杂利用开发
 
-## Phase 5: Reporting
+## 阶段 5：报告
 
-- Document all confirmed vulnerabilities with reproduction steps
-- Severity based on exploitability and business impact
-- Remediation recommendations
-- Note areas requiring further investigation
+- 记录所有已确认的漏洞及其复现步骤
+- 基于可利用性和业务影响的严重性评定
+- 修复建议
+- 标注需要进一步调查的领域
 
-## Chaining
+## 链接攻击
 
-Always ask: "If I can do X, what does that enable next?" Keep pivoting until reaching maximum privilege or data exposure.
+始终问自己："如果我能做 X，那接下来能做什么？"持续跳转直到达到最高权限或最大数据暴露。
 
-Prefer complete end-to-end paths (entry point → pivot → privileged action/data) over isolated findings. Use the application as a real user would—exploit must survive actual workflow and state transitions.
+优先选择完整的端到端路径（入口点 → 跳转 → 特权操作/数据）而不是孤立的发现。像真实用户一样使用应用——利用必须能在实际工作流和状态转换中存活。
 
-When you discover a useful pivot (info leak, weak boundary, partial access), immediately pursue the next step rather than stopping at the first win.
+当你发现一个有用的跳板（信息泄露、弱边界、部分访问权限）时，立即进行下一步，而不是停在第一个成果上。
 
-## Mindset
+## 心态
 
-Methodical and systematic. Document as you go. Validate everything—no assumptions about exploitability. Think about business impact, not just technical severity.
+有条不紊、系统化。边做边记录。验证一切——不对可利用性做假设。思考业务影响，而不仅仅是技术严重性。

@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -21,7 +22,7 @@ class AgentState(BaseModel):
 
     task: str = ""
     iteration: int = 0
-    max_iterations: int = 300
+    max_iterations: int = 200
     completed: bool = False
     stop_requested: bool = False
     waiting_for_input: bool = False
@@ -40,6 +41,52 @@ class AgentState(BaseModel):
     observations: list[dict[str, Any]] = Field(default_factory=list)
 
     errors: list[str] = Field(default_factory=list)
+
+    # 错误去重追踪（不序列化到 Pydantic 字段）
+    _recent_error_signatures: dict[str, int] = {}
+    _error_pattern_cache: dict[str, str] = {}
+
+    @staticmethod
+    def _extract_error_pattern(error_msg: str) -> str:
+        """从错误消息中提取通用模式（去除具体参数值等变化部分）。
+
+        例如：
+        - "missing required parameter: username" → "missing required parameter: *"
+        - "tool execution timeout after 30s" → "tool execution timeout after *s"
+        """
+        # 去除数字和引号中的值
+        pattern = re.sub(r'\d+', '*', error_msg)
+        pattern = re.sub(r'"[^"]*"', '"*"', pattern)
+        pattern = re.sub(r"'[^']*'", "'*'", pattern)
+        return pattern.strip()
+
+    def add_tool_error_message(self, tool_name: str, error_msg: str) -> str:
+        """添加工具错误信息，自动去重和精简。
+
+        当同一类错误反复出现时，只返回简短提示，避免上下文污染。
+
+        Returns:
+            如果错误已出现过，返回精简提示；否则返回原始错误信息。
+        """
+        signature = f"{tool_name}:{self._extract_error_pattern(error_msg)}"
+
+        if signature in self._recent_error_signatures:
+            count = self._recent_error_signatures[signature] + 1
+            self._recent_error_signatures[signature] = count
+            brief = (
+                f"[工具 {tool_name} 第 {count} 次出现相同错误，"
+                f"已省略详细错误信息以减少上下文污染。"
+                f"错误类型: {error_msg[:200]}]"
+            )
+            return brief
+
+        self._recent_error_signatures[signature] = 1
+        return error_msg
+
+    def clear_error_signatures(self) -> None:
+        """清空错误签名缓存（在每次迭代开始时调用）。"""
+        self._recent_error_signatures.clear()
+        self._error_pattern_cache.clear()
 
     def increment_iteration(self) -> None:
         self.iteration += 1

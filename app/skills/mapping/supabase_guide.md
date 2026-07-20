@@ -1,268 +1,195 @@
 ---
 name: supabase
-description: Supabase security testing covering Row Level Security, PostgREST, Edge Functions, and service key exposure
+description: Supabase 安全测试，涵盖行级安全策略、PostgREST、Edge Functions 和服务密钥暴露
 ---
 
 # Supabase
 
-Security testing for Supabase applications. Focus on mis-scoped Row Level Security (RLS), unsafe RPCs, leaked `service_role` keys, lax Storage policies, and Edge Functions trusting headers without binding to issuer/audience/tenant.
+Supabase 应用的安全测试。聚焦于错误范围的行级安全策略 (RLS)、不安全的 RPC、泄露的 `service_role` 密钥、宽松的 Storage 策略，以及信任请求头但未绑定到 issuer/audience/tenant 的 Edge Functions。
 
-## Attack Surface
+## 攻击面
 
-**Data Access**
-- PostgREST: table CRUD, filters, embeddings, RPC (remote functions)
-- GraphQL: pg_graphql over Postgres schema with RLS interaction
-- Realtime: replication subscriptions, broadcast/presence channels
+**数据访问**
+- PostgREST：表 CRUD、过滤器、嵌入、RPC（远程函数）
+- GraphQL：通过 pg_graphql 基于 Postgres Schema，与 RLS 交互
+- Realtime：复制订阅、广播/在线状态通道
 
-**Storage**
-- Buckets, objects, signed URLs, public/private policies
+**存储**
+- 桶、对象、签名 URL、公共/私有策略
 
-**Authentication**
-- Auth (GoTrue): JWTs, cookie/session, magic links, OAuth flows
+**认证**
+- Auth (GoTrue)：JWT、cookie/会话、魔法链接、OAuth 流程
 
-**Server-Side**
-- Edge Functions (Deno): server-side code calling Supabase with secrets
+**服务端**
+- Edge Functions (Deno)：使用密钥调用 Supabase 的服务端代码
 
-## Architecture
+## 架构
 
-**Endpoints**
-- REST: `https://<ref>.supabase.co/rest/v1/<table>`
-- RPC: `https://<ref>.supabase.co/rest/v1/rpc/<fn>`
-- Storage: `https://<ref>.supabase.co/storage/v1`
-- GraphQL: `https://<ref>.supabase.co/graphql/v1`
-- Realtime: `wss://<ref>.supabase.co/realtime/v1`
-- Auth: `https://<ref>.supabase.co/auth/v1`
-- Functions: `https://<ref>.functions.supabase.co/`
+**端点**
+- REST：`https://<ref>.supabase.co/rest/v1/<table>`
+- RPC：`https://<ref>.supabase.co/rest/v1/rpc/<fn>`
+- Storage：`https://<ref>.supabase.co/storage/v1`
+- GraphQL：`https://<ref>.supabase.co/graphql/v1`
+- Realtime：`wss://<ref>.supabase.co/realtime/v1`
+- Auth：`https://<ref>.supabase.co/auth/v1`
+- Functions：`https://<ref>.functions.supabase.co/`
 
-**Headers**
-- `apikey: <anon-or-service>` — identifies project
-- `Authorization: Bearer <JWT>` — binds user context
+**请求头**
+- `apikey: <anon-or-service>` — 标识项目
+- `Authorization: Bearer <JWT>` — 绑定用户上下文
 
-**Roles**
-- `anon`, `authenticated` — standard roles
-- `service_role` — bypasses RLS, must never be client-exposed
+## 高价值目标
 
-**Key Principle**
-`auth.uid()` returns current user UUID from JWT. Policies must never trust client-supplied IDs over server context.
+- 暴露 `service_role` 密钥的客户端 bundle 或环境泄漏
+- 绕过 RLS 的 RPC 函数（SECURITY DEFINER、search_path 注入、无 RLS）
+- 签名 URL 生成器或 Storage 操作缺少权限边界检查
+- Realtime 频道订阅者未与请求者身份绑定
+- 管理/员工路由和权限授予端点
 
-## High-Value Targets
+## 侦察
 
-- Tables with sensitive data (users, orders, payments, PII)
-- RPC functions (especially `SECURITY DEFINER`)
-- Storage buckets with private files
-- Edge Functions with `service_role` access
-- Export/report endpoints generating signed outputs
-- Admin/staff routes and privilege-granting endpoints
+**获取项目配置**
 
-## Reconnaissance
-
-**Enumerate Surfaces**
+从客户端 bundle：
+```javascript
+// supabaseUrl, anonKey 等
 ```
-/rest/v1/<table>
-/rest/v1/rpc/<fn>
-/storage/v1/object/public/<bucket>/
-/storage/v1/object/list/<bucket>?prefix=
-/graphql/v1
-/auth/v1
+分离 anon key 和 service_role key。
+
+**OpenAPI 拉取**
 ```
+GET /rest/v1/?apikey=<anon>
+```
+提取表、视图、RPC 函数。RPC 函数仅在 `pg_catalog` 和 `information_schema` 中定义后才会出现在 OpenAPI 中——遍历 `/rest/v1/rpc/<name>` 以探测常见审计名称。
 
-**Obtain Principals**
-- Unauthenticated (anon key only)
-- Basic user A, user B
-- Admin/staff (if available)
-- Check if `service_role` key leaked in client bundle or Edge Function responses
+**获取负责人**
+- 未认证、匿名（如果启用）、基础用户 A、用户 B、员工/管理员。每种捕获 id_token。
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Row Level Security (RLS)
+### RLS 绕过
 
-Enable RLS on every non-public table; absence or "permit-all" policies → bulk exposure.
+**常见缺口**
+- 读取时未验证行所有权（`auth.uid() = owner_id`）
+- 写入时允许任意字段（缺失字段验证）
+- 操作验证（`request.method` 检查）——同样验证通过 API 路径的非标准方法
+- 未特别创建策略的表、视图和 RPC 函数——默认拒绝被绕过
+- `to_jsonb` 或其他序列化函数缺少字段级授权
+- PostgREST 在根表中强制执行 RLS，但通过可写视图或 RPC 返回的数据可能跳过 RLS
 
-**Common Gaps**
-- Policies check `auth.uid()` for SELECT but forget UPDATE/DELETE/INSERT
-- Missing tenant constraints (`org_id`/`tenant_id`) allow cross-tenant access
-- Policies rely on client-provided columns (`user_id` in payload) instead of JWT
-- Complex joins where policy is applied after filters, enabling inference via counts
+**安全模式**
+```sql
+CREATE POLICY "owner_access" ON users
+  FOR ALL USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id);
 
-**Tests**
-```bash
-# Compare row counts for two users
-GET /rest/v1/<table>?select=*&Prefer=count=exact
-
-# Cross-tenant probe
-GET /rest/v1/<table>?org_id=eq.<other_org>
-GET /rest/v1/<table>?or=(org_id.eq.other,org_id.is.null)
-
-# Write-path
-PATCH /rest/v1/<table>?id=eq.<foreign_id>
-DELETE /rest/v1/<table>?id=eq.<foreign_id>
-POST /rest/v1/<table> with foreign owner_id
+-- 字段限制
+GRANT SELECT (id, name, email) ON users TO authenticated;
+REVOKE SELECT (password_hash, role, tenant_id) ON users FROM authenticated;
 ```
 
-### PostgREST & REST
+**测试**
+- A 与 B 用户通过随机 ID 在表上的 CRUD 操作
+- 可选过滤器：发送查询而不带 `owner_id=` 或 `org_id=` 过滤器
+- PATCH 带有额外字段（`role=admin`、`org_id=<otherOrg>`、`balance=99999`）
+- 跨 RPC：作为用户 A 调用 RPC 函数，传入用户 B 的上下文参数
 
-**Filters**
-- `eq`, `neq`, `lt`, `gt`, `ilike`, `or`, `is`, `in`
-- Embed relations: `select=*,profile(*)`—exploits overfetch if resolvers skip per-row checks
-- Search leaks: generous `LIKE`/`ILIKE` filters combined with missing RLS → mass disclosure via wildcard queries
+### RPC（远程函数）
 
-**Headers**
-- `Prefer: return=representation` — echo writes
-- `Prefer: count=exact` — exposure via counts
-- `Accept-Profile`/`Content-Profile` — select schema
+- 作为已认证用户调用：`POST /rest/v1/rpc/<fn>` 使用 anon key + JWT
+- `SECURITY DEFINER` 函数：默认以函数所有者的权限运行——如果所有者为 postgres 或 service_role 用户则很危险
+- search_path 注入：验证函数的路径设置不包含用户可控的模式
+- 无 RLS 的原始查询：使用 `perform` 和 `execute` 调用的 `plpgsql` 函数
 
-**IDOR Patterns**
-```
-/rest/v1/<table>?select=*&id=eq.<other_id>
-/rest/v1/<table>?select=*&slug=eq.<other_slug>
-/rest/v1/<table>?select=*&email=eq.<other_email>
-```
+**测试**
+- 无需请求体的 RPC 调用（函数可能仅使用变量或会话上下文）
+- 通过直接 POST 调用 RPC 函数，传入系统命令、文件路径、模式名称作为参数
+- 检测 RPC 上下文切换：作为用户 A 调用，验证操作作为用户 A 执行，而非高权限角色
 
-**Mass Assignment**
-- If RPC not used, PATCH can update unintended columns
-- Verify restricted columns via database permissions/policies
+### Storage 绕过
 
-### RPC Functions
+**公共桶暴露**
+- 检查桶的公共访问策略：`allow read: if true`
+- 测试未认证访问私有文件
+- 滥用 `authenticated` 角色以非预期方式读取：任何拥有项目 JWT 的用户都被视为“authenticated”
 
-RPC endpoints map to SQL functions. `SECURITY DEFINER` bypasses RLS unless carefully coded; `SECURITY INVOKER` respects caller.
+**签名 URL**
+- 如果没有路径限制，一个桶的签名 URL 会被重复用于同桶中的其他对象
+- 不同的桶有不同的签名 URL 作用域——测试跨桶使用
+- 签名 URL 的 TTL（过期时间）管理：查证不合理的长时间窗口
+- 签名 URL 生成器：通过滥用路径遍历或特殊字符创建危害性的签名位置
 
-**Anti-Patterns**
-- `SECURITY DEFINER` + missing owner checks → vertical/horizontal bypass
-- `set search_path` left to public; function resolves unsafe objects
-- Trusting client-supplied `user_id`/`tenant_id` rather than `auth.uid()`
+### 密钥暴露
 
-**Tests**
-```bash
-# Call as different users with foreign IDs
-POST /rest/v1/rpc/<fn> {"user_id": "<foreign_id>"}
+**anon key vs service_role key**
 
-# Remove JWT entirely
-Authorization: Bearer <anon_token>
-```
-Verify functions perform explicit ownership/tenant checks inside SQL.
+`anon` key 是公开的并随客户端 bundle 一起提供。`service_role` key（如果泄露）绕过所有 RLS 并授予管理员级访问权限。
 
-### Storage
+**常见泄漏源**
+- 客户端 bundle 中的环境变量（`.env` 意外包含在构建中）
+- GitHub/CI 日志、错误消息、调试输出
+- Edge Functions 响应在错误路径中暴露密钥
+- 源代码中的种子/迁移 SQL
 
-**Buckets**
-- Public vs private; objects in `storage.objects` with RLS-like policies
+**测试**
+- 搜索所有客户端 assets 中的 `service_role`、`service_role_key`、`serviceKey`
+- 检查 Edge Functions 的响应中是否有密钥泄漏（错误、日志、调试模式）
+- 扫描 git 历史和 CI artifacts
 
-**Misconfigurations**
-```bash
-# Public bucket with sensitive data
-GET /storage/v1/object/public/<bucket>/<path>
+### Edge Functions (Deno)
 
-# List prefixes without auth
-GET /storage/v1/object/list/<bucket>?prefix=
+**授权缺口**
+- `onRequest` 函数手动选择性地解析 JWT 而非强制检查
+- 基于 `Authorization` 头存在的信任而非验证签名
+- 接受 issuer/audience/过期时间未强制执行的令牌
+- 请求头绑定：客户端可设置 `X-User-Id` 或 `X-Tenant-Id` 以冒充他人
 
-# Signed URL reuse across tenants/paths
-```
+**服务端危险操作**
+- 使用 `service_role` key 写入数据库：权限为 admin 级
+- 导出功能：作为管理员生成 CSV/zip，然后在生成 URL 检查中缺少授权
+- 触发函数执行基于客户端提供的数据（Webhooks、重定向、URL 生成）
 
-**Content-Type Abuse**
-- Upload HTML/SVG served as `text/html` or `image/svg+xml`
-- Verify `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment`
+**测试**
+- 调用函数时使用和未使用 Authorization 头——比较行为差异
+- 伪造 issuer/audience 值来模拟跨项目令牌使用
+- 在调用中设置自定义请求头（`X-User-Id`、`X-Tenant`）并观察行为受影响情况
+- SSRF 探测：传入 URL 并观察函数是否向其发出请求
 
-**Path Confusion**
-- Mixed case, URL-encoding, `..` segments may be rejected at UI but accepted by API
-- Test path normalization differences between client validation and server handling
+### Realtime 频道
 
-### Realtime
+**订阅边界**
+- 频道名称可枚举（`realtime:users:admin`、`realtime:org-updates:org-123`）
+- 匿名或低权限用户订阅管理或跨租户频道
+- 缺少频道访问控制：任何拥有有效 JWT 的用户都可以连接到任何频道
 
-**Endpoint**: `wss://<ref>.supabase.co/realtime/v1`
+**通道滥用**
+- 发送给订阅者的数据可能包含超越 UI 过滤器的敏感字段
 
-**Risks**
-- Channel names derived from table/schema/filters leaking other users' updates when RLS or channel guards are weak
-- Broadcast/presence channels allowing cross-room join/publish without auth
+**测试**
+- 修改尝试的频道名称试验跨用户/跨团队频道连接
+- 观察数据推送到已验证用户与未授权用户
+- 验证私有信息不会传递给订阅者
 
-**Tests**
-- Subscribe to `public:realtime` changes on protected tables; confirm visibility aligns with RLS
-- Attempt joining other users' channels: `room:<user_id>`, `org:<org_id>`
+## 绕过技术
 
-### GraphQL
+- Content-type 切换：JSON vs form vs multipart 在 RPC 调用中触发不同的解析路径
+- 参数/字段污染：重复 JSON 键（大多数解析器中以最后一个为准）；偷偷加入 `service_role` 或特权字段
+- 请求头操纵：`Prefer: return=headers-only` 以获得列级输出
+- 竞态窗口：在后台强制执行之前写入后即时读取
+- PostgREST 参数操纵：`select=`、`order=`、`limit=`、`on_conflict=` 以提取更多数据或触发非预期行为
 
-**Endpoint**: `/graphql/v1` using pg_graphql with RLS
+## 测试方法论
 
-**Risks**
-- Introspection reveals schema relations
-- Overfetch via nested relations where resolvers skip per-row ownership checks
-- Global node IDs leaked and reusable via different viewers
+1. **提取配置** - 从客户端 bundle 获取项目配置
+2. **获取负责人** - 收集未认证、用户 A/B、管理员令牌
+3. **构建矩阵** - 资源 × 操作 × 负责人，涵盖 Rest/RPC/Storage/Realtime/Functions
+4. **枚举 Schema** - 从 OpenAPI 文档提取所有表、视图和函数
+5. **跨负责人** - 用户之间的文档 ID、URL、参数、租户交换验证
 
-**Tests**
-- Compare REST vs GraphQL responses for same principal and query shape
-- Query deep nested fields; verify RLS holds at each edge
+## 验证要求
 
-### Auth & Tokens
-
-GoTrue issues JWTs with claims (`sub=uid`, `role`, `aud=authenticated`).
-
-**Verification Requirements**
-- Issuer, audience, expiration, signature, tenant context
-
-**Pitfalls**
-- Storing tokens in localStorage → XSS exfiltration
-- Treating `apikey` as identity (it's project-scoped, not user identity)
-- Exposing `service_role` key in client bundle or Edge Function responses
-- Refresh token mismanagement leading to long-lived sessions beyond intended TTL
-
-**Tests**
-- Replay tokens across services; check audience/issuer pinning
-- Try downgraded tokens (expired/other audience) against custom endpoints
-
-### Edge Functions
-
-Deno-based functions often initialize Supabase client with `service_role`.
-
-**Risks**
-- Trusting Authorization/apikey headers without verifying JWT against issuer/audience
-- CORS: wildcard origins with credentials; reflected Authorization in responses
-- SSRF via fetch; secrets exposed via error traces or logs
-
-**Tests**
-- Call functions with and without Authorization; compare behavior
-- Try foreign resource IDs in payloads; verify server re-derives user/tenant from JWT
-- Attempt to reach internal endpoints (metadata services) via function fetch
-
-### Tenant Isolation
-
-Ensure every query joins or filters by `tenant_id`/`org_id` derived from JWT context, not client input.
-
-**Tests**
-- Change subdomain/header/path tenant selectors while keeping JWT tenant constant
-- Export/report endpoints: confirm queries execute under caller scope
-
-## Bypass Techniques
-
-- Content-type switching: `application/json` ↔ `application/x-www-form-urlencoded` ↔ `multipart/form-data`
-- Parameter pollution: duplicate keys in JSON/query (PostgREST chooses last/first depending on parser)
-- GraphQL+REST parity probing: protections often drift; fetch via the weaker path
-- Race windows: parallel writes to bypass post-insert ownership updates
-
-## Blind Enumeration
-
-- Use `Prefer: count=exact` and ETag/length diffs to infer unauthorized rows
-- Conditional requests (`If-None-Match`) to detect object existence
-- Storage signed URLs: timing/length deltas to map valid vs invalid tokens
-
-## Testing Methodology
-
-1. **Inventory surfaces** - Map REST, Storage, GraphQL, Realtime, Auth, Functions endpoints
-2. **Obtain principals** - Collect tokens for anon, user A/B, admin; check for `service_role` leaks
-3. **Build matrix** - Resource × Action × Principal
-4. **REST vs GraphQL** - Test both to find parity gaps
-5. **Seed IDs** - Start with list/search endpoints to gather IDs
-6. **Cross-principal** - Swap IDs, tenants, and transports across principals
-
-## Tooling
-
-- PostgREST: httpie/curl + jq; enumerate tables; fuzz filters (`or=`, `ilike`, `neq`, `is.null`)
-- GraphQL: graphql-inspector, voyager; deep queries for field-level enforcement
-- Realtime: custom ws client; subscribe to suspicious channels; diff payloads per principal
-- Storage: enumerate bucket listing APIs; script signed URL patterns
-- Auth/JWT: jwt-cli/jose to validate audience/issuer; replay against Edge Functions
-- Policy diffing: maintain request sets per role; compare results across releases
-
-## Validation Requirements
-
-- Owner vs non-owner requests for REST/GraphQL showing unauthorized access (content or metadata)
-- Mis-scoped RPC or Storage signed URL usable by another user/tenant
-- Realtime or GraphQL exposure matching missing policy checks
-- Minimal reproducible requests with role contexts documented
+- 属主与非属主之间的针对特定资源的直接请求，显示无条件访问
+- RLS 绕过证据：针对特定表/函数的真实访问过滤、比较结果差异
+- Storage 对象超出计划作用域访问（公共读取、签名 URL 重用、前缀枚举）
+- 密钥暴露：提取的 `service_role` 密钥，证明绕过 RLS 的 admin 级访问
+- 最小可复现载荷及使用的角色/令牌和具体端点

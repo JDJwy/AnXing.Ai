@@ -160,7 +160,7 @@ export TOOL_SERVER_TIMEOUT="${SPECTER_SANDBOX_EXECUTION_TIMEOUT:-120}"
 TOOL_SERVER_LOG="/tmp/tool_server.log"
 
 sudo -E -u pentester \
-  poetry run python -m core.sandbox.tool_server \
+  /app/venv/bin/python -m core.sandbox.tool_server \
   --token="$TOOL_SERVER_TOKEN" \
   --host=0.0.0.0 \
   --port="$TOOL_SERVER_PORT" \

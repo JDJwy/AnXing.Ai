@@ -1,44 +1,44 @@
 ---
 name: fastapi
-description: Security testing playbook for FastAPI applications covering ASGI, dependency injection, and API vulnerabilities
+description: FastAPI 应用安全测试手册，涵盖 ASGI、依赖注入和 API 漏洞
 ---
 
 # FastAPI
 
-Security testing for FastAPI/Starlette applications. Focus on dependency injection flaws, middleware gaps, and authorization drift across routers and channels.
+FastAPI/Starlette 应用的安全测试。聚焦于依赖注入缺陷、中间件缺口以及跨路由器和通道的授权漂移。
 
-## Attack Surface
+## 攻击面
 
-**Core Components**
-- ASGI middlewares: CORS, TrustedHost, ProxyHeaders, Session, exception handlers, lifespan events
-- Routers and sub-apps: APIRouter prefixes/tags, mounted apps (StaticFiles, admin), `include_router`, versioned paths
-- Dependency injection: `Depends`, `Security`, `OAuth2PasswordBearer`, `HTTPBearer`, scopes
+**核心组件**
+- ASGI 中间件：CORS、TrustedHost、ProxyHeaders、Session、异常处理器、生命周期事件
+- 路由器和子应用：APIRouter 前缀/标签、挂载的应用（StaticFiles、admin）、`include_router`、版本化路径
+- 依赖注入：`Depends`、`Security`、`OAuth2PasswordBearer`、`HTTPBearer`、作用域
 
-**Data Handling**
-- Pydantic models: v1/v2, unions/Annotated, custom validators, extra fields policy, coercion
-- File operations: UploadFile, File, FileResponse, StaticFiles mounts
-- Templates: Jinja2Templates rendering
+**数据处理**
+- Pydantic 模型：v1/v2、unions/Annotated、自定义验证器、额外字段策略、类型强制
+- 文件操作：UploadFile、File、FileResponse、StaticFiles 挂载
+- 模板：Jinja2Templates 渲染
 
-**Channels**
-- HTTP (sync/async), WebSocket, SSE/StreamingResponse
-- BackgroundTasks and task queues
+**通道**
+- HTTP（同步/异步）、WebSocket、SSE/StreamingResponse
+- BackgroundTasks 和任务队列
 
-**Deployment**
-- Uvicorn/Gunicorn, reverse proxies/CDN, TLS termination, header trust
+**部署**
+- Uvicorn/Gunicorn、反向代理/CDN、TLS 终止、请求头信任
 
-## High-Value Targets
+## 高价值目标
 
-- `/openapi.json`, `/docs`, `/redoc` in production (full attack surface map, securitySchemes, server URLs)
-- Auth flows: token endpoints, session/cookie bridges, OAuth device/PKCE
-- Admin/staff routers, feature-flagged routes, `include_in_schema=False` endpoints
-- File upload/download, import/export/report endpoints, signed URL generators
-- WebSocket endpoints (notifications, admin channels, commands)
-- Background job endpoints (`/jobs/{id}`, `/tasks/{id}/result`)
-- Mounted subapps (admin UI, storage browsers, metrics/health)
+- 生产环境中的 `/openapi.json`、`/docs`、`/redoc`（完整攻击面地图、securitySchemes、服务端 URL）
+- 认证流程：令牌端点、会话/cookie 桥接、OAuth device/PKCE
+- 管理员/员工路由器、功能开关路由、`include_in_schema=False` 的端点
+- 文件上传/下载、导入/导出/报告端点、签名 URL 生成器
+- WebSocket 端点（通知、管理员通道、命令）
+- 后台任务端点（`/jobs/{id}`、`/tasks/{id}/result`）
+- 挂载的子应用（管理员 UI、存储浏览器、指标/健康检查）
 
-## Reconnaissance
+## 侦察
 
-**OpenAPI Mining**
+**OpenAPI 挖掘**
 ```
 GET /openapi.json
 GET /docs
@@ -47,145 +47,145 @@ GET /api/openapi.json
 GET /internal/openapi.json
 ```
 
-Extract: paths, parameters, securitySchemes, scopes, servers. Endpoints with `include_in_schema=False` won't appear—fuzz based on discovered prefixes and common admin/debug names.
+提取：路径、参数、securitySchemes、作用域、服务端。`include_in_schema=False` 的端点不会出现——基于发现的路径前缀和常见管理员/调试名称进行模糊测试。
 
-**Dependency Mapping**
+**依赖映射**
 
-For each route, identify:
-- Router-level dependencies (applied to all routes)
-- Route-level dependencies (per endpoint)
-- Which dependencies enforce auth vs just parse input
+对每个路由，识别：
+- 路由器级别的依赖（应用于所有路由）
+- 路由级别的依赖（每个端点）
+- 哪些依赖强制执行授权 vs 仅解析输入
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Authentication & Authorization
+### 认证和授权
 
-**Dependency Injection Gaps**
-- Routes missing security dependencies present on other routes
-- `Depends` used instead of `Security` (ignores scope enforcement)
-- Token presence treated as authentication without signature verification
-- `OAuth2PasswordBearer` only yields a token string—verify routes don't treat presence as auth
+**依赖注入缺口**
+- 路由缺少其他路由上存在的安全依赖
+- 使用 `Depends` 而非 `Security`（忽略作用域强制）
+- 令牌存在被视为已认证，但缺少签名验证
+- `OAuth2PasswordBearer` 仅产生令牌字符串——验证路由不将存在视为已认证
 
-**JWT Misuse**
-- Decode without verify: test unsigned tokens, attacker-signed tokens
-- Algorithm confusion: HS256/RS256 cross-use if not pinned
-- `kid` header injection for custom key lookup paths
-- Missing issuer/audience validation, cross-service token reuse
+**JWT 误用**
+- 未经验证的解码：测试未签名令牌、攻击者签名的令牌
+- 算法混淆：如果未固定，HS256/RS256 可交叉使用
+- `kid` 请求头注入用于自定义密钥查找路径
+- 缺少 issuer/audience 验证、跨服务令牌重用
 
-**Session Weaknesses**
-- SessionMiddleware with weak `secret_key`
-- Session fixation via predictable signing
-- Cookie-based auth without CSRF protection
+**会话弱点**
+- SessionMiddleware 使用弱 `secret_key`
+- 通过可预测签名进行会话固定
+- 基于 Cookie 的认证缺少 CSRF 保护
 
 **OAuth/OIDC**
-- Device/PKCE flows: verify strict PKCE S256 and state/nonce enforcement
+- Device/PKCE 流程：验证严格的 PKCE S256 和 state/nonce 强制
 
-### Access Control
+### 访问控制
 
-**IDOR via Dependencies**
-- Object IDs in path/query not validated against caller
-- Tenant headers trusted without binding to authenticated user
-- BackgroundTasks acting on IDs without re-validating ownership at execution time
-- Export/import pipelines with IDOR and cross-tenant leaks
+**通过依赖注入的 IDOR**
+- 路径/查询中的对象 ID 未经调用者验证
+- 租户请求头被信任但未绑定到已认证用户
+- BackgroundTasks 在执行时未重新验证所有权即对 ID 操作
+- 带有 IDOR 和跨租户泄露的导出/导入管道
 
-**Scope Bypass**
-- Minimal scope satisfaction (any valid token accepted)
-- Router vs route scope enforcement inconsistency
+**作用域绕过**
+- 最小作用域满足（接受任何有效令牌）
+- 路由器 vs 路由作用域强制不一致
 
-### Input Handling
+### 输入处理
 
-**Pydantic Exploitation**
-- Type coercion: strings to ints/bools, empty strings to None, truthiness edge cases
-- Extra fields: `extra = "allow"` permits injecting control fields (role, ownerId, scope)
-- Union types and `Annotated`: craft shapes hitting unintended validation branches
+**Pydantic 利用**
+- 类型强制：字符串到 int/bool、空字符串到 None、真值边界情况
+- 额外字段：`extra = "allow"` 允许注入控制字段（role、ownerId、scope）
+- 联合类型和 `Annotated`：构造命中意外验证分支的形状
 
-**Content-Type Switching**
+**Content-Type 切换**
 ```
 application/json ↔ application/x-www-form-urlencoded ↔ multipart/form-data
 ```
-Different content types hit different validators or code paths (parser differentials).
+不同的 content type 命中不同的验证器或代码路径（解析器差异）。
 
-**Parameter Manipulation**
-- Case variations in header/cookie names
-- Duplicate parameters exploiting DI precedence
-- Method override via `X-HTTP-Method-Override` (upstream respects, app doesn't)
+**参数操纵**
+- 请求头/cookie 名称的大小写变体
+- 利用 DI 优先级的重复参数
+- 通过 `X-HTTP-Method-Override` 进行方法覆盖（上游保留，应用不处理）
 
-### CORS & CSRF
+### CORS 和 CSRF
 
-**CORS Misconfiguration**
-- Overly broad `allow_origin_regex`
-- Origin reflection without validation
-- Credentialed requests with permissive origins
-- Verify preflight vs actual request deltas
+**CORS 错误配置**
+- 过于宽泛的 `allow_origin_regex`
+- 无验证的 Origin 反射
+- 带宽松来源的凭据请求
+- 验证预检与实际请求的差异
 
-**CSRF Exposure**
-- No built-in CSRF in FastAPI/Starlette
-- Cookie-based auth without origin validation
-- Missing SameSite attribute
+**CSRF 暴露**
+- FastAPI/Starlette 没有内置 CSRF
+- 基于 Cookie 的认证缺少 origin 验证
+- 缺少 SameSite 属性
 
-### Proxy & Host Trust
+### 代理和主机信任
 
-**Header Spoofing**
-- ProxyHeadersMiddleware without network boundary: spoof `X-Forwarded-For/Proto` to influence auth/IP gating
-- Absent TrustedHostMiddleware: Host header poisoning in password reset links, absolute URL generation
-- Cache key confusion: missing Vary on Authorization/Cookie/Tenant
+**请求头欺骗**
+- 未设置网络边界的 ProxyHeadersMiddleware：伪造 `X-Forwarded-For/Proto` 以影响认证/IP 门控
+- 缺少 TrustedHostMiddleware：密码重置链接中的 Host 请求头毒化、绝对 URL 生成
+- 缓存键混淆：缺少对 Authorization/Cookie/Tenant 的 Vary 设置
 
-### Server-Side Vulnerabilities
+### 服务端漏洞
 
-**Template Injection (Jinja2)**
+**模板注入 (Jinja2)**
 ```python
-{{7*7}}  # Arithmetic confirmation
+{{7*7}}  # 算术确认
 {{cycler.__init__.__globals__['os'].popen('id').read()}}  # RCE
 ```
-Check autoescape settings and custom filters/globals.
+检查 autoescape 设置和自定义过滤器/全局变量。
 
 **SSRF**
-- User-supplied URLs in imports, previews, webhooks validation
-- Test: loopback, RFC1918, IPv6, redirects, DNS rebinding, header control
-- Library behavior (httpx/requests): redirect policy, header forwarding, protocol support
-- Protocol smuggling: `file://`, `ftp://`, gopher-like shims if custom clients
+- 用户提供的 URL 在导入、预览、Webhooks 验证中
+- 测试：loopback、RFC1918、IPv6、重定向、DNS 重新绑定、请求头控制
+- 库行为（httpx/requests）：重定向策略、请求头转发、协议支持
+- 协议走私：`file://`、`ftp://`、自定义客户端下的类 gopher 垫片
 
-**File Upload**
-- Path traversal in `UploadFile.filename` with control characters
-- Missing storage root enforcement, symlink following
-- Vary filename encodings, dot segments, NUL-like bytes
-- Verify storage paths and served URLs
+**文件上传**
+- `UploadFile.filename` 中的路径遍历及控制字符
+- 缺少存储根目录强制、符号链接跟随
+- 变化文件名编码、点号段、类似 NUL 的字节
+- 验证存储路径和提供服务的 URL
 
-### WebSocket Security
+### WebSocket 安全
 
-- Missing per-connection authentication
-- Cross-origin WebSocket without origin validation
-- Topic/channel IDOR (subscribing to other users' channels)
-- Authorization only at handshake, not per-message
+- 缺少每连接认证
+- 未验证 origin 的跨域 WebSocket
+- 主题/频道 IDOR（订阅其他用户的频道）
+- 仅在握手时进行授权，而非每条消息
 
-### Mounted Apps
+### 挂载的应用
 
-Sub-apps at `/admin`, `/static`, `/metrics` may bypass global middlewares. Verify auth enforcement parity across all mounts.
+位于 `/admin`、`/static`、`/metrics` 的子应用可能绕过全局中间件。验证所有挂载点上的授权强制一致性。
 
-### Alternative Stacks
+### 替代技术栈
 
-- If GraphQL (Strawberry/Graphene) is mounted: validate resolver-level authorization, IDOR on node/global IDs
-- If SQLModel/SQLAlchemy present: probe for raw query usage and row-level authorization gaps
+- 如果挂载了 GraphQL（Strawberry/Graphene）：验证解析器级别的授权、node/global ID 上的 IDOR
+- 如果存在 SQLModel/SQLAlchemy：探测原始查询使用和行级授权缺口
 
-## Bypass Techniques
+## 绕过技术
 
-- Content-type switching to traverse alternate validators
-- Parameter duplication and case variants exploiting DI precedence
-- Method confusion via proxies (`X-HTTP-Method-Override`)
-- Race windows around dependency-validated state transitions (issue token then mutate with parallel requests)
+- Content-type 切换以遍历替代验证器
+- 利用 DI 优先级的参数重复和大小写变体
+- 通过代理的方法混淆（`X-HTTP-Method-Override`）
+- 依赖验证的状态转换周围的竞态窗口（发放令牌然后通过并行请求进行变更）
 
-## Testing Methodology
+## 测试方法论
 
-1. **Enumerate** - Fetch OpenAPI, diff with 404-fuzzing for hidden endpoints
-2. **Matrix testing** - Test each route across: unauth/user/admin × HTTP/WebSocket × JSON/form/multipart
-3. **Dependency analysis** - Map which dependencies enforce auth vs parse input
-4. **Cross-environment** - Compare dev/stage/prod for middleware and docs exposure differences
-5. **Channel consistency** - Verify same authorization on HTTP and WebSocket for equivalent operations
+1. **枚举** - 获取 OpenAPI，与 404 模糊测试对比以发现隐藏端点
+2. **矩阵测试** - 在每个路由上测试：未认证/用户/管理员 × HTTP/WebSocket × JSON/form/multipart
+3. **依赖分析** - 映射哪些依赖强制执行授权 vs 仅解析输入
+4. **跨环境** - 比较开发/预发布/生产环境的中间件和文档暴露差异
+5. **通道一致性** - 验证等效操作在 HTTP 和 WebSocket 上的相同授权
 
-## Validation Requirements
+## 验证要求
 
-- Side-by-side requests showing unauthorized access (owner vs non-owner, cross-tenant)
-- Cross-channel proof (HTTP and WebSocket for same rule)
-- Header/proxy manipulation showing altered outcomes (Host/XFF/CORS)
-- Minimal payloads for template injection, SSRF, token misuse with safe/OAST oracles
-- Document exact dependency paths (router-level, route-level) that missed enforcement
+- 并排请求展示未授权访问（属主 vs 非属主、跨租户）
+- 跨通道证明（相同规则的 HTTP 和 WebSocket）
+- 请求头/代理操纵展示改变的结果（Host/XFF/CORS）
+- 使用安全/OAST 预言机的最小模板注入、SSRF、令牌滥用载荷
+- 记录确切遗漏强制执行的依赖路径（路由器级别、路由级别）

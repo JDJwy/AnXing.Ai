@@ -19,6 +19,7 @@ from .capability_registry import (
     get_tool_param_schema,
     needs_agent_state,
     should_execute_in_sandbox,
+    build_tool_json_example,
 )
 
 
@@ -208,6 +209,93 @@ def _check_error_result(result: Any) -> tuple[bool, Any]:
     return is_error, error_payload
 
 
+def _detect_param_error(error_str: str) -> bool:
+    """检测错误是否为参数校验失败（参数缺失或未知参数）。"""
+    if not error_str:
+        return False
+    return (
+        "missing required parameter" in error_str.lower()
+        or "missing required param" in error_str.lower()
+        or "unknown parameter" in error_str.lower()
+        or "received unknown parameter" in error_str.lower()
+    )
+
+
+def build_tool_retry_message(
+    tool_name: str,
+    original_args: dict[str, Any],
+    error_message: str,
+    agent_state: Any | None = None,
+) -> str:
+    """构建工具调用失败后的结构化重试消息。
+
+    如果 agent_state 提供了 add_tool_error_message 方法，则使用它进行去重精简。
+    否则返回完整重试指导。
+
+    返回一条 user 角色的消息内容，包含：
+    1. 失败原因（可能被精简）
+    2. 工具的 JSON Schema（必选/可选参数及类型）
+    3. 一个完整 JSON 格式的示例工具调用
+    """
+    # 尝试使用 agent_state 的错误去重机制
+    if agent_state and hasattr(agent_state, "add_tool_error_message"):
+        try:
+            error_message = agent_state.add_tool_error_message(tool_name, error_message)
+        except Exception:  # noqa: BLE001
+            pass  # 去重失败时使用原始消息
+
+    lines: list[str] = []
+    lines.append("【工具调用失败 - 请修正后重试】")
+    lines.append("")
+    lines.append(f"工具名称：{tool_name}")
+    lines.append("")
+    lines.append(f"失败原因：{error_message}")
+    lines.append("")
+
+    # 获取原始参数列表用于提示
+    if original_args:
+        lines.append("你传入的参数：")
+        for k, v in original_args.items():
+            v_str = str(v)
+            if len(v_str) > 200:
+                v_str = v_str[:200] + "..."
+            lines.append(f"  {k}: {v_str}")
+        lines.append("")
+
+    # 从 XML Schema 构建完整的 JSON 调用示例
+    example = build_tool_json_example(tool_name)
+    if example:
+        lines.append("正确的 JSON 工具调用格式：")
+        lines.append("```json")
+        lines.append("{")
+        lines.append(f'  "toolName": "{example["toolName"]}",')
+        lines.append('  "args": {')
+        args = example["args"]
+        arg_lines: list[str] = []
+        for pname, pinfo in args.items():
+            required_tag = "必选" if pinfo["required"] else "可选"
+            desc = pinfo.get("description", "")
+            # 取描述第一行作为简要说明
+            brief_desc = desc.split("\n")[0].strip() if desc else ""
+            arg_line = f'    "{pname}": "{pinfo["type"]} ({required_tag})'
+            if brief_desc:
+                arg_line += f" - {brief_desc}"
+            arg_line += '"'
+            arg_lines.append(arg_line)
+        lines.append(",\n".join(arg_lines))
+        lines.append('  }')
+        lines.append("}")
+        lines.append("```")
+        lines.append("")
+    else:
+        lines.append("提示：请检查工具参数是否完整，确保所有必填参数均已提供。")
+        lines.append("")
+
+    lines.append("请根据上述格式修正参数后，重新调用该工具。")
+
+    return "\n".join(lines)
+
+
 def _update_tracer_with_result(
     tracer: Any, execution_id: Any, is_error: bool, result: Any, error_payload: Any
 ) -> None:
@@ -224,6 +312,40 @@ def _update_tracer_with_result(
         if tracer and execution_id:
             tracer.update_tool_execution(execution_id, "error", error_msg)
         raise
+
+
+def _smart_truncate_result(result_str: str, tool_name: str) -> str:
+    """智能截断工具输出，保留关键信息。
+
+    策略：
+    - 优先保留尾部的结论/状态/错误信息
+    - 对于结构化数据（JSON/dict），提取关键字段
+    - 对于长文本，保留头部和尾部，截断中间
+    - 保留错误消息和状态信息
+
+    注意：从 memory_compressor 导入常量以避免循环依赖。
+    """
+    # 从 memory_compressor 获取截断配置
+    try:
+        from core.ai_gateway.memory_compressor import MAX_TOOL_OUTPUT_CHARS
+    except ImportError:
+        MAX_TOOL_OUTPUT_CHARS = 6000
+
+    if len(result_str) <= MAX_TOOL_OUTPUT_CHARS:
+        return result_str
+
+    # 智能截断：保留头部（上下文）和尾部（结论/状态）
+    head_size = MAX_TOOL_OUTPUT_CHARS // 2
+    tail_size = MAX_TOOL_OUTPUT_CHARS // 2
+
+    head_part = result_str[:head_size]
+    tail_part = result_str[-tail_size:]
+
+    return (
+        f"{head_part}\n\n"
+        f"... [中间 {len(result_str) - head_size - tail_size:,} 字符已被截断] ...\n\n"
+        f"{tail_part}"
+    )
 
 
 def _format_tool_result(tool_name: str, result: Any) -> tuple[str, list[dict[str, Any]]]:
@@ -245,17 +367,16 @@ def _format_tool_result(tool_name: str, result: Any) -> tuple[str, list[dict[str
         final_result_str = f"Tool {tool_name} executed successfully"
     else:
         final_result_str = str(result_str)
-        if len(final_result_str) > 10000:
-            start_part = final_result_str[:4000]
-            end_part = final_result_str[-4000:]
-            final_result_str = start_part + "\n\n... [middle content truncated] ...\n\n" + end_part
+        # 前置截断：执行完成后立即截断，防止长输出进入对话历史
+        final_result_str = _smart_truncate_result(final_result_str, tool_name)
 
-    observation_xml = (
-        f"<tool_result>\n<tool_name>{tool_name}</tool_name>\n"
-        f"<result>{final_result_str}</result>\n</tool_result>"
+    observation_text = (
+        f"【Tool Result】\n"
+        f"Tool: {tool_name}\n"
+        f"Result:\n{final_result_str}"
     )
 
-    return observation_xml, images
+    return observation_text, images
 
 
 async def _execute_single_tool(
@@ -263,7 +384,13 @@ async def _execute_single_tool(
     agent_state: Any | None,
     tracer: Any | None,
     agent_id: str,
-) -> tuple[str, list[dict[str, Any]], bool]:
+) -> tuple[str, list[dict[str, Any]], bool, bool]:
+    """Execute a single tool call.
+
+    Returns:
+        (observation_text, images, should_agent_finish, retry_pending)
+        retry_pending=True 表示本次工具调用因参数问题失败，需要通知 LLM 重试。
+    """
     tool_name = tool_inv.get("toolName", "unknown")
     args = tool_inv.get("args", {})
     execution_id = None
@@ -271,7 +398,9 @@ async def _execute_single_tool(
 
     if tracer:
         execution_id = tracer.log_tool_execution_start(agent_id, tool_name, args)
-    logger.info("事件=tool_execute 说明=执行工具调用 字段=tool=%s", tool_name)
+    logger.info("事件=tool_execute 说明=执行工具调用 字段=tool=%s,args=%s", tool_name,
+                 {k: (str(v)[:200] if isinstance(v, str) and len(v) > 200 else v)
+                  for k, v in args.items()})
 
     try:
         result = await execute_tool_invocation(tool_inv, agent_state)
@@ -303,10 +432,40 @@ async def _execute_single_tool(
             tool_name,
             error_msg[:500],
         )
+        # 检测是否为参数校验失败，如果是，构造重试消息而不触发异常
+        if _detect_param_error(error_msg):
+            retry_message = build_tool_retry_message(
+                tool_name=tool_name,
+                original_args=args,
+                error_message=error_msg,
+                agent_state=agent_state,
+            )
+            logger.info(
+                "事件=tool_retry_pending 说明=检测到参数错误，触发工具重试 字段=tool=%s",
+                tool_name,
+            )
+            return retry_message, [], should_agent_finish, True
         raise
 
-    observation_xml, images = _format_tool_result(tool_name, result)
-    return observation_xml, images, should_agent_finish
+    observation_text, images = _format_tool_result(tool_name, result)
+
+    # 检查结果中是否包含参数相关的错误（例如 finish_scan 的非空校验）
+    if is_error and isinstance(error_payload, dict):
+        err_msg = str(error_payload.get("error", "") or error_payload.get("message", ""))
+        if _detect_param_error(err_msg):
+            retry_message = build_tool_retry_message(
+                tool_name=tool_name,
+                original_args=args,
+                error_message=err_msg,
+                agent_state=agent_state,
+            )
+            logger.info(
+                "事件=tool_retry_pending 说明=检测到参数错误（返回结果中），触发工具重试 字段=tool=%s",
+                tool_name,
+            )
+            return retry_message, [], should_agent_finish, True
+
+    return observation_text, images, should_agent_finish, False
 
 
 def _get_tracer_and_agent_id(agent_state: Any | None) -> tuple[Any | None, str]:
@@ -326,22 +485,38 @@ async def process_tool_invocations(
     tool_invocations: list[dict[str, Any]],
     conversation_history: list[dict[str, Any]],
     agent_state: Any | None = None,
-) -> bool:
+) -> tuple[bool, bool]:
+    """处理工具调用。
+
+    Returns:
+        (should_agent_finish, retry_pending)
+        retry_pending=True 表示有工具因参数问题需要重试。
+    """
     observation_parts: list[str] = []
     all_images: list[dict[str, Any]] = []
     should_agent_finish = False
+    retry_pending = False
 
     tracer, agent_id = _get_tracer_and_agent_id(agent_state)
 
     for tool_inv in tool_invocations:
-        observation_xml, images, tool_should_finish = await _execute_single_tool(
+        observation_text, images, tool_should_finish, tool_retry = await _execute_single_tool(
             tool_inv, agent_state, tracer, agent_id
         )
-        observation_parts.append(observation_xml)
+        observation_parts.append(observation_text)
         all_images.extend(images)
+
+        if tool_retry:
+            retry_pending = True
 
         if tool_should_finish:
             should_agent_finish = True
+
+    if retry_pending:
+        # 参数错误时，将重试引导消息写入对话历史，不写 Tool Results
+        for msg_text in observation_parts:
+            conversation_history.append({"role": "user", "content": msg_text})
+        return should_agent_finish, True
 
     if all_images:
         content = [{"type": "text", "text": "Tool Results:\n\n" + "\n\n".join(observation_parts)}]
@@ -351,7 +526,7 @@ async def process_tool_invocations(
         observation_content = "Tool Results:\n\n" + "\n\n".join(observation_parts)
         conversation_history.append({"role": "user", "content": observation_content})
 
-    return should_agent_finish
+    return should_agent_finish, False
 
 
 def extract_screenshot_from_result(result: Any) -> str | None:

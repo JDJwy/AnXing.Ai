@@ -1,153 +1,153 @@
 ---
 name: mass-assignment
-description: Mass assignment testing for unauthorized field binding and privilege escalation via API parameters
+description: 批量赋值测试，用于检测通过 API 参数的未授权字段绑定和权限提升
 ---
 
-# Mass Assignment
+# 批量赋值
 
-Mass assignment binds client-supplied fields directly into models/DTOs without field-level allowlists. It commonly leads to privilege escalation, ownership changes, and unauthorized state transitions in modern APIs and GraphQL.
+批量赋值将客户端提供的字段直接绑定到模型/DTO 中，而没有字段级白名单。这通常导致现代 API 和 GraphQL 中的权限提升、所有权变更和未授权状态转换。
 
-## Attack Surface
+## 攻击面
 
-- REST/JSON, GraphQL inputs, form-encoded and multipart bodies
-- Model binding in controllers/resolvers; ORM create/update helpers
-- Writable nested relations, sparse/patch updates, bulk endpoints
+- REST/JSON、GraphQL 输入、表单编码和 multipart 请求体
+- 控制器/解析器中的模型绑定；ORM create/update 辅助方法
+- 可写入的嵌套关系、稀疏/补丁更新、批量端点
 
-## Reconnaissance
+## 侦察
 
-### Surface Map
+### 表面映射
 
-- Controllers with automatic binding (e.g., request.json → model)
-- GraphQL input types mirroring models; admin/staff tools exposed via API
-- OpenAPI/GraphQL schemas: uncover hidden fields or enums
-- Client bundles and mobile apps: inspect forms and mutation payloads for field names
+- 自动绑定的控制器（例如 request.json → model）
+- 镜像模型的 GraphQL 输入类型；通过 API 暴露的管理/员工工具
+- OpenAPI/GraphQL 模式：发现隐藏字段或枚举
+- 客户端包和移动应用：检查表单和变更载荷中的字段名
 
-### Parameter Strategies
+### 参数策略
 
-- Flat fields: `isAdmin`, `role`, `roles[]`, `permissions[]`, `status`, `plan`, `tier`, `premium`, `verified`, `emailVerified`
-- Ownership/tenancy: `userId`, `ownerId`, `accountId`, `organizationId`, `tenantId`, `workspaceId`
-- Limits/quotas: `usageLimit`, `seatCount`, `maxProjects`, `creditBalance`
-- Feature flags/gates: `features`, `flags`, `betaAccess`, `allowImpersonation`
-- Billing: `price`, `amount`, `currency`, `prorate`, `nextInvoice`, `trialEnd`
+- 平铺字段：`isAdmin`、`role`、`roles[]`、`permissions[]`、`status`、`plan`、`tier`、`premium`、`verified`、`emailVerified`
+- 所有权/租户：`userId`、`ownerId`、`accountId`、`organizationId`、`tenantId`、`workspaceId`
+- 限制/配额：`usageLimit`、`seatCount`、`maxProjects`、`creditBalance`
+- 特性标志/开关：`features`、`flags`、`betaAccess`、`allowImpersonation`
+- 计费：`price`、`amount`、`currency`、`prorate`、`nextInvoice`、`trialEnd`
 
-### Shape Variants
+### 形态变体
 
-- Alternate shapes: arrays vs scalars; nested JSON; objects under unexpected keys
-- Dot/bracket paths: `profile.role`, `profile[role]`, `settings[roles][]`
-- Duplicate keys and precedence: `{"role":"user","role":"admin"}`
-- Sparse/patch formats: JSON Patch/JSON Merge Patch; try adding forbidden paths
+- 替代形态：数组 vs 标量；嵌套 JSON；意外键下的对象
+- 点/括号路径：`profile.role`、`profile[role]`、`settings[roles][]`
+- 重复键和优先级：`{"role":"user","role":"admin"}`
+- 稀疏/补丁格式：JSON Patch/JSON Merge Patch；尝试添加禁止路径
 
-### Encodings and Channels
+### 编码和通道
 
-- Content-types: `application/json`, `application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`
-- GraphQL: add suspicious fields to input objects; overfetch response to detect changes
-- Batch/bulk: arrays of objects; verify per-item allowlists not skipped
+- 内容类型：`application/json`、`application/x-www-form-urlencoded`、`multipart/form-data`、`text/plain`
+- GraphQL：向输入对象添加可疑字段；过度获取响应以检测变更
+- 批量/bulk：对象数组；验证逐项白名单未被跳过
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Privilege Escalation
+### 权限提升
 
-- Set role/isAdmin/permissions during signup/profile update
-- Toggle admin/staff flags where exposed
+- 在注册/资料更新时设置 role/isAdmin/permissions
+- 在暴露的地方切换管理员/员工标志
 
-### Ownership Takeover
+### 所有权接管
 
-- Change ownerId/accountId/tenantId to seize resources
-- Move objects across users/tenants
+- 更改 ownerId/accountId/tenantId 以夺取资源
+- 跨用户/租户移动对象
 
-### Feature Gate Bypass
+### 功能开关绕过
 
-- Enable premium/beta/feature flags via flags/features fields
-- Raise limits/seatCount/quotas
+- 通过 flags/features 字段启用高级/beta/特性标志
+- 提高 limits/seatCount/quotas
 
-### Billing and Entitlements
+### 计费和权益
 
-- Modify plan/price/prorate/trialEnd or creditBalance
-- Bypass server recomputation
+- 修改 plan/price/prorate/trialEnd 或 creditBalance
+- 绕过服务端重新计算
 
-### Nested and Relation Writes
+### 嵌套和关系写入
 
-- Writable nested serializers or ORM relations allow creating or linking related objects beyond caller's scope
+- 可写入的嵌套序列化器或 ORM 关系允许创建或链接超出调用者范围的相关对象
 
-## Advanced Techniques
+## 高级技术
 
-### GraphQL Specific
+### GraphQL 特定
 
-- Field-level authz missing on input types: attempt forbidden fields in mutation inputs
-- Combine with aliasing/batching to compare effects
-- Use fragments to overfetch changed fields immediately after mutation
+- 输入类型缺少字段级授权：在变更输入中尝试禁止字段
+- 结合别名/批处理比较效果
+- 使用片段在变更后立即过度获取已更改字段
 
-### ORM Framework Edges
+### ORM 框架边界
 
-- **Rails**: strong parameters misconfig or deep nesting via `accepts_nested_attributes_for`
-- **Laravel**: $fillable/$guarded misuses; `guarded=[]` opens all; casts mutating hidden fields
-- **Django REST Framework**: writable nested serializer, read_only/extra_kwargs gaps, partial updates
-- **Mongoose/Prisma**: schema paths not filtered; `select:false` doesn't prevent writes; upsert defaults
+- **Rails**：strong parameters 错误配置或通过 `accepts_nested_attributes_for` 进行深度嵌套
+- **Laravel**：$fillable/$guarded 误用；`guarded=[]` 打开所有字段；casts 修改隐藏字段
+- **Django REST Framework**：可写入嵌套序列化器、read_only/extra_kwargs 缺口、部分更新
+- **Mongoose/Prisma**：模式路径未过滤；`select:false` 不阻止写入；upsert 默认值
 
-### Parser and Validator Gaps
+### 解析器和验证器缺口
 
-- Validators run post-bind and do not cover extra fields
-- Unknown fields silently dropped in response but persisted underneath
-- Inconsistent allowlists between mobile/web/gateway; alt encodings bypass validation pipeline
+- 验证器在绑定后运行且不覆盖额外字段
+- 未知字段在响应中静默删除但在底层持久化
+- 移动/Web/网关之间的白名单不一致；替代编码绕过验证管道
 
-## Bypass Techniques
+## 绕过技巧
 
-### Content-Type Switching
+### 内容类型切换
 
-- Switch JSON ↔ form-encoded ↔ multipart ↔ text/plain; some code paths only validate one
+- 切换 JSON ↔ 表单编码 ↔ multipart ↔ text/plain；某些代码路径仅验证一种
 
-### Key Path Variants
+### 键路径变体
 
-- Dot/bracket/object re-shaping to reach nested fields through different binders
+- 点/括号/对象重塑以通过不同的绑定器访问嵌套字段
 
-### Batch Paths
+### 批量路径
 
-- Per-item checks skipped in bulk operations
-- Insert a single malicious object within a large batch
+- 批量操作中跳过逐项检查
+- 在大批量中插入单个恶意对象
 
-### Race and Reorder
+### 竞态和重排序
 
-- Race two updates: first sets forbidden field, second normalizes
-- Final state may retain forbidden change
+- 竞态两个更新：第一个设置禁止字段，第二个标准化
+- 最终状态可能保留禁止的变更
 
-## Testing Methodology
+## 测试方法
 
-1. **Identify endpoints** - Create/update endpoints and GraphQL mutations
-2. **Capture responses** - Observe returned fields to build candidate list
-3. **Build sensitive-field dictionary** - Per resource: role, isAdmin, ownerId, status, plan, limits, flags
-4. **Inject candidates** - Alongside legitimate updates across transports and encodings
-5. **Compare state** - Before/after diffs across roles
-6. **Test variations** - Nested objects, arrays, alternative shapes, duplicate keys, batch operations
+1. **识别端点** - 创建/更新端点和 GraphQL 变更
+2. **捕获响应** - 观察返回字段以构建候选列表
+3. **构建敏感字段字典** - 每个资源：role、isAdmin、ownerId、status、plan、limits、flags
+4. **注入候选字段** - 跨传输和编码随合法更新一起注入
+5. **比较状态** - 跨角色的前后差异
+6. **测试变体** - 嵌套对象、数组、替代形态、重复键、批量操作
 
-## Validation
+## 验证
 
-1. Show a minimal request where adding a sensitive field changes persisted state for a non-privileged caller
-2. Provide before/after evidence (response body, subsequent GET, or GraphQL query) proving the forbidden attribute value
-3. Demonstrate consistency across at least two encodings or channels
-4. For nested/bulk, show that protected fields are written within child objects or array elements
-5. Quantify impact (e.g., role flip, cross-tenant move, quota increase) and reproducibility
+1. 展示一个最小请求，其中添加敏感字段会改变非特权调用者的持久化状态
+2. 提供前后证据（响应体、后续 GET 或 GraphQL 查询）证明禁止的属性值
+3. 在至少两种编码或通道上演示一致性
+4. 对于嵌套/批量，展示受保护字段在子对象或数组元素中被写入
+5. 量化影响（例如角色翻转、跨租户移动、配额增加）和可复现性
 
-## False Positives
+## 误报
 
-- Server recomputes derived fields (plan/price/role) ignoring client input
-- Fields marked read-only and enforced consistently across encodings
-- Only UI-side changes with no persisted effect
+- 服务端重新计算派生字段（plan/price/role）忽略客户端输入
+- 字段标记为只读并在所有编码中一致执行
+- 仅有 UI 侧变更而无持久化效果
 
-## Impact
+## 影响
 
-- Privilege escalation and admin feature access
-- Cross-tenant or cross-account resource takeover
-- Financial/billing manipulation and quota abuse
-- Policy/approval bypass by toggling verification or status flags
+- 权限提升和管理功能访问
+- 跨租户或跨账户资源接管
+- 金融/计费操纵和配额滥用
+- 通过切换验证或状态标志绕过策略/审批
 
-## Pro Tips
+## 专业建议
 
-1. Build a sensitive-field dictionary per resource and fuzz systematically
-2. Always try alternate shapes and encodings; many validators are shape/CT-specific
-3. For GraphQL, diff the resource immediately after mutation; effects are often visible even if the mutation returns filtered fields
-4. Inspect SDKs/mobile apps for hidden field names and nested write examples
-5. Prefer minimal PoCs that prove durable state changes; avoid UI-only effects
+1. 为每个资源构建敏感字段字典并系统性地进行模糊测试
+2. 始终尝试替代形态和编码；许多验证器是形态/内容类型特定的
+3. 对于 GraphQL，在变更后立即对资源进行差异比较；即使变更返回过滤字段，效果通常也可见
+4. 检查 SDK/移动应用中的隐藏字段名和嵌套写入示例
+5. 优先使用能证明持久化状态变更的最小 PoC；避免仅影响 UI 的效果
 
-## Summary
+## 总结
 
-Mass assignment is eliminated by explicit mapping and per-field authorization. Treat every client-supplied attribute—especially nested or batch inputs—as untrusted until validated against an allowlist and caller scope.
+通过显式映射和逐字段授权消除批量赋值。将每个客户端提供的属性——尤其是嵌套或批量输入——视为不可信，直到对照白名单和调用者范围进行验证。

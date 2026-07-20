@@ -381,7 +381,7 @@ def run_llm_preflight_check(
     completion_kwargs: dict[str, Any] = {
         "model": model_name,
         "messages": [
-            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "system", "content": "你是一个有帮助的助手。"},
             {"role": "user", "content": "Reply with just 'OK'."},
         ],
         "timeout": timeout_sec,

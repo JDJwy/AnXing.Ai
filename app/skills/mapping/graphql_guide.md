@@ -1,36 +1,36 @@
 ---
 name: graphql
-description: GraphQL security testing covering introspection, resolver injection, batching attacks, and authorization bypass
+description: GraphQL 安全测试，涵盖内省、解析器注入、批处理攻击和授权绕过
 ---
 
 # GraphQL
 
-Security testing for GraphQL APIs. Focus on resolver-level authorization, field/edge access control, batching abuse, and federation trust boundaries.
+GraphQL API 的安全测试。聚焦于解析器级别的授权、字段/边界的访问控制、批处理滥用和联邦信任边界。
 
-## Attack Surface
+## 攻击面
 
-**Operations**
-- Queries, mutations, subscriptions
-- Persisted queries / Automatic Persisted Queries (APQ)
+**操作类型**
+- 查询、变更、订阅
+- 持久化查询 / 自动持久化查询 (APQ)
 
-**Transports**
-- HTTP POST/GET with `application/json` or `application/graphql`
-- WebSocket: graphql-ws, graphql-transport-ws protocols
-- Multipart for file uploads
+**传输层**
+- HTTP POST/GET，使用 `application/json` 或 `application/graphql`
+- WebSocket：graphql-ws、graphql-transport-ws 协议
+- 用于文件上传的 Multipart
 
-**Schema Features**
-- Introspection (`__schema`, `__type`)
-- Directives: `@defer`, `@stream`, custom auth directives (@auth, @private)
-- Custom scalars: Upload, JSON, DateTime
-- Relay: global node IDs, connections/cursors, interfaces/unions
+**Schema 特性**
+- 内省 (`__schema`、`__type`)
+- 指令：`@defer`、`@stream`、自定义认证指令 (@auth、@private)
+- 自定义标量：Upload、JSON、DateTime
+- Relay：全局 node ID、连接/游标、接口/联合类型
 
-**Architecture**
-- Federation (Apollo, GraphQL Mesh): `_service`, `_entities`
-- Gateway vs subgraph authorization boundaries
+**架构**
+- 联邦 (Apollo、GraphQL Mesh)：`_service`、`_entities`
+- 网关 vs 子图授权边界
 
-## Reconnaissance
+## 侦察
 
-**Endpoint Discovery**
+**端点发现**
 ```
 POST /graphql         {"query":"{__typename}"}
 POST /api/graphql     {"query":"{__typename}"}
@@ -39,33 +39,33 @@ POST /gql             {"query":"{__typename}"}
 GET  /graphql?query={__typename}
 ```
 
-Check for GraphiQL/Playground exposure with credentials enabled (cross-origin with cookies can leak data via postMessage bridges).
+检查启用了凭据的 GraphiQL/Playground 暴露情况（跨域带 cookie 可通过 postMessage 桥泄露数据）。
 
-**Schema Acquisition**
+**Schema 获取**
 
-If introspection enabled:
+如果内省已启用：
 ```graphql
 {__schema{types{name fields{name args{name}}}}}
 ```
 
-If disabled, infer schema via:
-- `__typename` probes on candidate fields
-- Field suggestion errors (submit near-miss names to harvest suggestions)
-- "Expected one of" errors revealing enum values
-- Type coercion errors exposing field structure
-- Error taxonomy: different codes for "unknown field" vs "unauthorized field" reveal existence
+如果已禁用，通过以下方式推断 schema：
+- 在候选字段上探测 `__typename`
+- 字段建议错误（提交近似名称以获取建议）
+- "Expected one of" 错误揭示枚举值
+- 类型强制错误暴露字段结构
+- 错误分类："未知字段" vs "未授权字段"的不同错误码揭示字段存在
 
-**Schema Mapping**
+**Schema 映射**
 
-Map: root operations, object types, interfaces/unions, directives, custom scalars. Identify sensitive fields: email, tokens, roles, billing, API keys, admin flags, file URLs. Note cascade paths where child resolvers may skip auth under parent assumptions.
+映射：根操作、对象类型、接口/联合类型、指令、自定义标量。识别敏感字段：email、令牌、角色、账单、API 密钥、管理员标志、文件 URL。注意级联路径，子解析器可能因父假设而跳过授权。
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Authorization Bypass
+### 授权绕过
 
-**Field-Level IDOR**
+**字段级 IDOR**
 
-Test with aliases comparing owned vs foreign objects in single request:
+使用别名在单个请求中比较属主对象和外来对象：
 ```graphql
 query {
   own: order(id:"OWNED_ID") { id total owner { email } }
@@ -73,35 +73,35 @@ query {
 }
 ```
 
-**Edge/Child Resolver Gaps**
+**边/子解析器缺口**
 
-Parent resolver checks auth, child resolver assumes it's already validated:
+父解析器检查授权，子解析器假设已通过验证：
 ```graphql
 query {
   user(id:"FOREIGN") {
     id
-    privateData { secrets }  # Child may skip auth check
+    privateData { secrets }  # 子解析器可能跳过授权检查
   }
 }
 ```
 
-**Relay Node Resolution**
+**Relay Node 解析**
 
-Decode base64 global IDs, swap type/id pairs:
+解码 base64 全局 ID，交换类型/ID 对：
 ```graphql
 query {
   node(id:"VXNlcjoxMjM=") { ... on User { email } }
 }
 ```
-Ensure per-type authorization is enforced inside resolvers. Verify connection filters (owner/tenant) apply before pagination; cursor tampering should not cross ownership boundaries.
+确保在解析器内部对每种类型强制执行授权。验证连接过滤器（属主/租户）在分页前已应用；游标篡改不应跨越所有权边界。
 
-**Mutation Bypass**
-- Probe mutations for partial updates bypassing validation (JSON Merge Patch semantics)
-- Test mutations that accept extra fields passed to downstream logic
+**变更绕过**
+- 探测变更中的部分更新绕过验证（JSON Merge Patch 语义）
+- 测试接受传递给下游逻辑的额外字段的变更
 
-### Batching & Alias Abuse
+### 批处理和别名滥用
 
-**Enumeration via Aliases**
+**通过别名进行枚举**
 ```graphql
 query {
   u1:user(id:"1"){email}
@@ -109,39 +109,39 @@ query {
   u3:user(id:"3"){email}
 }
 ```
-Bypasses per-request rate limits; exposes per-field vs per-request auth inconsistencies.
+绕过单请求速率限制；暴露每字段 vs 每请求的授权不一致。
 
-**Array Batching**
+**数组批处理**
 
-If supported (non-standard), submit multiple operations to achieve partial failures and bypass limits.
+如果支持（非标准），提交多个操作以实现部分失败并绕过限制。
 
-### Input Manipulation
+### 输入操纵
 
-**Type Confusion**
+**类型混淆**
 ```
 {id: 123}      vs {id: "123"}
 {id: [123]}    vs {id: null}
 {id: 0}        vs {id: -1}
 ```
 
-**Duplicate Keys**
+**重复键**
 ```json
 {"id": 1, "id": 2}
 ```
-Parser precedence varies; may bypass validation. Also test default argument values.
+解析器优先级各异；可能绕过验证。同时测试默认参数值。
 
-**Extra Fields**
+**额外字段**
 
-Send unexpected keys in input objects; backends may pass them to resolvers or downstream logic.
+在输入对象中发送意外的键；后端可能将它们传递给解析器或下游逻辑。
 
-### Cursor Manipulation
+### 游标操纵
 
-Decode cursors (usually base64) to:
-- Manipulate offsets/IDs
-- Skip filters
-- Cross ownership boundaries
+解码游标（通常为 base64）以：
+- 操纵偏移量/ID
+- 跳过过滤器
+- 跨越所有权边界
 
-### Directive Abuse
+### 指令滥用
 
 **@defer/@stream**
 ```graphql
@@ -150,33 +150,33 @@ query {
   ... @defer { adminPanel { secrets } }
 }
 ```
-May return gated data in incremental delivery. Confirm server supports incremental delivery.
+可能在增量交付中返回受限数据。确认服务端支持增量交付。
 
-**Custom Directives**
+**自定义指令**
 
-@auth, @private and similar directives often annotate intent but do not enforce—verify actual checks in each resolver path.
+@auth、@private 及类似指令通常标注意图但不强制执行——验证每个解析器路径中的实际检查。
 
-### Complexity Attacks
+### 复杂度攻击
 
-**Fragment Bombs**
+**片段炸弹**
 ```graphql
 fragment x on User { friends { ...x } }
 query { me { ...x } }
 ```
-Test depth/complexity limits, query cost analyzers, timeouts.
+测试深度/复杂度限制、查询成本分析器、超时。
 
-**Wide Selection Sets**
+**宽选择集**
 
-Abuse selection sets and fragments to force overfetching of sensitive subfields.
+滥用选择集和片段以强制过度获取敏感子字段。
 
-### Federation Exploitation
+### 联邦利用
 
-**SDL Exposure**
+**SDL 暴露**
 ```graphql
 query { _service { sdl } }
 ```
 
-**Entity Materialization**
+**实体实例化**
 ```graphql
 query {
   _entities(representations:[
@@ -184,93 +184,93 @@ query {
   ]) { ... on User { email roles } }
 }
 ```
-Gateway may enforce auth; subgraph resolvers may not. Look for cross-subgraph IDOR via inconsistent ownership checks.
+网关可能强制执行授权；子图解析器可能不会。通过不一致的所有权检查查找跨子图 IDOR。
 
-### Subscription Security
+### 订阅安全
 
-- Authorization at handshake only, not per-message
-- Subscribe to other users' channels via filter args
-- Cross-tenant event leakage
-- Abuse filter args in subscription resolvers to reference foreign IDs
+- 仅在握手时进行授权，而非每条消息
+- 通过过滤器参数订阅其他用户的频道
+- 跨租户事件泄露
+- 滥用订阅解析器中的过滤器参数引用外来 ID
 
-### Persisted Query Abuse
+### 持久化查询滥用
 
-- APQ hashes leaked from client bundles
-- Replay privileged operations with attacker variables
-- Hash bruteforce for common operations
-- Validate hash→operation mapping enforces principal and operation allowlists
+- 从客户端 bundle 泄露的 APQ 哈希
+- 使用攻击者变量重放特权操作
+- 对常见操作进行哈希暴力破解
+- 验证哈希→操作映射是否强制原则和操作白名单
 
-### CORS & CSRF
+### CORS 和 CSRF
 
-- Cookie-auth with GET queries enables CSRF on mutations via query parameters
-- GraphiQL/Playground cross-origin with credentials leaks data
-- Missing SameSite and origin validation
+- 使用 Cookie 认证的 GET 查询通过查询参数在变更上启用 CSRF
+- 带凭据的 GraphiQL/Playground 跨域泄露数据
+- 缺少 SameSite 和 origin 验证
 
-### File Uploads
+### 文件上传
 
-GraphQL multipart spec:
-- Multiple Upload scalars
-- Filename/path traversal tricks
-- Unexpected content-types, oversize chunks
-- Server-side ownership/scoping for returned URLs
+GraphQL multipart 规范：
+- 多个 Upload 标量
+- 文件名/路径遍历技巧
+- 意外的 content-type、超大 chunk
+- 返回 URL 的服务端所有权/范围控制
 
-## WAF Evasion
+## WAF 绕过
 
-**Query Reshaping**
-- Comments and block strings (`"""..."""`)
-- Unicode escapes
-- Alias/fragment indirection
-- JSON variables vs inline args
+**查询重塑**
+- 注释和块字符串 (`"""..."""`)
+- Unicode 转义
+- 别名/片段间接引用
+- JSON 变量 vs 内联参数
 - GET vs POST vs `application/graphql`
 
-**Fragment Splitting**
+**片段拆分**
 
-Split fields across fragments and inline spreads to avoid naive signatures:
+将字段分散到不同片段和内联展开中以避免简单签名检测：
 ```graphql
 fragment a on User { email }
 fragment b on User { password }
 query { me { ...a ...b } }
 ```
 
-## Bypass Techniques
+## 绕过技术
 
-**Transport Switching**
+**传输层切换**
 ```
 Content-Type: application/json
 Content-Type: application/graphql
 Content-Type: multipart/form-data
-GET with query params
+GET 带查询参数
 ```
 
-**Timing & Rate Limits**
-- HTTP/2 multiplexing and connection reuse to widen timing windows
-- Batching to bypass rate limits
+**时序和速率限制**
+- HTTP/2 多路复用和连接复用以扩大时序窗口
+- 批处理以绕过速率限制
 
-**Naming Tricks**
-- Case/underscore variations
-- Unicode homoglyphs (server-dependent)
-- Aliases masking sensitive field names
+**命名技巧**
+- 大小写/下划线变体
+- Unicode 同形异义字（依赖于服务端）
+- 别名掩盖敏感字段名称
 
-**Cache Confusion**
-- CDN caching without Vary on Authorization
-- Variable manipulation affecting cache keys
-- Redirects and 304/206 behaviors leaking partial responses
+**缓存混淆**
+- CDN 缓存未设置 Vary on Authorization
+- 影响缓存键的变量操纵
+- 泄露部分响应的重定向和 304/206 行为
 
-## Testing Methodology
+## 测试方法论
 
-1. **Fingerprint** - Identify endpoints, transports, stack (Apollo, Hasura, etc.), GraphiQL exposure
-2. **Schema mapping** - Introspection or inference to build complete type graph
-3. **Principal matrix** - Collect tokens for unauth, user, premium, admin roles with at least one valid object ID per subject
-4. **Field sweep** - Test each resolver with owned vs foreign IDs via aliases in same request
-5. **Transport parity** - Verify same auth on HTTP, WebSocket, persisted queries
-6. **Federation probe** - Test `_service` and `_entities` for subgraph auth gaps
-7. **Edge cases** - Cursors, @defer/@stream, subscriptions, file uploads
+1. **指纹识别** - 识别端点、传输层、技术栈（Apollo、Hasura 等）、GraphiQL 暴露
+2. **Schema 映射** - 通过内省或推断构建完整类型图
+3. **主体矩阵** - 为未认证、用户、高级用户、管理员角色收集令牌，每个主体至少有一个有效的对象 ID
+4. **字段扫描** - 在同一个请求中通过别名测试每个解析器，使用属主 ID 和外来 ID
+5. **传输层一致性** - 验证 HTTP、WebSocket、持久化查询上的相同授权
+6. **联邦探测** - 测试 `_service` 和 `_entities` 的子图授权缺口
+7. **边界情况** - 游标、@defer/@stream、订阅、文件上传
 
-## Validation Requirements
+## 验证要求
 
-- Paired requests (owner vs non-owner) showing unauthorized access
-- Resolver-level bypass: parent checks present, child field exposes data
-- Transport parity proof: HTTP and WebSocket for same operation
-- Federation bypass: `_entities` accessing data without subgraph auth
-- Minimal payloads with exact selection sets and variable shapes
-- Document exact resolver paths that missed enforcement
+- 成对请求（属主 vs 非属主）展示未授权访问
+- 解析器级别绕过：父检查存在，子字段暴露数据
+- 传输层一致性证明：同一操作的 HTTP 和 WebSocket
+- 联邦绕过：`_entities` 在没有子图授权的情况下访问数据
+- 使用精确选择集和变量形状的最小载荷
+- 记录确切遗漏强制执行的解析器路径

@@ -1,172 +1,193 @@
 # AGENTS.md
 
-This file governs all coding agents working in this engine repository.
+本文件用于管理所有在此引擎仓库中工作的编码代理。
 
-The goal is to keep engine changes focused, maintainable, and minimally invasive as this repository moves into long-term maintenance and optimization, while preserving stable boundaries with control-plane and frontend consumers.
+目标是让引擎改动聚焦、可维护且侵入性最小，随着此仓库进入长期维护和优化阶段，
+同时保持与控制平面和前端消费者的稳定边界。
 
-## 1. Repository Positioning
+## 1. 仓库定位
 
-This repository owns the LLM-driven source-code and target-analysis engine behavior.
+本仓库负责 LLM 驱动的源代码和目标分析引擎行为。
 
-The control-plane integration is treated as an established boundary. Ongoing work should optimize and maintain the engine without re-spreading bridge-specific concerns across the repository.
+控制平面集成被视为已确立的边界。后续工作应优化和维护引擎，
+而不将桥接相关的关注点重新散布到整个仓库中。
 
-It is responsible for:
+本仓库负责：
 
-- agent orchestration behavior
-- prompt, skill, and workflow composition
-- capability registration and tool invocation flow
-- engine-side scan state, journaling, and report generation
-- sandbox, runtime, and interactive CLI-driven execution integration
+- 代理编排行为
+- 提示词、技能和工作流组合
+- 能力注册和工具调用流程
+- 引擎侧扫描状态、日志记录和报告生成
+- 沙箱、运行时和交互式 CLI 驱动的执行集成
 
-It is not responsible for:
+本仓库不负责：
 
-- control-plane authority over business state
-- frontend presentation decisions
-- maintaining a second API contract document
-- duplicating logic that should live in another engine repository
+- 控制平面对业务状态的权威管理
+- 前端展示决策
+- 维护第二份 API 合约文档
+- 复制本应存在于其他引擎仓库中的逻辑
 
-## 2. Maintenance- and Boundary-Driven Change Policy
+## 2. 维护与边界驱动的变更策略
 
-When a task is motivated by maintenance, optimization, reliability work, or control-plane/frontend compatibility:
+当任务由维护、优化、可靠性工作或控制平面/前端兼容性驱动时：
 
-1. Keep engine-facing changes minimally invasive.
-2. Prefer the smallest change that improves maintainability, debuggability, performance, or reliability without widening the integration surface unnecessarily.
-3. For control-plane-related maintenance, keep the primary write scope inside `app/specter_sourcecode_engine/` so the bridge code remains cohesive and separately maintainable from engine core logic.
-4. Prefer changes inside `app/` for orchestration, prompts, skills, and workflow behavior when the work is engine-facing rather than control-plane-bridge-specific.
-5. Prefer changes inside `core/ops_signal/` when the requirement is about emitted run state, scan progress, or machine-readable execution data.
-6. Avoid broad changes across `core/capability_hub/` unless the capability surface or tool contract truly needs to change.
-7. Avoid changing generic sandbox or runtime behavior just to satisfy a presentation preference if a narrower payload-, workflow-, or boundary-level change can solve it.
-8. Prefer stabilizing and extending structured outputs over generating presentation-specific prose.
-9. Do not scatter control-plane-specific adapters, worker glue, task translation, or contract-shaping logic across unrelated `app/` or `core/` packages when `app/specter_sourcecode_engine/` can own it cleanly.
+1. 保持引擎侧改动侵入性最小。
+2. 优先选择能以最小改动提升可维护性、可调试性、性能或可靠性的方案，
+   而不无谓扩大集成面。
+3. 对于控制平面相关的维护，将主要写入范围保持在 `app/specter_sourcecode_engine/` 内，
+   使桥接代码保持内聚且可与引擎核心逻辑分别维护。
+4. 当工作是引擎侧而非控制平面桥接特定时，
+   优先在 `app/` 内进行编排、提示词、技能和工作流行为的改动。
+5. 当需求涉及发出的运行状态、扫描进度或机器可读的执行数据时，
+   优先在 `core/ops_signal/` 内进行改动。
+6. 除非能力面或工具合约确实需要变更，
+   否则避免对 `core/capability_hub/` 进行广泛改动。
+7. 如果更窄的载荷、工作流或边界层面的变更可以解决问题，
+   则避免仅仅为了满足展示偏好而更改通用沙箱或运行时行为。
+8. 优先稳定和扩展结构化输出，而不是生成面向展示的散文。
+9. 当 `app/specter_sourcecode_engine/` 可以干净地承载时，
+   不要将控制平面特定的适配器、工作者胶水、任务转换或合约塑形逻辑散布到不相关的 `app/` 或 `core/` 包中。
 
-In practice, the preferred write scope is:
+实际操作中，推荐的写入范围是：
 
-- `app/specter_sourcecode_engine/` for control-plane bridge, worker, translation, publishing, upload, and related compatibility logic
-- `app/` for engine application orchestration and maintenance work that is not specific to the control-plane bridge
-- `core/ops_signal/` for stable execution-state and machine-readable signal maintenance
-- `core/ai_gateway/` when LLM context shaping or prompt assembly is the real requirement
+- `app/specter_sourcecode_engine/`：用于控制平面桥接、工作者、翻译、发布、上传及相关兼容性逻辑
+- `app/`：用于非控制平面桥接特定的引擎应用编排和维护工作
+- `core/ops_signal/`：用于稳定的执行状态和机器可读信号维护
+- `core/ai_gateway/`：当 LLM 上下文塑造或提示词组装是实际需求时
 
-Escalate into `core/capability_hub/`, `cli/`, or `docker/` only when there is a concrete technical reason.
+仅在有具体技术原因时才升级到 `core/capability_hub/`、`cli/` 或 `docker/`。
 
-For `cli/`, the allowed reason is narrow:
+对于 `cli/`，允许的理由很窄：
 
-- extracting or adapting a shared programmatic engine execution entrypoint from the current startup flow
-- preserving CLI/TUI as an interactive caller of that shared entrypoint
+- 从当前启动流程中提取或适配共享的程序化引擎执行入口
+- 保留 CLI/TUI 作为该共享入口的交互式调用方
 
-Do not treat `cli/` as the runtime host for control-plane worker behavior.
+不要将 `cli/` 视为控制平面工作者行为的运行时宿主。
 
-## 3. API Contract Rule
+## 3. API 合约规则
 
-The only API contract that may be referenced and maintained for frontend/control-plane compatibility is:
+唯一可以被引用并维护用于前端/控制平面兼容性的 API 合约是：
 
 - `../Specter-web/openapi.yaml`
 
-Rules:
+规则：
 
-1. Do not create or maintain an engine-local OpenAPI copy.
-2. If maintenance or optimization work changes engine-emitted payloads or integration behavior, align to `../Specter-web/openapi.yaml`.
-3. Prefer payload structure changes over inventing new presentation-only formats.
+1. 不要创建或维护引擎本地的 OpenAPI 副本。
+2. 如果维护或优化工作改变了引擎发出的载荷或集成行为，
+   请对齐到 `../Specter-web/openapi.yaml`。
+3. 优先选择载荷结构变更，而不是发明新的仅展示用格式。
 
-## 4. Prompt and Capability Design Rules
+## 4. 提示词与能力设计规则
 
-When changing prompts, skills, workflow instructions, or tool schemas:
+当修改提示词、技能、工作流指令或工具 Schema 时：
 
-1. Preserve the current agent/tool model unless a new prompt block, workflow step, or capability is truly necessary.
-2. Prefer adding structured context and explicit fields rather than increasing prompt verbosity.
-3. Keep prompt responsibilities narrow and composable.
-4. Keep tool contracts explicit and machine-readable.
-5. Do not turn prompts, tool outputs, or engine events into HTML, frontend markup, or TUI-only formatting.
-6. Do not move prompt logic into generic runtime layers if a localized change in `app/` is sufficient.
+1. 除非确实需要新的提示块、工作流步骤或能力，否则保持当前的代理/工具模型不变。
+2. 优先增加结构化上下文和显式字段，而不是增加提示词冗余。
+3. 保持提示词职责明确且可组合。
+4. 保持工具合约显式且机器可读。
+5. 不要将提示词、工具输出或引擎事件转换为 HTML、前端标记或仅 TUI 可用的格式。
+6. 如果 `app/` 中的局部变更足够解决问题，不要将提示逻辑移到通用运行时层。
 
-## 5. Code Design Rules
+## 5. 代码设计规则
 
-1. Understand the existing boundary first, then make the smallest necessary change.
-2. Use English identifiers for code symbols.
-3. Keep functions, classes, and workflow steps narrowly scoped.
-4. Prefer explicit serialization, payload shaping, and typed boundaries.
-5. Preserve backward compatibility where practical, especially for emitted payloads, tool schemas, and scan flow.
-6. Avoid broad `core/` or runtime-wide edits when a localized `app/` or `core/ops_signal/` edit is enough.
-7. Keep control-plane-facing integration code concentrated in `app/specter_sourcecode_engine/` unless the extracted logic is genuinely engine-generic and reused outside that bridge boundary.
-8. Prefer targeted refactors that lower maintenance cost or operational risk over broad architectural churn.
+1. 先理解现有边界，然后做最小必要变更。
+2. 代码符号使用英文标识符。
+3. 保持函数、类和工作流步骤范围明确。
+4. 优先使用显式序列化、载荷塑形和类型化边界。
+5. 在可行的情况下保持向后兼容性，尤其是对发出的载荷、工具 Schema 和扫描流程。
+6. 当局部化的 `app/` 或 `core/ops_signal/` 修改足够时，
+   避免对 `core/` 或运行时进行广泛修改。
+7. 将控制平面相关的集成代码集中在 `app/specter_sourcecode_engine/` 中，
+   除非提取的逻辑确实是引擎通用的且在桥接边界之外也有复用。
+8. 优先选择能降低维护成本或运维风险的针对性重构，
+   而不是广泛的架构变动。
 
-## 6. Testing Expectations
+## 6. 测试期望
 
-If behavior changes, update the relevant tests, especially for:
+如果行为发生变化，请更新相关测试，特别是以下方面：
 
-- prompt assembly and workflow behavior
-- capability registration or tool schema behavior
-- scan journal payload structure
-- report serialization and output safety
-- compatibility with existing CLI and engine flow
+- 提示词组装和工作流行为
+- 能力注册或工具 Schema 行为
+- 扫描日志载荷结构
+- 报告序列化和输出安全
+- 与现有 CLI 和引擎流程的兼容性
 
-If payload shape, prompt behavior, or tool contracts change and tests are left behind, the change is incomplete.
+如果载荷形状、提示词行为或工具合约发生变更而测试未更新，则该变更是未完成的。
 
-## 7. Git Workflow
+## 7. Git 工作流
 
-The agent must follow a branch-based, PR-driven workflow.
+代理必须遵循基于分支、PR 驱动的工作流。
 
-1. `main` is the release branch, and `dev` is the integration branch.
-2. All work must be done on short-lived task branches created from `dev`.
-3. Do not use long-lived personal branches.
-4. Task branch names must clearly match the task they carry.
-5. If the current branch name does not match the task or is no longer appropriate, create a new short-lived branch from `dev` before continuing.
-6. After each meaningful code change, create a local commit.
-7. Do not leave code changes uncommitted unless explicitly instructed.
-8. Do not rewrite commit history unless explicitly instructed.
-9. Push only task branches during normal development.
-10. Do not push directly to `dev` or `main` unless explicitly instructed.
-11. All changes into `dev` must go through a PR from a task branch.
-12. Unless the user explicitly instructs otherwise, the agent must stop after opening the PR and wait for Codex review or other requested review flow.
-13. Do not merge PRs independently once the PR has been submitted for review.
-14. Do not merge broken, incomplete, or conflicting code.
-15. Promote code to `main` only through `dev` -> `main`, unless explicitly instructed otherwise for a hotfix.
-16. If a hotfix is merged into `main`, the equivalent change must also be applied back to `dev`.
-17. Do not resolve merge conflicts, rebase conflicts, or similar integration conflicts independently.
-18. If a conflict occurs, report it to the user and wait for direction before proceeding.
-19. Delete local and remote task branches promptly once they are safely no longer needed, so branch state stays clean.
-20. All user-visible git and collaboration text must be written in Chinese, including commit messages, PR titles, PR descriptions, PR comments, review text, and merge messages.
+> **特别说明**：当用户明确要求"不创建新分支、不提交 PR"时，允许直接在当前分支上修改，不受以下规则限制。修改完成后由用户确认后再走正常提交流程。
 
-## 8. Language Policy
+1. `main` 是发布分支，`dev` 是集成分支。
+2. 所有工作必须在从 `dev` 创建的短期任务分支上完成。
+3. 不要使用长期存在的个人分支。
+4. 任务分支名称必须清晰匹配其所承载的任务。
+5. 如果当前分支名称与任务不匹配或不再合适，在继续工作前从 `dev` 创建新的短期分支。
+6. 每次有意义的代码变更后，创建一个本地提交。
+7. 除非明确指示，否则不要使代码变更处于未提交状态。
+8. 除非明确指示，否则不要重写提交历史。
+9. 正常开发期间仅推送任务分支。
+10. 除非明确指示，否则不要直接推送到 `dev` 或 `main`。
+11. 所有合并到 `dev` 的变更必须通过来自任务分支的 PR。
+12. 除非用户明确指示，否则代理必须在提交 PR 后停止，等待 Codex 审查或其他要求的审查流程。
+13. 一旦 PR 已提交审查，不要独立合并 PR。
+14. 不要合并损坏、不完整或存在冲突的代码。
+15. 仅通过 `dev` -> `main` 的方式将代码提升到 `main`，除非明确指示进行热修复。
+16. 如果热修复合并到了 `main`，相应的变更也必须同步应用到 `dev`。
+17. 不要独立解决合并冲突、变基冲突或类似的集成冲突。
+18. 如果发生冲突，向用户报告并等待指示后再继续。
+19. 在确认不再需要后及时删除本地和远程任务分支，以保持分支状态整洁。
+20. 所有用户可见的 Git 和协作文本必须使用中文编写，包括提交信息、PR 标题、PR 描述、PR 评论、审查文本和合并信息。
 
-All instruction text in this file is intentionally written in English.
+## 8. 语言策略（已修订）
 
-Implementation output must follow these rules:
+本文件中的所有指令文本已从英文翻译为简体中文。
 
-1. Code comments must be written in Simplified Chinese.
-2. Runtime logs must be written in Simplified Chinese.
-3. User-facing content should be written in Simplified Chinese unless an external protocol requires another language.
-4. Prompts, templates, schemas, or instruction text intended for LLM interaction must remain in English.
-5. Do not translate existing LLM-oriented prompt assets into Chinese.
+实现输出必须遵循以下规则：
 
-## 9. Default Maintenance Strategy
+1. 代码注释必须使用简体中文编写。
+2. 运行时日志必须使用简体中文编写。
+3. 用户可见的内容应使用简体中文编写，除非外部协议要求使用其他语言。
 
-For ongoing maintenance, optimization, or compatibility work, prefer this order:
+## 9. 默认维护策略
 
-1. identify whether the task is engine-core maintenance/optimization or control-plane compatibility maintenance
-2. if an external contract may be affected, confirm the required shape from `../Specter-web/openapi.yaml`
-3. keep control-plane bridge concerns concentrated in `app/specter_sourcecode_engine/`, and keep engine-generic maintenance in the narrowest appropriate engine module
-4. implement the narrowest change that improves the target behavior without broadening ownership boundaries
-5. avoid broad `core/capability_hub/`, `cli/`, or `docker/` churn unless it is technically necessary
+对于持续的维护、优化或兼容性工作，优先按以下顺序进行：
 
-The correct outcome is a maintainable engine improvement with stable boundaries, not a broad engine refactor.
+1. 确定任务是引擎核心维护/优化还是控制平面兼容性维护
+2. 如果可能影响外部合约，从 `../Specter-web/openapi.yaml` 确认所需形状
+3. 将控制平面桥接关注点集中在 `app/specter_sourcecode_engine/` 中，
+   将引擎通用维护放在最窄的适用引擎模块中
+4. 实施能在不扩大所有权边界的前提下改善目标行为的最窄变更
+5. 除非技术上必要，避免对 `core/capability_hub/`、`cli/` 或 `docker/` 进行广泛变动
 
-## 10. Control-Plane Worker Boundary
+正确的结果是可维护的引擎改进和稳定的边界，而不是广泛的引擎重构。
 
-For RabbitMQ worker or control-plane bridge maintenance, follow this architecture:
+## 10. 控制平面工作者边界
 
-1. Put the long-running MQ worker entrypoint in the engine application layer, not in the CLI/TUI layer.
-2. Keep queue consumption, cancellation listening, event publishing, task translation, artifact upload, and control-plane contract-shaping logic inside the application-layer bridge package.
-3. Prefer the application-layer bridge package under `app/specter_sourcecode_engine/` as the main write scope for this compatibility code, and keep that package cohesive so control-plane maintenance does not leak into unrelated engine-core modules.
-4. Do not implement the MQ worker by wrapping `cli/main.py`, `cli/cli.py`, or any TUI-oriented entrypoint.
-5. CLI/TUI must remain a separate interactive entrypath and must not become the runtime host for control-plane worker behavior.
-6. The control-plane worker should call a real programmatic engine execution entrypoint that represents actual scan startup behavior.
-7. If such a programmatic entrypoint does not exist yet, extract it from the current startup flow and let both CLI/TUI and the MQ worker call that shared engine-level entrypoint.
-8. Prefer sharing the real engine startup core between CLI/TUI and MQ worker, rather than letting MQ worker reuse CLI shell logic.
-9. Only move code out of `app/specter_sourcecode_engine/` when the extracted logic is clearly engine-generic, stable, and beneficial to callers beyond the control-plane bridge.
+对于 RabbitMQ 工作者或控制平面桥接维护，遵循以下架构：
 
-The target architecture is:
+1. 将长时间运行的 MQ 工作者入口放在引擎应用层，而不是 CLI/TUI 层。
+2. 将队列消费、取消监听、事件发布、任务转换、工件上传和控制平面合约塑形逻辑
+   保持在应用层桥接包内。
+3. 优先使用 `app/specter_sourcecode_engine/` 下的应用层桥接包作为
+   此兼容性代码的主要写入范围，并保持该包的内聚性，
+   使控制平面维护不会泄漏到无关的引擎核心模块中。
+4. 不要通过包装 `cli/main.py`、`cli/cli.py` 或任何 TUI 导向入口来实现 MQ 工作者。
+5. CLI/TUI 必须保持为独立的交互式入口路径，不能成为控制平面工作者行为的运行时宿主。
+6. 控制平面工作者应调用一个真正的程序化引擎执行入口，
+   该入口代表实际的扫描启动行为。
+7. 如果尚不存在这样的程序化入口，请从当前启动流程中提取它，
+   让 CLI/TUI 和 MQ 工作者都调用该共享的引擎级入口。
+8. 优先让 CLI/TUI 和 MQ 工作者共享真实的引擎启动核心，
+   而不是让 MQ 工作者复用 CLI 的 Shell 逻辑。
+9. 仅当提取的逻辑明显是引擎通用、稳定且对桥接边界之外的调用者也有益时，
+   才将代码移出 `app/specter_sourcecode_engine/`。
 
-- MQ worker in engine application layer
-- control-plane bridge concerns concentrated in `app/specter_sourcecode_engine/`
-- CLI/TUI as a separate interactive layer
-- shared programmatic engine execution core beneath both
+目标架构是：
+
+- MQ 工作者位于引擎应用层
+- 控制平面桥接关注点集中在 `app/specter_sourcecode_engine/`
+- CLI/TUI 作为独立的交互式层
+- 共享的程序化引擎执行核心位于两者之下

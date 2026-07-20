@@ -1,37 +1,37 @@
 ---
 name: config_rules
-description: Configuration and hardening checks derived from DeepAudit rules
+description: 基于 DeepAudit 规则的配置和加固检查
 ---
 
 
-# Security Configuration Audit Rules
+# 安全配置审计规则
 
-Use this skill to review default settings, exposed debug surfaces, missing hardening controls, and environment-specific misconfigurations.
+使用此技能审查默认设置、暴露的调试面、缺少的加固控制以及环境特定的配置错误。
 
-Usage mode:
-- Use as a focused checklist for a dedicated subagent.
-- Report only issues with concrete code evidence.
+使用模式：
+- 作为专门子代理的聚焦检查清单。
+- 仅报告具有具体代码证据的问题。
 
 ## A05 安全配置错误
-- Category: security
-- Severity: high
-- Description: 检测默认配置、不必要的功能、错误的权限设置
+- 类别：安全
+- 严重程度：高
+- 描述：检测默认配置、不必要的功能、错误的权限设置
 
-### Detection Checklist
+### 检测清单
 - 检查是否存在安全配置错误：默认凭证
 - 不必要的功能启用
 - 详细错误信息泄露
 - 缺少安全头
 
-### Fix Guidance
+### 修复指导
 - 最小化安装
 - 禁用不必要功能
 - 定期审查配置
 - 自动化配置检查
 
-### Reference
+### 参考
 - https://owasp.org/Top10/A05_2021-Security_Misconfiguration/
 
-## Reporting Notes
-- Prioritize high/critical first.
-- Avoid duplicate findings across related rules.
+## 报告说明
+- 优先处理高/严重级别。
+- 避免在相关规则间重复发现。

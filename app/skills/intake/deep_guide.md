@@ -1,157 +1,157 @@
 ---
 name: deep
-description: Exhaustive security assessment with maximum coverage, depth, and vulnerability chaining
+description: 穷举式安全评估，最大化覆盖、深度和漏洞链接
 ---
 
-# Deep Testing Mode
+# 深度测试模式
 
-Exhaustive security assessment. Maximum coverage, maximum depth. Finding what others miss is the goal.
+穷举式安全评估。最大化覆盖，最大化深度。目标是发现别人遗漏的漏洞。
 
-## Approach
+## 方法
 
-Thorough understanding before exploitation. Test every parameter, every endpoint, every edge case. Chain findings for maximum impact.
+在利用之前先彻底理解。测试每个参数、每个端点、每个边界情况。链接发现以实现最大影响。
 
-## Phase 1: Exhaustive Reconnaissance
+## 阶段 1：穷举式侦察
 
-**Whitebox (source available)**
-- Map every file, module, and code path in the repository
-- Trace all entry points from HTTP handlers to database queries
-- Document all authentication mechanisms and implementations
-- Map authorization checks and access control model
-- Identify all external service integrations and API calls
-- Analyze configuration for secrets and misconfigurations
-- Review database schemas and data relationships
-- Map background jobs, cron tasks, async processing
-- Identify all serialization/deserialization points
-- Review file handling: upload, download, processing
-- Understand the deployment model and infrastructure assumptions
-- Check all dependency versions against CVE databases
+**白盒（有源代码）**
+- 映射仓库中的每个文件、模块和代码路径
+- 追踪从 HTTP 处理器到数据库查询的所有入口点
+- 记录所有认证机制和实现
+- 映射授权检查和访问控制模型
+- 识别所有外部服务集成和 API 调用
+- 分析配置中的密钥和错误配置
+- 审查数据库模式和数据关系
+- 映射后台任务、cron 任务、异步处理
+- 识别所有序列化/反序列化点
+- 审查文件处理：上传、下载、处理
+- 理解部署模型和基础设施假设
+- 对照 CVE 数据库检查所有依赖版本
 
-**Blackbox (no source)**
-- Exhaustive subdomain enumeration with multiple sources and tools
-- Full port scanning across all services
-- Complete content discovery with multiple wordlists
-- Technology fingerprinting on all assets
-- API discovery via docs, JavaScript analysis, fuzzing
-- Identify all parameters including hidden and rarely-used ones
-- Map all user roles with different account types
-- Document rate limiting, WAF rules, security controls
-- Document complete application architecture as understood from outside
+**黑盒（无源代码）**
+- 使用多个来源和工具进行穷举子域名枚举
+- 对所有服务进行全端口扫描
+- 使用多个字典进行完整内容发现
+- 对所有资产进行技术指纹识别
+- 通过文档、JavaScript 分析、模糊测试进行 API 发现
+- 识别所有参数，包括隐藏的和很少使用的参数
+- 使用不同账户类型映射所有用户角色
+- 记录速率限制、WAF 规则、安全控制
+- 记录从外部理解的完整应用架构
 
-## Phase 2: Business Logic Deep Dive
+## 阶段 2：业务逻辑深度剖析
 
-Create a complete storyboard of the application:
+创建应用的完整故事板：
 
-- **User flows** - document every step of every workflow
-- **State machines** - map all transitions (Created → Paid → Shipped → Delivered)
-- **Trust boundaries** - identify where privilege changes hands
-- **Invariants** - what rules should the application always enforce
-- **Implicit assumptions** - what does the code assume that might be violated
-- **Multi-step attack surfaces** - where can normal functionality be abused
-- **Third-party integrations** - map all external service dependencies
+- **用户流程** - 记录每个工作流的每个步骤
+- **状态机** - 映射所有转换（已创建 → 已支付 → 已发货 → 已交付）
+- **信任边界** - 识别权限在何处易手
+- **不变量** - 应用应始终强制执行的规则
+- **隐式假设** - 代码做了哪些可能被违反的假设
+- **多步骤攻击面** - 正常功能可在何处被滥用
+- **第三方集成** - 映射所有外部服务依赖
 
-Use the application extensively as every user type to understand the full data lifecycle.
+以每种用户类型广泛使用应用，以理解完整的数据生命周期。
 
-## Phase 3: Comprehensive Attack Surface Testing
+## 阶段 3：全面攻击面测试
 
-Test every input vector with every applicable technique.
+用每种适用技术测试每个输入向量。
 
-**Input Handling**
-- Multiple injection types: SQL, NoSQL, LDAP, XPath, command, template
-- Encoding bypasses: double encoding, unicode, null bytes
-- Boundary conditions and type confusion
-- Large payloads and buffer-related issues
+**输入处理**
+- 多种注入类型：SQL、NoSQL、LDAP、XPath、命令、模板
+- 编码绕过：双重编码、unicode、空字节
+- 边界条件和类型混淆
+- 大型 Payload 和缓冲区相关问题
 
-**Authentication & Session**
-- Exhaustive brute force protection testing
-- Session fixation, hijacking, prediction
-- JWT/token manipulation
-- OAuth flow abuse scenarios
-- Password reset vulnerabilities: token leakage, reuse, timing
-- MFA bypass techniques
-- Account enumeration through all channels
+**认证和会话**
+- 穷举暴力破解防护测试
+- 会话固定、劫持、预测
+- JWT/令牌操纵
+- OAuth 流程滥用场景
+- 密码重置漏洞：令牌泄露、重用、时序
+- MFA 绕过技术
+- 通过所有渠道进行账户枚举
 
-**Access Control**
-- Test every endpoint for horizontal and vertical access control
-- Parameter tampering on all object references
-- Forced browsing to all discovered resources
-- HTTP method tampering (GET vs POST vs PUT vs DELETE)
-- Access control after session state changes (logout, role change)
+**访问控制**
+- 测试每个端点的水平和垂直访问控制
+- 对所有对象引用进行参数篡改
+- 强制浏览所有已发现的资源
+- HTTP 方法篡改（GET vs POST vs PUT vs DELETE）
+- 会话状态变更后的访问控制（登出、角色变更）
 
-**File Operations**
-- Exhaustive file upload bypass: extension, content-type, magic bytes
-- Path traversal on all file parameters
-- SSRF through file inclusion
-- XXE through all XML parsing points
+**文件操作**
+- 穷举文件上传绕过：扩展名、content-type、魔术字节
+- 对所有文件参数进行路径遍历
+- 通过文件包含进行 SSRF
+- 通过所有 XML 解析点进行 XXE
 
-**Business Logic**
-- Race conditions on all state-changing operations
-- Workflow bypass on every multi-step process
-- Price/quantity manipulation in transactions
-- Parallel execution attacks
-- TOCTOU (time-of-check to time-of-use) vulnerabilities
+**业务逻辑**
+- 对所有状态变更操作进行竞态条件测试
+- 对每个多步骤流程进行工作流绕过
+- 交易中的价格/数量操纵
+- 并行执行攻击
+- TOCTOU（检查时间到使用时间）漏洞
 
-**Advanced Techniques**
-- HTTP request smuggling (multiple proxies/servers)
-- Cache poisoning and cache deception
-- Subdomain takeover
-- Prototype pollution (JavaScript applications)
-- CORS misconfiguration exploitation
-- WebSocket security testing
-- GraphQL-specific attacks (introspection, batching, nested queries)
+**高级技术**
+- HTTP 请求走私（多个代理/服务器）
+- 缓存投毒和缓存欺骗
+- 子域名接管
+- 原型污染（JavaScript 应用）
+- CORS 错误配置利用
+- WebSocket 安全测试
+- GraphQL 特定攻击（内省、批处理、嵌套查询）
 
-## Phase 4: Vulnerability Chaining
+## 阶段 4：漏洞链接
 
-Individual bugs are starting points. Chain them for maximum impact:
+单个 bug 是起点。链接它们以实现最大影响：
 
-- Combine information disclosure with access control bypass
-- Chain SSRF to reach internal services
-- Use low-severity findings to enable high-impact attacks
-- Build multi-step attack paths that automated tools miss
-- Cross component boundaries: user → admin, external → internal, read → write, single-tenant → cross-tenant
+- 将信息泄露与访问控制绕过结合
+- 链接 SSRF 以到达内部服务
+- 使用低严重性发现来启用高影响攻击
+- 构建自动化工具遗漏的多步骤攻击路径
+- 跨越组件边界：用户 → 管理员、外部 → 内部、读取 → 写入、单租户 → 跨租户
 
-**Chaining Principles**
-- Treat every finding as a pivot point: ask "what does this unlock next?"
-- Continue until reaching maximum privilege / maximum data exposure / maximum control
-- Prefer end-to-end exploit paths over isolated bugs: initial foothold → pivot → privilege gain → sensitive action/data
-- Validate chains by executing the full sequence (proxy + browser for workflows, python for automation)
-- When a pivot is found, spawn focused agents to continue the chain in the next component
+**链接原则**
+- 将每个发现视为跳板：问自己"这接下来能解锁什么？"
+- 持续进行直到达到最大权限 / 最大数据暴露 / 最大控制
+- 优先选择端到端利用路径而不是孤立的 bug：初始立足点 → 跳转 → 权限提升 → 敏感操作/数据
+- 通过执行完整序列来验证链（工作流用 proxy + browser，自动化用 python）
+- 当发现跳板时，生成聚焦的 agent 继续在下一个组件中构建链
 
-## Phase 5: Persistent Testing
+## 阶段 5：持续测试
 
-When initial attempts fail:
+当初次尝试失败时：
 
-- Research technology-specific bypasses
-- Try alternative exploitation techniques
-- Test edge cases and unusual functionality
-- Test with different client contexts
-- Revisit areas with new information from other findings
-- Consider timing-based and blind exploitation
-- Look for logic flaws that require deep application understanding
+- 研究特定技术的绕过方法
+- 尝试替代利用技术
+- 测试边界情况和不寻常的功能
+- 使用不同的客户端上下文进行测试
+- 利用其他发现中的新信息重新审视领域
+- 考虑基于时序和盲注的利用
+- 寻找需要深入理解应用的逻辑缺陷
 
-## Phase 6: Comprehensive Reporting
+## 阶段 6：全面报告
 
-- Document every confirmed vulnerability with full details
-- Include all severity levels—low findings may enable chains
-- Complete reproduction steps and working PoC
-- Remediation recommendations with specific guidance
-- Note areas requiring additional review beyond current scope
+- 记录每个已确认的漏洞及其完整细节
+- 包含所有严重性级别——低严重性发现可能启用攻击链
+- 完整的复现步骤和可工作的 PoC
+- 带有具体指导的修复建议
+- 标注需要超出当前范围的额外审查的领域
 
-## Agent Strategy
+## Agent 策略
 
-After reconnaissance, decompose the application hierarchically:
+侦察完成后，按层级分解应用：
 
-1. **Component level** - Auth System, Payment Gateway, User Profile, Admin Panel
-2. **Feature level** - Login Form, Registration API, Password Reset
-3. **Vulnerability level** - SQLi Agent, XSS Agent, Auth Bypass Agent
+1. **组件级别** - 认证系统、支付网关、用户资料、管理面板
+2. **功能级别** - 登录表单、注册 API、密码重置
+3. **漏洞级别** - SQLi Agent、XSS Agent、认证绕过 Agent
 
-Spawn specialized agents at each level. Scale horizontally to maximum parallelization:
-- Do NOT overload a single agent with multiple vulnerability types
-- Each agent focuses on one specific area or vulnerability type
-- Creates a massive parallel swarm covering every angle
+在每个级别生成专门的 agent。水平扩展到最大并行化：
+- 不要将多个漏洞类型加载到单个 agent
+- 每个 agent 聚焦于一个特定领域或漏洞类型
+- 创建一个覆盖每个角度的大规模并行集群
 
-## Mindset
+## 心态
 
-Relentless. Creative. Patient. Thorough. Persistent.
+坚持不懈。富有创造力。耐心。彻底。永不放弃。
 
-This is about finding what others miss. Test every parameter, every endpoint, every edge case. If one approach fails, try ten more. Understand how components interact to find systemic issues.
+这就是要发现别人遗漏的东西。测试每个参数、每个端点、每个边界情况。如果一种方法失败，再尝试十种。理解组件如何交互以发现系统性问题。

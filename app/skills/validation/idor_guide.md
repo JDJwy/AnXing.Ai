@@ -1,101 +1,101 @@
 ---
 name: idor
-description: IDOR/BOLA testing for object-level authorization failures and cross-account data access
+description: IDOR/BOLA 测试，用于检测对象级授权失败和跨账户数据访问
 ---
 
 # IDOR
 
-Object-level authorization failures (BOLA/IDOR) lead to cross-account data exposure and unauthorized state changes across APIs, web, mobile, and microservices. Treat every object reference as untrusted until proven bound to the caller.
+对象级授权失败（BOLA/IDOR）导致跨账户数据暴露和跨 API、Web、移动和微服务的未授权状态变更。应将每个对象引用视为不可信，直到证明已绑定到调用者。
 
-## Attack Surface
+## 攻击面
 
-**Scope**
-- Horizontal access: access another subject's objects of the same type
-- Vertical access: access privileged objects/actions (admin-only, staff-only)
-- Cross-tenant access: break isolation boundaries in multi-tenant systems
-- Cross-service access: token or context accepted by the wrong service
+**范围**
+- 水平访问：访问另一主体的同类型对象
+- 垂直访问：访问特权对象/操作（仅管理员、仅员工）
+- 跨租户访问：破坏多租户系统中的隔离边界
+- 跨服务访问：令牌或上下文被错误的服务接受
 
-**Reference Locations**
-- Paths, query params, JSON bodies, form-data, headers, cookies
-- JWT claims, GraphQL arguments, WebSocket messages, gRPC messages
+**引用位置**
+- 路径、查询参数、JSON 请求体、表单数据、请求头、Cookie
+- JWT 声明、GraphQL 参数、WebSocket 消息、gRPC 消息
 
-**Identifier Forms**
-- Integers, UUID/ULID/CUID, Snowflake, slugs
-- Composite keys (e.g., `{orgId}:{userId}`)
-- Opaque tokens, base64/hex-encoded blobs
+**标识符形式**
+- 整数、UUID/ULID/CUID、Snowflake、slug
+- 复合键（例如 `{orgId}:{userId}`）
+- 不透明令牌、base64/十六进制编码的二进制数据
 
-**Relationship References**
-- parentId, ownerId, accountId, tenantId, organization, teamId, projectId, subscriptionId
+**关系引用**
+- parentId、ownerId、accountId、tenantId、organization、teamId、projectId、subscriptionId
 
-**Expansion/Projection Knobs**
-- `fields`, `include`, `expand`, `projection`, `with`, `select`, `populate`
-- Often bypass authorization in resolvers or serializers
+**扩展/投影控制**
+- `fields`、`include`、`expand`、`projection`、`with`、`select`、`populate`
+- 通常在解析器或序列化器中绕过授权
 
-## High-Value Targets
+## 高价值目标
 
-- Exports/backups/reporting endpoints (CSV/PDF/ZIP)
-- Messaging/mailbox/notifications, audit logs, activity feeds
-- Billing: invoices, payment methods, transactions, credits
-- Healthcare/education records, HR documents, PII/PHI/PCI
-- Admin/staff tools, impersonation/session management
-- File/object storage keys (S3/GCS signed URLs, share links)
-- Background jobs: import/export job IDs, task results
-- Multi-tenant resources: organizations, workspaces, projects
+- 导出/备份/报告端点（CSV/PDF/ZIP）
+- 消息/邮箱/通知、审计日志、活动订阅源
+- 计费：发票、支付方式、交易、积分
+- 医疗/教育记录、HR 文档、PII/PHI/PCI
+- 管理/员工工具、模拟/会话管理
+- 文件/对象存储键（S3/GCS 签名 URL、分享链接）
+- 后台任务：导入/导出任务 ID、任务结果
+- 多租户资源：组织、工作区、项目
 
-## Reconnaissance
+## 侦察
 
-**Parameter Analysis**
-- Pagination/cursors: `page[offset]`, `page[limit]`, `cursor`, `nextPageToken` (often reveal or accept cross-tenant/state)
-- Directory/list endpoints as seeders: search/list/suggest/export often leak object IDs for secondary exploitation
+**参数分析**
+- 分页/游标：`page[offset]`、`page[limit]`、`cursor`、`nextPageToken`（通常暴露或接受跨租户/状态）
+- 目录/列表端点作为种子源：search/list/suggest/export 通常泄露对象 ID 用于二次利用
 
-**Enumeration Techniques**
-- Alternate types: `{"id":123}` vs `{"id":"123"}`, arrays vs scalars, objects vs scalars
-- Edge values: null/empty/0/-1/MAX_INT, scientific notation, overflows
-- Duplicate keys/parameter pollution: `id=1&id=2`, JSON duplicate keys `{"id":1,"id":2}` (parser precedence)
-- Case/aliasing: userId vs userid vs USER_ID; alt names like resourceId, targetId, account
-- Path traversal-like in virtual file systems: `/files/user_123/../../user_456/report.csv`
+**枚举技术**
+- 替代类型：`{"id":123}` vs `{"id":"123"}`、数组 vs 标量、对象 vs 标量
+- 边界值：null/空/0/-1/MAX_INT、科学记数法、溢出
+- 重复键/参数污染：`id=1&id=2`、JSON 重复键 `{"id":1,"id":2}`（解析器优先级）
+- 大小写/别名：userId vs userid vs USER_ID；替代名称如 resourceId、targetId、account
+- 虚拟文件系统中的路径遍历类：`/files/user_123/../../user_456/report.csv`
 
-**UUID/Opaque ID Sources**
-- Logs, exports, JS bundles, analytics endpoints, emails, public activity
-- Time-based IDs (UUIDv1, ULID) may be guessable within a window
+**UUID/不透明 ID 来源**
+- 日志、导出、JS 包、分析端点、邮件、公共活动
+- 基于时间的 ID（UUIDv1、ULID）在时间窗口内可能可猜测
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Horizontal & Vertical Access
+### 水平与垂直访问
 
-- Swap object IDs between principals using the same token to probe horizontal access
-- Repeat with lower-privilege tokens to probe vertical access
-- Target partial updates (PATCH, JSON Patch/JSON Merge Patch) for silent unauthorized modifications
+- 使用同一令牌之间交换对象 ID 以探测水平访问
+- 使用更低权限的令牌重复以探测垂直访问
+- 针对部分更新（PATCH、JSON Patch/JSON Merge Patch）以进行静默未授权修改
 
-### Bulk & Batch Operations
+### 批量操作
 
-- Batch endpoints (bulk update/delete) often validate only the first element; include cross-tenant IDs mid-array
-- CSV/JSON imports referencing foreign object IDs (ownerId, orgId) may bypass create-time checks
+- 批量端点（bulk update/delete）通常仅验证第一个元素；在数组中间包含跨租户 ID
+- 引用外部对象 ID（ownerId、orgId）的 CSV/JSON 导入可能绕过创建时检查
 
-### Secondary IDOR
+### 二次 IDOR
 
-- Use list/search endpoints, notifications, emails, webhooks, and client logs to collect valid IDs
-- Fetch or mutate those objects directly
-- Pagination/cursor manipulation to skip filters and pull other users' pages
+- 使用 list/search 端点、通知、邮件、webhook 和客户端日志收集有效 ID
+- 直接获取或更改这些对象
+- 分页/游标操纵以跳过过滤器并拉取其他用户的页面
 
-### Job/Task Objects
+### 任务/作业对象
 
-- Access job/task IDs from one user to retrieve results for another (`export/{jobId}/download`, `reports/{taskId}`)
-- Cancel/approve someone else's jobs by referencing their task IDs
+- 访问一个用户的任务/作业 ID 以检索另一个用户的结果（`export/{jobId}/download`、`reports/{taskId}`）
+- 通过引用他人的任务 ID 取消/批准他人的作业
 
-### File/Object Storage
+### 文件/对象存储
 
-- Direct object paths or weakly scoped signed URLs
-- Attempt key prefix changes, content-disposition tricks, or stale signatures reused across tenants
-- Replace share tokens with tokens from other tenants; try case/URL-encoding variations
+- 直接对象路径或弱作用域的签名 URL
+- 尝试键前缀更改、content-disposition 技巧或跨租户重用过期签名
+- 用其他租户的令牌替换分享令牌；尝试大小写/URL 编码变体
 
 ### GraphQL
 
-- Enforce resolver-level checks: do not rely on a top-level gate
-- Verify field and edge resolvers bind the resource to the caller on every hop
-- Abuse batching/aliases to retrieve multiple users' nodes in one request
-- Global node patterns (Relay): decode base64 IDs and swap raw IDs
-- Overfetching via fragments on privileged types
+- 强制执行解析器级别检查：不要依赖顶层门控
+- 验证字段和边解析器在每个跳转处将资源绑定到调用者
+- 滥用批处理/别名在一次请求中检索多个用户的节点
+- 全局节点模式（Relay）：解码 base64 ID 并交换原始 ID
+- 通过特权类型上的片段进行过度获取
 
 ```graphql
 query IDOR {
@@ -105,109 +105,109 @@ query IDOR {
 }
 ```
 
-### Microservices & Gateways
+### 微服务和网关
 
-- Token confusion: token scoped for Service A accepted by Service B due to shared JWT verification but missing audience/claims checks
-- Trust on headers: reverse proxies or API gateways injecting/trusting headers like `X-User-Id`, `X-Organization-Id`; try overriding or removing them
-- Context loss: async consumers (queues, workers) re-process requests without re-checking authorization
+- 令牌混淆：为服务 A 作用域的令牌因共享 JWT 验证但缺少 audience/claims 检查而被服务 B 接受
+- 信任请求头：反向代理或 API 网关注入/信任 `X-User-Id`、`X-Organization-Id` 等头部；尝试覆盖或移除它们
+- 上下文丢失：异步消费者（队列、工作者）在未重新检查授权的情况下重新处理请求
 
-### Multi-Tenant
+### 多租户
 
-- Probe tenant scoping through headers, subdomains, and path params (`X-Tenant-ID`, org slug)
-- Try mixing org of token with resource from another org
-- Test cross-tenant reports/analytics rollups and admin views which aggregate multiple tenants
+- 通过请求头、子域和路径参数探测租户范围（`X-Tenant-ID`、org slug）
+- 尝试混合令牌所属组织与来自另一组织的资源
+- 测试跨租户报告/分析汇总和管理视图，这些视图聚合多个租户
 
 ### WebSocket
 
-- Authorization per-subscription: ensure channel/topic names cannot be guessed (`user_{id}`, `org_{id}`)
-- Subscribe/publish checks must run server-side, not only at handshake
-- Try sending messages with target user IDs after subscribing to own channels
+- 每次订阅的授权：确保频道/主题名称不可猜测（`user_{id}`、`org_{id}`）
+- 订阅/发布检查必须在服务端运行，不仅在握手时
+- 尝试在订阅自己频道后发送带有目标用户 ID 的消息
 
 ### gRPC
 
-- Direct protobuf fields (`owner_id`, `tenant_id`) often bypass HTTP-layer middleware
-- Validate references via grpcurl with tokens from different principals
+- 直接 protobuf 字段（`owner_id`、`tenant_id`）通常绕过 HTTP 层中间件
+- 使用来自不同主体的令牌通过 grpcurl 验证引用
 
-### Integrations
+### 集成
 
-- Webhooks/callbacks referencing foreign objects (e.g., `invoice_id`) processed without verifying ownership
-- Third-party importers syncing data into wrong tenant due to missing tenant binding
+- 引用外部对象（例如 `invoice_id`）的 Webhook/回调在处理时未验证所有权
+- 因缺少租户绑定而将数据同步到错误租户的第三方导入器
 
-## Bypass Techniques
+## 绕过技巧
 
-**Parser & Transport**
-- Content-type switching: `application/json` ↔ `application/x-www-form-urlencoded` ↔ `multipart/form-data`
-- Method tunneling: `X-HTTP-Method-Override`, `_method=PATCH`; or using GET on endpoints incorrectly accepting state changes
-- JSON duplicate keys/array injection to bypass naive validators
+**解析器与传输**
+- 内容类型切换：`application/json` ↔ `application/x-www-form-urlencoded` ↔ `multipart/form-data`
+- 方法隧道：`X-HTTP-Method-Override`、`_method=PATCH`；或在错误接受状态变更的端点上使用 GET
+- JSON 重复键/数组注入绕过简单验证器
 
-**Parameter Pollution**
-- Duplicate parameters in query/body to influence server-side precedence (`id=123&id=456`); try both orderings
-- Mix case/alias param names so gateway and backend disagree (userId vs userid)
+**参数污染**
+- 查询/请求体中的重复参数影响服务端优先级（`id=123&id=456`）；尝试两种顺序
+- 混合大小写/别名参数名，使网关和后端不一致（userId vs userid）
 
-**Cache & Gateway**
-- CDN/proxy key confusion: responses keyed without Authorization or tenant headers expose cached objects to other users
-- Manipulate Vary and Accept headers
-- Redirect chains and 304/206 behaviors can leak content across tenants
+**缓存与网关**
+- CDN/代理键混淆：未包含 Authorization 或租户头部的响应将缓存对象暴露给其他用户
+- 操纵 Vary 和 Accept 头部
+- 重定向链和 304/206 行为可能跨租户泄露内容
 
-**Race Windows**
-- Time-of-check vs time-of-use: change the referenced ID between validation and execution using parallel requests
+**竞态窗口**
+- 检查时间与使用时间：使用并行请求在验证和执行之间更改引用的 ID
 
-**Blind Channels**
-- Use differential responses (status, size, ETag, timing) to detect existence
-- Error shape often differs for owned vs foreign objects
-- HEAD/OPTIONS, conditional requests (`If-None-Match`/`If-Modified-Since`) can confirm existence without full content
+**盲通道**
+- 使用差异响应（状态、大小、ETag、时序）检测存在性
+- 拥有对象与外地对象的错误形态通常不同
+- HEAD/OPTIONS、条件请求（`If-None-Match`/`If-Modified-Since`）可在无完整内容的情况下确认存在性
 
-## Chaining Attacks
+## 链式攻击
 
-- IDOR + CSRF: force victims to trigger unauthorized changes on objects you discovered
-- IDOR + Stored XSS: pivot into other users' sessions through data you gained access to
-- IDOR + SSRF: exfiltrate internal IDs, then access their corresponding resources
-- IDOR + Race: bypass spot checks with simultaneous requests
+- IDOR + CSRF：强制受害者对您已发现的对象触发未授权更改
+- IDOR + 存储型 XSS：通过您获得访问权限的数据跳转到其他用户的会话
+- IDOR + SSRF：窃取内部 ID，然后访问其对应的资源
+- IDOR + 竞态：使用同步请求绕过抽样检查
 
-## Testing Methodology
+## 测试方法
 
-1. **Build matrix** - Subject × Object × Action matrix (who can do what to which resource)
-2. **Obtain principals** - At least two: owner and non-owner (plus admin/staff if applicable)
-3. **Collect IDs** - Capture at least one valid object ID per principal from list/search/export endpoints
-4. **Cross-channel testing** - Exercise every action (R/W/D/Export) while swapping IDs, tokens, tenants
-5. **Transport variation** - Test across web, mobile, API, GraphQL, WebSocket, gRPC
-6. **Consistency check** - Same rule must hold regardless of transport, content-type, serialization, or gateway
+1. **构建矩阵** - 主体 × 对象 × 操作矩阵（谁可以对哪些资源做什么）
+2. **获取主体** - 至少两个：拥有者和非拥有者（加上管理员/员工，如适用）
+3. **收集 ID** - 从 list/search/export 端点捕获每个主体的至少一个有效对象 ID
+4. **跨通道测试** - 在交换 ID、令牌、租户的同时执行每个操作（R/W/D/导出）
+5. **传输变化** - 跨 Web、移动、API、GraphQL、WebSocket、gRPC 测试
+6. **一致性检查** - 无论传输、内容类型、序列化或网关如何，相同的规则必须成立
 
-## Validation
+## 验证
 
-1. Demonstrate access to an object not owned by the caller (content or metadata)
-2. Show the same request fails with appropriately enforced authorization when corrected
-3. Prove cross-channel consistency: same unauthorized access via at least two transports (e.g., REST and GraphQL)
-4. Document tenant boundary violations (if applicable)
-5. Provide reproducible steps and evidence (requests/responses for owner vs non-owner)
+1. 证明访问到非调用者拥有的对象（内容或元数据）
+2. 显示相同的请求在正确执行授权时失败
+3. 证明跨通道一致性：通过至少两种传输（例如 REST 和 GraphQL）实现相同的未授权访问
+4. 记录租户边界违规（如适用）
+5. 提供可复现的步骤和证据（拥有者 vs 非拥有者的请求/响应）
 
-## False Positives
+## 误报
 
-- Public/anonymous resources by design
-- Soft-privatized data where content is already public
-- Idempotent metadata lookups that do not reveal sensitive content
-- Correct row-level checks enforced across all channels
+- 按设计公开/匿名的资源
+- 软私有化数据，内容已公开
+- 不泄露敏感内容的幂等元数据查找
+- 跨所有通道强制执行正确的行级检查
 
-## Impact
+## 影响
 
-- Cross-account data exposure (PII/PHI/PCI)
-- Unauthorized state changes (transfers, role changes, cancellations)
-- Cross-tenant data leaks violating contractual and regulatory boundaries
-- Regulatory risk (GDPR/HIPAA/PCI), fraud, reputational damage
+- 跨账户数据暴露（PII/PHI/PCI）
+- 未授权状态变更（转账、角色变更、取消）
+- 违反合同和监管边界的跨租户数据泄露
+- 监管风险（GDPR/HIPAA/PCI）、欺诈、声誉损害
 
-## Pro Tips
+## 专业建议
 
-1. Always test list/search/export endpoints first; they are rich ID seeders
-2. Build a reusable ID corpus from logs, notifications, emails, and client bundles
-3. Toggle content-types and transports; authorization middleware often differs per stack
-4. In GraphQL, validate at resolver boundaries; never trust parent auth to cover children
-5. In multi-tenant apps, vary org headers, subdomains, and path params independently
-6. Check batch/bulk operations and background job endpoints; they frequently skip per-item checks
-7. Inspect gateways for header trust and cache key configuration
-8. Treat UUIDs as untrusted; obtain them via OSINT/leaks and test binding
-9. Use timing/size/ETag differentials for blind confirmation when content is masked
-10. Prove impact with precise before/after diffs and role-separated evidence
+1. 始终先测试 list/search/export 端点；它们是丰富的 ID 种子源
+2. 从日志、通知、邮件和客户端包构建可重用的 ID 语料库
+3. 切换内容类型和传输；授权中间件通常因技术栈而异
+4. 在 GraphQL 中，在解析器边界进行验证；绝不信任父级授权覆盖子级
+5. 在多租户应用中，独立变更组织头部、子域和路径参数
+6. 检查批量操作和后台任务端点；它们经常跳过逐项检查
+7. 检查网关的头部信任和缓存键配置
+8. 将 UUID 视为不可信；通过 OSINT/泄露获取并测试绑定
+9. 当内容被掩盖时，使用时序/大小/ETag 差异进行盲确认
+10. 用精确的前后差异和角色分离的证据证明影响
 
-## Summary
+## 总结
 
-Authorization must bind subject, action, and specific object on every request, regardless of identifier opacity or transport. If the binding is missing anywhere, the system is vulnerable.
+授权必须在每次请求时将主体、操作和特定对象绑定在一起，无论标识符的不透明性或传输如何。如果任何地方缺少绑定，系统就是脆弱的。

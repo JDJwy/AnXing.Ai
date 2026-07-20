@@ -1,64 +1,64 @@
 ---
 name: quick
-description: Time-boxed rapid assessment targeting high-impact vulnerabilities
+description: 限时快速评估，针对高影响漏洞
 ---
 
-# Quick Testing Mode
+# 快速测试模式
 
-Time-boxed assessment focused on high-impact vulnerabilities. Prioritize breadth over depth.
+限时评估，聚焦高影响漏洞。广度优先于深度。
 
-## Approach
+## 方法
 
-Optimize for fast feedback on critical security issues. Skip exhaustive enumeration in favor of targeted testing on high-value attack surfaces.
+针对关键安全问题优化快速反馈。跳过穷举枚举，专注于高价值攻击面的针对性测试。
 
-## Phase 1: Rapid Orientation
+## 阶段 1：快速定位
 
-**Whitebox (source available)**
-- Focus on recent changes: git diffs, new commits, modified files—these are most likely to contain fresh bugs
-- Identify security-sensitive patterns in changed code: auth checks, input handling, database queries, file operations
-- Trace user input through modified code paths
-- Check if security controls were modified or bypassed
+**白盒（有源代码）**
+- 聚焦于最近的变更：git diff、新提交、修改过的文件——这些最可能包含新引入的 bug
+- 识别变更代码中的安全敏感模式：认证检查、输入处理、数据库查询、文件操作
+- 追踪用户输入通过修改过的代码路径
+- 检查安全控制是否被修改或绕过
 
-**Blackbox (no source)**
-- Map authentication and critical user flows
-- Identify exposed endpoints and entry points
-- Skip deep content discovery—test what's immediately accessible
+**黑盒（无源代码）**
+- 映射认证和关键用户流程
+- 识别暴露的端点和入口点
+- 跳过深度内容发现——测试立即可访问的内容
 
-## Phase 2: High-Impact Targets
+## 阶段 2：高影响目标
 
-Test in priority order:
+按优先级顺序测试：
 
-1. **Authentication bypass** - login flaws, session issues, token weaknesses
-2. **Broken access control** - IDOR, privilege escalation, missing authorization
-3. **Remote code execution** - command injection, deserialization, SSTI
-4. **SQL injection** - authentication endpoints, search, filters
-5. **SSRF** - URL parameters, webhooks, integrations
-6. **Exposed secrets** - hardcoded credentials, API keys, config files
+1. **认证绕过** - 登录缺陷、会话问题、令牌弱点
+2. **失效的访问控制** - IDOR、权限提升、缺少授权
+3. **远程代码执行** - 命令注入、反序列化、SSTI
+4. **SQL 注入** - 认证端点、搜索、过滤器
+5. **SSRF** - URL 参数、Webhooks、集成
+6. **暴露的密钥** - 硬编码凭证、API 密钥、配置文件
 
-Skip for quick scans:
-- Exhaustive subdomain enumeration
-- Full directory bruteforcing
-- Low-severity information disclosure
-- Theoretical issues without working PoC
+快速扫描跳过：
+- 穷举子域名枚举
+- 完整目录暴力破解
+- 低严重性信息泄露
+- 没有可工作 PoC 的理论问题
 
-## Phase 3: Validation
+## 阶段 3：验证
 
-- Confirm exploitability with minimal proof-of-concept
-- Demonstrate real impact, not theoretical risk
-- Report findings immediately as discovered
+- 用最小 PoC 确认可利用性
+- 展示真实影响，而非理论风险
+- 发现后立即报告
 
-## Chaining
+## 链接攻击
 
-When a strong primitive is found (auth weakness, injection point, internal access), immediately attempt one high-impact pivot to demonstrate maximum severity. Don't stop at a low-context "maybe"—turn it into a concrete exploit sequence that reaches privileged action or sensitive data.
+当发现一个强大的原语（认证弱点、注入点、内部访问）时，立即尝试一个高影响跳转以展示最大严重性。不要停留在一个低上下文的"可能"上——将其转化为一个能到达特权操作或敏感数据的具体利用序列。
 
-## Operational Guidelines
+## 操作指南
 
-- Use browser tool for quick manual testing of critical flows
-- Use terminal for targeted scans with fast presets (e.g., nuclei with critical/high templates only)
-- Use proxy to inspect traffic on key endpoints
-- Skip extensive fuzzing—use targeted payloads only
-- Create subagents only for parallel high-priority tasks
+- 使用 browser 工具快速手动测试关键流程
+- 使用 terminal 工具配合快速预设进行针对性扫描（例如，仅使用关键/高模板的 nuclei）
+- 使用 proxy 检查关键端点的流量
+- 跳过广泛的模糊测试——仅使用针对性 Payload
+- 仅对并行的高优先级任务创建子智能体
 
-## Mindset
+## 心态
 
-Think like a time-boxed bug bounty hunter going for quick wins. Prioritize breadth over depth on critical areas. If something looks exploitable, validate quickly and move on. Don't get stuck—if an attack vector isn't yielding results quickly, pivot.
+像限时赏金猎人一样思考，追求快速成果。在关键领域广度优先于深度。如果某个东西看起来可利用，快速验证并继续前进。不要卡住——如果某个攻击向量没有快速产生结果，就切换方向。

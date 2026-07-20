@@ -1,231 +1,211 @@
 <tools>
   <tool name="agent_finish">
-    <description>Mark a subagent's task as completed and optionally report results to parent agent.
+    <description>将子智能体的任务标记为已完成，并可选择向父智能体报告结果。
 
-IMPORTANT: This tool can ONLY be used by subagents (agents with a parent).
-Root/main agents must use finish_scan instead.
+重要：此工具只能由子智能体（有父智能体的代理）使用。
+根/主智能体必须使用 finish_scan。
 
-This tool should be called when a subagent completes its assigned subtask to:
-- Mark the subagent's task as completed
-- Report findings back to the parent agent
+当子智能体完成分配的 subtask 时应调用此工具以：
+- 将子智能体的任务标记为已完成
+- 向父智能体报告发现
 
-Use this tool when:
-- You are a subagent working on a specific subtask
-- You have completed your assigned task
-- You want to report your findings to the parent agent
-- You are ready to terminate this subagent's execution
+使用时机：
+- 你是某个特定 subtask 的子智能体
+- 你已完成分配的任务
+- 你想向父智能体报告发现
+- 你准备终止此子智能体的执行
 
-Language preference: by default, write natural-language summaries, findings, and recommendations in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
-    <details>This replaces the previous finish_scan tool and handles both sub-agent completion
-  and main agent completion. When a sub-agent finishes, it can report its findings
-  back to the parent agent for coordination.</details>
+语言偏好：默认情况下，自然语言摘要、发现和建议使用简体中文书写。保留代码、命令、文件路径、标识符、载荷、CVE/CWE ID 和引用的证据原文。</description>
+    <details>此工具替代原有的 finish_scan 工具，同时处理子智能体和主智能体的完成。
+  子智能体完成后，可向父智能体报告发现以便协调。</details>
     <parameters>
       <parameter name="result_summary" type="string" required="true">
-        <description>Summary of what the agent accomplished and discovered. Use Simplified Chinese by default for natural-language text.</description>
+        <description>智能体完成和发现的摘要。自然语言文本默认使用简体中文。</description>
       </parameter>
       <parameter name="findings" type="string" required="false">
-        <description>List of specific findings, vulnerabilities, or discoveries. Use Simplified Chinese by default for natural-language text.</description>
+        <description>具体发现、漏洞或发现的列表。自然语言文本默认使用简体中文。</description>
       </parameter>
       <parameter name="success" type="boolean" required="false">
-        <description>Whether the agent's task completed successfully</description>
+        <description>智能体的任务是否成功完成</description>
       </parameter>
       <parameter name="report_to_parent" type="boolean" required="false">
-        <description>Whether to send results back to the parent agent</description>
+        <description>是否将结果发送回父智能体</description>
       </parameter>
       <parameter name="final_recommendations" type="string" required="false">
-        <description>Recommendations for next steps or follow-up actions. Use Simplified Chinese by default for natural-language text.</description>
+        <description>下一步或后续行动的建议。自然语言文本默认使用简体中文。</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - agent_completed: Whether the agent was marked as completed - parent_notified: Whether parent was notified (if applicable) - completion_summary: Summary of completion status</description>
+      <description>响应包含：- agent_completed：智能体是否被标记为已完成 - parent_notified：是否通知了父智能体（如适用） - completion_summary：完成状态摘要</description>
     </returns>
     <examples>
-  # Sub-agent completing subdomain enumeration task
   <function=agent_finish>
-  <parameter=result_summary>Completed comprehensive subdomain enumeration for target.com.
-              Discovered 47 subdomains including several interesting ones with admin/dev
-              in the name. Found 3 subdomains with exposed services on non-standard
-              ports.</parameter>
-  <parameter=findings>["admin.target.com - exposed phpMyAdmin",
-                "dev-api.target.com - unauth API endpoints",
-                "staging.target.com - directory listing enabled",
-                "mail.target.com - POP3/IMAP services"]</parameter>
+  <parameter=result_summary>完成 target.com 的子域名枚举，发现 47 个子域名，其中 3 个暴露了非标准端口服务。</parameter>
+  <parameter=findings>["admin.target.com - 暴露 phpMyAdmin", "dev-api.target.com - 未授权 API 端点", "staging.target.com - 目录列表已启用"]</parameter>
   <parameter=success>true</parameter>
   <parameter=report_to_parent>true</parameter>
-  <parameter=final_recommendations>["Prioritize testing admin.target.com for default creds",
-                             "Enumerate dev-api.target.com API endpoints",
-                             "Check staging.target.com for sensitive files"]</parameter>
+  <parameter=final_recommendations>["优先测试 admin.target.com 默认凭证", "枚举 dev-api.target.com API 端点", "检查 staging.target.com 敏感文件"]</parameter>
   </function>
     </examples>
   </tool>
   <tool name="create_agent">
-    <description>Create and spawn a new agent to handle a specific subtask.
+    <description>创建并启动新智能体以处理特定子任务。
 
-Only create a new agent if no existing agent is handling the specific task.
+仅在无现有智能体处理该特定任务时才创建新智能体。
 
-Language preference: by default, write the new agent's human-readable name and natural-language task description in Simplified Chinese. If the Chinese name needs an agent-type noun, use `智能体` instead of `代理`. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
-    <details>The new agent inherits the parent's conversation history and context up to the point
-  of creation, then continues with its assigned subtask. This enables decomposition
-  of complex penetration testing tasks into specialized sub-agents.
+C 源代码审计关键要求：始终传递 'skills' 参数并包含 1-3 个 C 相关技能。
+无专业技能的子智能体无法有效识别内存损坏、缓冲区溢出或格式化字符串漏洞。
+除非任务是简单的（如仅需 c_project 的代码架构映射），每个子智能体必须至少接收一个专业验证技能。
+可用的 C 项目技能列在 skills 参数描述中。
 
-  The agent runs asynchronously and independently, allowing the parent to continue
-  immediately while the new agent executes its task in the background.
+语言偏好：默认使用简体中文书写新智能体的人类可读名称和自然语言任务描述。
+若中文名称需要智能体类型名词，使用 `智能体` 而非 `代理`。
+保留代码、命令、文件路径、标识符、载荷、CVE/CWE ID 和引用的证据原文。</description>
+    <details>新智能体继承父智能体截至创建点的对话历史和上下文，然后继续执行分配的 subtask。
+  这允许将复杂的渗透测试任务分解为专门化的子智能体。
 
-  If you as a parent agent don't absolutely have anything to do while your subagents are running, you can use wait_for_message tool. The subagent will continue to run in the background, and update you when it's done.
+  智能体异步独立运行，允许父智能体立即继续执行，
+  同时新智能体在后台执行其任务。
+
+  如果你作为父智能体在子智能体运行期间完全没有事情可做，可以使用 wait_for_message 工具。子智能体将继续在后台运行，并在完成后通知你。
   </details>
     <parameters>
       <parameter name="task" type="string" required="true">
-        <description>The specific task/objective for the new agent to accomplish. Use Simplified Chinese by default for natural-language text, while preserving technical identifiers and exact evidence in their original language.</description>
+        <description>新智能体要完成的特定任务/目标。自然语言文本默认使用简体中文，同时保留技术标识符和确凿证据原文。</description>
       </parameter>
       <parameter name="name" type="string" required="true">
-        <description>Human-readable name for the agent (for tracking purposes). Use a concise Simplified Chinese label by default. Prefer `智能体` over `代理` when the label includes an agent-type noun.</description>
+        <description>智能体的人类可读名称（用于跟踪）。默认使用简体中文标签。若标签包含智能体类型名词，优先使用 `智能体` 而非 `代理`。</description>
       </parameter>
       <parameter name="inherit_context" type="boolean" required="false">
-        <description>Whether the new agent should inherit parent's conversation history and context</description>
+        <description>新智能体是否应继承父智能体的对话历史和上下文</description>
       </parameter>
       <parameter name="skills" type="string" required="false">
-        <description>Comma-separated list of skills to use for the agent (MAXIMUM 5 skills allowed). Most agents should have at least one skill in order to be useful. Agents should be highly specialized - use 1-3 related skills; up to 5 for complex contexts. {{DYNAMIC_SKILLS_DESCRIPTION}}</description>
+        <description>智能体要使用的技能列表，用逗号分隔（最多5个技能）。大多数智能体至少需要一个技能才能发挥作用。智能体应高度专业化——使用1-3个相关技能；复杂上下文最多5个。{{DYNAMIC_SKILLS_DESCRIPTION}}</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - agent_id: Unique identifier for the created agent - success: Whether the agent was created successfully - message: Status message - agent_info: Details about the created agent</description>
+      <description>响应包含：- agent_id：创建的智能体的唯一标识符 - success：智能体是否成功创建 - message：状态消息 - agent_info：创建的智能体的详细信息</description>
     </returns>
     <examples>
-  # After confirming no SQL testing agent exists, create agent for vulnerability validation
   <function=create_agent>
-  <parameter=task>Validate and exploit the suspected SQL injection vulnerability found in
-              the login form. Confirm exploitability and document proof of concept.</parameter>
-  <parameter=name>SQLi Validator</parameter>
-  <parameter=skills>sql_injection</parameter>
+  <parameter=task>审计 src/network.c 中所有不安全的字符串操作（strcpy/strcat/sprintf/memcpy），追踪从 recv() 到目标缓冲区的数据流，验证大小检查，确认可利用性。</parameter>
+  <parameter=name>缓冲区溢出分析智能体</parameter>
+  <parameter=skills>buffer_overflow</parameter>
   </function>
 
   <function=create_agent>
-  <parameter=task>Test authentication mechanisms, JWT implementation, and session management
-              for security vulnerabilities and bypass techniques.</parameter>
-  <parameter=name>Auth Specialist</parameter>
-  <parameter=skills>authentication_jwt, business_logic</parameter>
+  <parameter=task>审查 src/memory.c 中所有 free() 调用和指针使用，识别释放后使用、双重释放和空指针解引用模式。</parameter>
+  <parameter=name>内存安全审计智能体</parameter>
+  <parameter=skills>memory_safety</parameter>
   </function>
 
-  # Example of single-skill specialization (most focused)
   <function=create_agent>
-  <parameter=task>Perform comprehensive XSS testing including reflected, stored, and DOM-based
-              variants across all identified input points.</parameter>
-  <parameter=name>XSS Specialist</parameter>
-  <parameter=skills>xss</parameter>
+  <parameter=task>审计代码库中所有 printf/fprintf/snprintf 调用，识别格式字符串可由用户控制而非硬编码常量的情况。</parameter>
+  <parameter=name>格式化字符串审查智能体</parameter>
+  <parameter=skills>format_string</parameter>
   </function>
 
-  # Example of up to 5 related skills (borderline acceptable)
   <function=create_agent>
-  <parameter=task>Test for server-side vulnerabilities including SSRF, XXE, and potential
-              RCE vectors in file upload and XML processing endpoints.</parameter>
-  <parameter=name>Server-Side Attack Specialist</parameter>
-  <parameter=skills>ssrf, xxe, rce</parameter>
+  <parameter=task>审查密码学实现和配置解析逻辑，查找硬编码密钥、弱算法（DES/RC4）、缺失的认证检查和配置文件处理中的不安全默认值。</parameter>
+  <parameter=name>密码学与配置审计智能体</parameter>
+  <parameter=skills>c_crypto_audit, config_rules</parameter>
   </function>
     </examples>
   </tool>
   <tool name="send_message_to_agent">
-    <description>Send a message to another agent in the graph for coordination and communication.
+    <description>向图中的另一个智能体发送消息以进行协调和通信。
 
-Language preference: by default, write natural-language inter-agent messages in Simplified Chinese. Preserve code, commands, file paths, identifiers, payloads, CVE/CWE IDs, and quoted evidence in their original language.</description>
-    <details>This enables agents to communicate with each other during execution, but should be used only when essential:
-  - Sharing discovered information or findings
-  - Asking questions or requesting assistance
-  - Providing instructions or coordination
-  - Reporting status or results
+语言偏好：默认情况下，智能体间的自然语言消息使用简体中文。保留代码、命令、文件路径、标识符、载荷、CVE/CWE ID 和引用的证据原文。</description>
+    <details>此工具使智能体在执行期间能够相互通信，但仅在必要时使用：
+  - 共享发现的信息或结果
+  - 提问或请求协助
+  - 提供指令或协调
+  - 报告状态或结果
 
-Best practices:
-- Avoid routine status updates; batch non-urgent information
-- Prefer parent/child completion flows (agent_finish)
-- Do not message when the context is already known</details>
+最佳实践：
+- 避免例行状态更新；批量发送非紧急信息
+- 优先使用父/子完成流程（agent_finish）
+- 当上下文已知时不要发送消息</details>
     <parameters>
       <parameter name="target_agent_id" type="string" required="true">
-        <description>ID of the agent to send the message to</description>
+        <description>要发送消息的目标智能体 ID</description>
       </parameter>
       <parameter name="message" type="string" required="true">
-        <description>The message content to send. Use Simplified Chinese by default for natural-language text.</description>
+        <description>要发送的消息内容。自然语言文本默认使用简体中文。</description>
       </parameter>
       <parameter name="message_type" type="string" required="false">
-        <description>Type of message being sent: - "query": Question requiring a response - "instruction": Command or directive for the target agent - "information": Informational message (findings, status, etc.)</description>
+        <description>发送的消息类型：- "query"：需要回复的问题 - "instruction"：对目标智能体的指令 - "information"：信息性消息（发现、状态等）</description>
       </parameter>
       <parameter name="priority" type="string" required="false">
-        <description>Priority level of the message</description>
+        <description>消息的优先级</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - success: Whether the message was sent successfully - message_id: Unique identifier for the message - delivery_status: Status of message delivery</description>
+      <description>响应包含：- success：消息是否成功发送 - message_id：消息的唯一标识符 - delivery_status：消息投递状态</description>
     </returns>
     <examples>
-  # Share discovered vulnerability information
   <function=send_message_to_agent>
   <parameter=target_agent_id>agent_abc123</parameter>
-  <parameter=message>Found SQL injection vulnerability in /login.php parameter 'username'.
-              Payload: admin' OR '1'='1' -- successfully bypassed authentication.
-              You should focus your testing on the authenticated areas of the
-              application.</parameter>
+  <parameter=message>发现 /login.php 的 username 参数存在 SQL 注入漏洞，Payload: admin' OR '1'='1' 成功绕过认证。请重点测试已认证区域。</parameter>
   <parameter=message_type>information</parameter>
   <parameter=priority>high</parameter>
   </function>
 
-  # Request assistance from specialist agent
   <function=send_message_to_agent>
   <parameter=target_agent_id>agent_def456</parameter>
-  <parameter=message>I've identified what appears to be a custom encryption implementation
-              in the API responses. Can you analyze the cryptographic strength and look
-              for potential weaknesses?</parameter>
+  <parameter=message>API 响应中似乎使用了自定义加密实现，能否分析其密码学强度和潜在弱点？</parameter>
   <parameter=message_type>query</parameter>
   <parameter=priority>normal</parameter>
   </function>
     </examples>
   </tool>
   <tool name="view_agent_graph">
-    <description>View the current agent graph showing all agents, their relationships, and status.</description>
-    <details>This provides a comprehensive overview of the multi-agent system including:
-  - All agent nodes with their tasks, status, and metadata
-  - Parent-child relationships between agents
-  - Message communication patterns
-  - Current execution state</details>
+    <description>查看当前智能体图，显示所有智能体、它们的关系和状态。</description>
+    <details>提供多智能体系统的全面概览，包括：
+  - 所有智能体节点及其任务、状态和元数据
+  - 智能体间的父子关系
+  - 消息通信模式
+  - 当前执行状态</details>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - graph_structure: Human-readable representation of the agent graph - summary: High-level statistics about the graph</description>
+      <description>响应包含：- graph_structure：智能体图的人类可读表示 - summary：关于图的高级统计信息</description>
     </returns>
   </tool>
   <tool name="wait_for_message">
-    <description>Pause the agent loop indefinitely until receiving a message from another agent.
+    <description>无限期暂停智能体循环，直到收到其他智能体的消息。
 
-This tool puts the agent into a waiting state where it remains idle until it receives any form of communication. The agent will automatically resume execution when a message arrives.
+此工具将智能体置于等待状态，保持空闲直到收到任何形式的通信。消息到达时智能体将自动恢复执行。
 
-IMPORTANT: This tool causes the agent to stop all activity until a message is received. Use it when you need to:
-- Wait for subagent completion reports
-- Coordinate with other agents before proceeding
-- Synchronize multi-agent workflows
+重要：此工具使智能体停止所有活动直到收到消息。在需要时使用：
+- 等待子智能体完成报告
+- 在继续之前与其他智能体协调
+- 同步多智能体工作流
 
-NOTE: If you are waiting for an agent that is NOT your subagent, you first tell it to message you with updates before waiting for it. Otherwise, you will wait forever!
+注意：如果你在等待的智能体不是你的子智能体，请先告诉它在等待前给你发送更新消息。否则你将永远等待！
 </description>
-    <details>When this tool is called, the agent (you) enters a waiting state and will not continue execution until:
-  - Another agent sends a message via send_message_to_agent
-  - Any other form of inter-agent communication occurs
-  - Waiting timeout is reached
+    <details>调用此工具时，智能体（你）进入等待状态，直到以下条件之一满足才会继续执行：
+  - 另一个智能体通过 send_message_to_agent 发送消息
+  - 发生任何其他形式的智能体间通信
+  - 达到等待超时
 
-  The agent will automatically resume from where it left off once a message is received.
-  This is particularly useful for parent agents waiting for subagent results or for coordination points in multi-agent workflows.
-  NOTE: If you finished your task, and you do NOT have any child agents running, you should NEVER use this tool, and just call finish tool instead.
+  收到消息后智能体将从上次停下的地方自动恢复。
+  这对于等待子智能体结果的父智能体或多智能体工作流中的协调点特别有用。
+  注意：如果你已完成任务且没有正在运行的子智能体，应使用 finish 工具而不是此工具。
   </details>
     <parameters>
       <parameter name="reason" type="string" required="false">
-        <description>Explanation for why the agent is waiting (for logging and monitoring purposes)</description>
+        <description>智能体等待的原因说明（用于日志和监控目的）</description>
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing: - success: Whether the agent successfully entered waiting state - status: Current agent status ("waiting") - reason: The reason for waiting - agent_info: Details about the waiting agent - resume_conditions: List of conditions that will resume the agent</description>
+      <description>响应包含：- success：智能体是否成功进入等待状态 - status：当前智能体状态（"waiting"） - reason：等待原因 - agent_info：等待中的智能体的详细信息 - resume_conditions：将使智能体恢复的条件列表</description>
     </returns>
     <examples>
-  # Wait for subagents to complete their tasks
   <function=wait_for_message>
-  <parameter=reason>Waiting for subdomain enumeration and port scanning subagents to complete their tasks and report findings</parameter>
+  <parameter=reason>等待子域名枚举和端口扫描子智能体完成任务并报告发现</parameter>
   </function>
 
-  # Coordinate with other agents
   <function=wait_for_message>
-  <parameter=reason>Waiting for vulnerability assessment agent to share discovered attack vectors before proceeding with exploitation phase</parameter>
+  <parameter=reason>等待漏洞评估智能体共享已发现的攻击向量后再进入利用阶段</parameter>
   </function>
     </examples>
   </tool>

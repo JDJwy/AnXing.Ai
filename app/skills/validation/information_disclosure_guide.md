@@ -1,183 +1,183 @@
 ---
 name: information-disclosure
-description: Information disclosure testing covering error messages, debug endpoints, metadata leakage, and source exposure
+description: 信息泄露测试，涵盖错误消息、调试端点、元数据泄露和源码暴露
 ---
 
-# Information Disclosure
+# 信息泄露
 
-Information leaks accelerate exploitation by revealing code, configuration, identifiers, and trust boundaries. Treat every response byte, artifact, and header as potential intelligence. Minimize, normalize, and scope disclosure across all channels.
+信息泄露通过暴露代码、配置、标识符和信任边界来加速利用。将每个响应字节、工件和头部视为潜在情报。在所有通道上最小化、标准化和限定泄露范围。
 
-## Attack Surface
+## 攻击面
 
-- Errors and exception pages: stack traces, file paths, SQL, framework versions
-- Debug/dev tooling reachable in prod: debuggers, profilers, feature flags
-- DVCS/build artifacts and temp/backup files: .git, .svn, .hg, .bak, .swp, archives
-- Configuration and secrets: .env, phpinfo, appsettings.json, Docker/K8s manifests
-- API schemas and introspection: OpenAPI/Swagger, GraphQL introspection, gRPC reflection
-- Client bundles and source maps: webpack/Vite maps, embedded env, `__NEXT_DATA__`, static JSON
-- Headers and response metadata: Server/X-Powered-By, tracing, ETag, Accept-Ranges, Server-Timing
-- Storage/export surfaces: public buckets, signed URLs, export/download endpoints
-- Observability/admin: /metrics, /actuator, /health, tracing UIs (Jaeger, Zipkin), Kibana, Admin UIs
-- Directory listings and indexing: autoindex, sitemap/robots revealing hidden routes
+- 错误和异常页面：堆栈跟踪、文件路径、SQL、框架版本
+- 生产环境中可达的调试/开发工具：调试器、分析器、特性标志
+- DVCS/构建工件和临时/备份文件：.git、.svn、.hg、.bak、.swp、归档
+- 配置和密钥：.env、phpinfo、appsettings.json、Docker/K8s 清单
+- API 模式和自省：OpenAPI/Swagger、GraphQL 自省、gRPC 反射
+- 客户端包和源码映射：webpack/Vite 映射、嵌入的环境变量、`__NEXT_DATA__`、静态 JSON
+- 头部和响应元数据：Server/X-Powered-By、追踪、ETag、Accept-Ranges、Server-Timing
+- 存储/导出面：公共存储桶、签名 URL、导出/下载端点
+- 可观测性/管理：/metrics、/actuator、/health、追踪 UI（Jaeger、Zipkin）、Kibana、管理 UI
+- 目录列表和索引：autoindex、揭示隐藏路由的 sitemap/robots
 
-## High-Value Surfaces
+## 高价值面
 
-### Errors and Exceptions
+### 错误和异常
 
-- SQL/ORM errors: reveal table/column names, DBMS, query fragments
-- Stack traces: absolute paths, class/method names, framework versions, developer emails
-- Template engine probes: `{{7*7}}`, `${7*7}` identify templating stack
-- JSON/XML parsers: type mismatches leak internal model names
+- SQL/ORM 错误：暴露表/列名、DBMS、查询片段
+- 堆栈跟踪：绝对路径、类/方法名、框架版本、开发者邮箱
+- 模板引擎探测：`{{7*7}}`、`${7*7}` 识别模板栈
+- JSON/XML 解析器：类型不匹配泄露内部模型名
 
-### Debug and Env Modes
+### 调试和环境模式
 
-- Debug pages: Django DEBUG, Laravel Telescope, Rails error pages, Flask/Werkzeug debugger, ASP.NET customErrors Off
-- Profiler endpoints: `/debug/pprof`, `/actuator`, `/_profiler`, custom `/debug` APIs
-- Feature/config toggles exposed in JS or headers
+- 调试页面：Django DEBUG、Laravel Telescope、Rails 错误页面、Flask/Werkzeug 调试器、ASP.NET customErrors Off
+- 分析器端点：`/debug/pprof`、`/actuator`、`/_profiler`、自定义 `/debug` API
+- JS 或头部中暴露的特性/配置开关
 
-### DVCS and Backups
+### DVCS 和备份
 
-- DVCS: `/.git/` (HEAD, config, index, objects), `.svn/entries`, `.hg/store` → reconstruct source and secrets
-- Backups/temp: `.bak`/`.old`/`~`/`.swp`/`.swo`/`.tmp`/`.orig`, db dumps, zipped deployments
-- Build artifacts: dist artifacts containing `.map`, env prints, internal URLs
+- DVCS：`/.git/`（HEAD、config、index、objects）、`.svn/entries`、`.hg/store` → 重建源码和密钥
+- 备份/临时：`.bak`/`.old`/`~`/`.swp`/`.swo`/`.tmp`/`.orig`、数据库转储、压缩部署包
+- 构建工件：包含 `.map`、环境变量打印、内部 URL 的 dist 工件
 
-### Configs and Secrets
+### 配置和密钥
 
-- Classic: web.config, appsettings.json, settings.py, config.php, phpinfo.php
-- Containers/cloud: Dockerfile, docker-compose.yml, Kubernetes manifests, service account tokens
-- Credentials and connection strings; internal hosts and ports; JWT secrets
+- 经典：web.config、appsettings.json、settings.py、config.php、phpinfo.php
+- 容器/云：Dockerfile、docker-compose.yml、Kubernetes 清单、服务账户令牌
+- 凭证和连接字符串；内部主机和端口；JWT 密钥
 
-### API Schemas and Introspection
+### API 模式和自省
 
-- OpenAPI/Swagger: `/swagger`, `/api-docs`, `/openapi.json` — enumerate hidden/privileged operations
-- GraphQL: introspection enabled; field suggestions; error disclosure via invalid fields
-- gRPC: server reflection exposing services/messages
+- OpenAPI/Swagger：`/swagger`、`/api-docs`、`/openapi.json` — 枚举隐藏/特权操作
+- GraphQL：自省已启用；字段建议；通过无效字段泄露错误
+- gRPC：服务端反射暴露服务/消息
 
-### Client Bundles and Maps
+### 客户端包和映射
 
-- Source maps (`.map`) reveal original sources, comments, and internal logic
-- Client env leakage: `NEXT_PUBLIC_`/`VITE_`/`REACT_APP_` variables; embedded secrets
-- `__NEXT_DATA__` and pre-fetched JSON can include internal IDs, flags, or PII
+- 源码映射（`.map`）暴露原始源码、注释和内部逻辑
+- 客户端环境泄露：`NEXT_PUBLIC_`/`VITE_`/`REACT_APP_` 变量；嵌入的密钥
+- `__NEXT_DATA__` 和预取 JSON 可能包含内部 ID、标志或 PII
 
-### Headers and Response Metadata
+### 头部和响应元数据
 
-- Fingerprinting: Server, X-Powered-By, X-AspNet-Version
-- Tracing: X-Request-Id, traceparent, Server-Timing, debug headers
-- Caching oracles: ETag/If-None-Match, Last-Modified/If-Modified-Since, Accept-Ranges/Range
+- 指纹识别：Server、X-Powered-By、X-AspNet-Version
+- 追踪：X-Request-Id、traceparent、Server-Timing、调试头部
+- 缓存验证通道：ETag/If-None-Match、Last-Modified/If-Modified-Since、Accept-Ranges/Range
 
-### Storage and Exports
+### 存储和导出
 
-- Public object storage: S3/GCS/Azure blobs with world-readable ACLs or guessable keys
-- Signed URLs: long-lived, weakly scoped, re-usable across tenants
-- Export/report endpoints returning foreign data sets or unfiltered fields
+- 公共对象存储：S3/GCS/Azure blob 具有全局可读 ACL 或可猜测的键
+- 签名 URL：长期有效、弱作用域、可跨租户重用
+- 导出/报告端点返回外部数据集或未过滤的字段
 
-### Observability and Admin
+### 可观测性和管理
 
-- Metrics: Prometheus `/metrics` exposing internal hostnames, process args
-- Health/config: `/actuator/health`, `/actuator/env`, Spring Boot info endpoints
-- Tracing UIs: Jaeger/Zipkin/Kibana/Grafana exposed without auth
+- 指标：Prometheus `/metrics` 暴露内部主机名、进程参数
+- 健康/配置：`/actuator/health`、`/actuator/env`、Spring Boot info 端点
+- 追踪 UI：Jaeger/Zipkin/Kibana/Grafana 无认证暴露
 
-### Cross-Origin Signals
+### 跨源信号
 
-- Referrer leakage: missing/weak referrer policy leading to path/query/token leaks to third parties
-- CORS: overly permissive Access-Control-Allow-Origin/Expose-Headers revealing data cross-origin; preflight error shapes
+- Referrer 泄露：缺少/弱的 referrer 策略导致路径/查询/令牌泄露给第三方
+- CORS：过于宽松的 Access-Control-Allow-Origin/Expose-Headers 跨源暴露数据；预检错误形态
 
-### File Metadata
+### 文件元数据
 
-- EXIF, PDF/Office properties: authors, paths, software versions, timestamps, embedded objects
+- EXIF、PDF/Office 属性：作者、路径、软件版本、时间戳、嵌入对象
 
-### Cloud Storage
+### 云存储
 
-- S3/GCS/Azure: anonymous listing disabled but object reads allowed; metadata headers leak owner/project identifiers
-- Pre-signed URLs: audience not bound; observe key scope and lifetime in URL params
+- S3/GCS/Azure：匿名列表已禁用但对象读取允许；元数据头部泄露所有者/项目标识符
+- 预签名 URL：受众未绑定；观察 URL 参数中的键范围和生命周期
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Differential Oracles
+### 差异验证通道
 
-- Compare owner vs non-owner vs anonymous for the same resource
-- Track: status, length, ETag, Last-Modified, Cache-Control
-- HEAD vs GET: header-only differences can confirm existence
-- Conditional requests: 304 vs 200 behaviors leak existence/state
+- 比较同一资源的拥有者 vs 非拥有者 vs 匿名
+- 跟踪：状态、长度、ETag、Last-Modified、Cache-Control
+- HEAD vs GET：仅头部的差异可确认存在
+- 条件请求：304 vs 200 行为泄露存在/状态
 
-### CDN and Cache Keys
+### CDN 和缓存键
 
-- Identity-agnostic caches: CDN/proxy keys missing Authorization/tenant headers
-- Vary misconfiguration: user-agent/language vary without auth vary leaks content
-- 206 partial content + stale caches leak object fragments
+- 身份无关缓存：CDN/代理键缺少 Authorization/租户头部
+- Vary 错误配置：user-agent/language vary 不包含 auth vary 导致内容泄露
+- 206 部分内容 + 过期缓存泄露对象片段
 
-### Cross-Channel Mirroring
+### 跨通道镜像
 
-- Inconsistent hardening between REST, GraphQL, WebSocket, and gRPC
-- SSR vs CSR: server-rendered pages omit fields while JSON API includes them
+- REST、GraphQL、WebSocket 和 gRPC 之间的加固不一致
+- SSR vs CSR：服务端渲染页面省略字段，而 JSON API 包含这些字段
 
-## Triage Rubric
+## 分级标准
 
-- **Critical**: Credentials/keys; signed URL secrets; config dumps; unrestricted admin/observability panels
-- **High**: Versions with reachable CVEs; cross-tenant data; caches serving cross-user content
-- **Medium**: Internal paths/hosts enabling LFI/SSRF pivots; source maps revealing hidden endpoints
-- **Low**: Generic headers, marketing versions, intended documentation without exploit path
+- **严重**：凭据/密钥；签名 URL 密钥；配置转储；不受限制的管理/可观测性面板
+- **高**：具有可达 CVE 的版本；跨租户数据；提供跨用户内容的缓存
+- **中**：支持 LFI/SSRF 跳转的内部路径/主机；暴露隐藏端点的源码映射
+- **低**：通用头部、营销版本、无利用路径的预期文档
 
-## Exploitation Chains
+## 利用链
 
-### Credential Extraction
-- DVCS/config dumps exposing secrets (DB, SMTP, JWT, cloud)
-- Keys → cloud control plane access
+### 凭据提取
+- 暴露密钥（数据库、SMTP、JWT、云）的 DVCS/配置转储
+- 密钥 → 云控制平面访问
 
-### Version to CVE
-1. Derive precise component versions from headers/errors/bundles
-2. Map to known CVEs and confirm reachability
-3. Execute minimal proof targeting disclosed component
+### 版本到 CVE
+1. 从头部/错误/包推导精确的组件版本
+2. 映射到已知 CVE 并确认可达性
+3. 针对暴露的组件执行最小利用证明
 
-### Path Disclosure to LFI
-1. Paths from stack traces/templates reveal filesystem layout
-2. Use LFI/traversal to fetch config/keys
+### 路径泄露到 LFI
+1. 来自堆栈跟踪/模板的路径暴露文件系统布局
+2. 使用 LFI/遍历获取配置/密钥
 
-### Schema to Auth Bypass
-1. Schema reveals hidden fields/endpoints
-2. Attempt requests with those fields; confirm missing authorization
+### 模式到认证绕过
+1. 模式暴露隐藏的字段/端点
+2. 使用这些字段尝试请求；确认缺少授权
 
-## Testing Methodology
+## 测试方法
 
-1. **Build channel map** - Web, API, GraphQL, WebSocket, gRPC, mobile, background jobs, exports, CDN
-2. **Establish diff harness** - Compare owner vs non-owner vs anonymous; normalize on status/body length/ETag/headers
-3. **Trigger controlled failures** - Malformed types, boundary values, missing params, alternate content-types
-4. **Enumerate artifacts** - DVCS folders, backups, config endpoints, source maps, client bundles, API docs
-5. **Correlate to impact** - Versions→CVE, paths→LFI/RCE, keys→cloud access, schemas→auth bypass
+1. **构建通道映射** - Web、API、GraphQL、WebSocket、gRPC、移动、后台任务、导出、CDN
+2. **建立差异测试框架** - 比较拥有者 vs 非拥有者 vs 匿名；按状态/响应体长度/ETag/头部标准化
+3. **触发受控失败** - 畸形类型、边界值、缺失参数、替代内容类型
+4. **枚举工件** - DVCS 文件夹、备份、配置端点、源码映射、客户端包、API 文档
+5. **关联到影响** - 版本→CVE、路径→LFI/RCE、密钥→云访问、模式→认证绕过
 
-## Validation
+## 验证
 
-1. Provide raw evidence (headers/body/artifact) and explain exact data revealed
-2. Determine intent: cross-check docs/UX; classify per triage rubric
-3. Attempt minimal, reversible exploitation or present a concrete step-by-step chain
-4. Show reproducibility and minimal request set
-5. Bound scope (user, tenant, environment) and data sensitivity classification
+1. 提供原始证据（头部/响应体/工件）并解释泄露的确切数据
+2. 确定意图：交叉检查文档/UX；按分级标准分类
+3. 尝试最小、可逆的利用或呈现具体的逐步链
+4. 展示可复现性和最小请求集
+5. 界定范围（用户、租户、环境）和数据敏感性分类
 
-## False Positives
+## 误报
 
-- Intentional public docs or non-sensitive metadata with no exploit path
-- Generic errors with no actionable details
-- Redacted fields that do not change differential oracles
-- Version banners with no exposed vulnerable surface and no chain
-- Owner-visible-only details that do not cross identity/tenant boundaries
+- 有意的公开文档或无利用路径的非敏感元数据
+- 无可操作细节的通用错误
+- 不改变差异验证通道的已编辑字段
+- 无暴露脆弱面且无链的版本横幅
+- 不跨越身份/租户边界的仅拥有者可见细节
 
-## Impact
+## 影响
 
-- Accelerated exploitation of RCE/LFI/SSRF via precise versions and paths
-- Credential/secret exposure leading to persistent external compromise
-- Cross-tenant data disclosure through exports, caches, or mis-scoped signed URLs
-- Privacy/regulatory violations and business intelligence leakage
+- 通过精确版本和路径加速 RCE/LFI/SSRF 的利用
+- 凭据/密钥暴露导致持久的外部控制
+- 通过导出、缓存或作用域错误的签名 URL 导致跨租户数据泄露
+- 隐私/监管违规和商业情报泄露
 
-## Pro Tips
+## 专业建议
 
-1. Start with artifacts (DVCS, backups, maps) before payloads; artifacts yield the fastest wins
-2. Normalize responses and diff by digest to reduce noise when comparing roles
-3. Hunt source maps and client data JSON; they often carry internal IDs and flags
-4. Probe caches/CDNs for identity-unaware keys; verify Vary includes Authorization/tenant
-5. Treat introspection and reflection as configuration findings across GraphQL/gRPC
-6. Mine observability endpoints last; they are noisy but high-yield in misconfigured setups
-7. Chain quickly to a concrete risk and stop—proof should be minimal and reversible
+1. 从工件开始（DVCS、备份、映射）再使用载荷；工件带来最快的发现
+2. 标准化响应并通过摘要进行差异分析，以减少角色比较时的噪声
+3. 寻找源码映射和客户端数据 JSON；它们通常携带内部 ID 和标志
+4. 探测缓存/CDN 的身份无关键；验证 Vary 包含 Authorization/租户
+5. 在 GraphQL/gRPC 中将自省和反射视为配置发现
+6. 最后挖掘可观测性端点；它们噪声大但在配置错误的环境中收益高
+7. 快速链式利用到具体风险并停止——证据应最小化和可逆
 
-## Summary
+## 总结
 
-Information disclosure is an amplifier. Convert leaks into precise, minimal exploits or clear architectural risks.
+信息泄露是一种放大器。将泄露转化为精确、最小的利用或清晰的架构风险。

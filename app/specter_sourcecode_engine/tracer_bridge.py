@@ -39,7 +39,6 @@ UNTHROTTLED_EVENT_TYPES = {
     "runtime_missing",
 }
 STAGE_PROGRESS = {
-    "building_rag": 20,
     "running_scan": 40,
     "writing_reports": 80,
 }

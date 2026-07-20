@@ -1,181 +1,181 @@
 ---
 name: race-conditions
-description: Race condition testing for TOCTOU bugs, double-spend, and concurrent state manipulation
+description: 针对 TOCTOU 漏洞、双重支付和并发状态操纵的竞态条件测试
 ---
 
-# Race Conditions
+# 竞态条件
 
-Concurrency bugs enable duplicate state changes, quota bypass, financial abuse, and privilege errors. Treat every read–modify–write and multi-step workflow as adversarially concurrent.
+并发漏洞可导致重复的状态变更、配额绕过、金融滥用和权限错误。应将每个读-改-写操作和多步骤工作流视为存在恶意并发。
 
-## Attack Surface
+## 攻击面
 
-**Read-Modify-Write**
-- Sequences without atomicity or proper locking
+**读-改-写 (Read-Modify-Write)**
+- 缺乏原子性或正确加锁的顺序操作
 
-**Multi-Step Operations**
-- Check → reserve → commit with gaps between phases
+**多步骤操作 (Multi-Step Operations)**
+- 检查 → 预留 → 提交，各阶段之间存在间隙
 
-**Cross-Service Workflows**
-- Sagas, async jobs with eventual consistency
+**跨服务工作流 (Cross-Service Workflows)**
+- Saga 模式、最终一致性的异步任务
 
-**Rate Limits and Quotas**
-- Controls implemented at the edge only
+**速率限制与配额 (Rate Limits and Quotas)**
+- 仅在边缘层实施的控制
 
-## High-Value Targets
+## 高价值目标
 
-- Payments: auth/capture/refund/void; credits/loyalty points; gift cards
-- Coupons/discounts: single-use codes, stacking checks, per-user limits
-- Quotas/limits: API usage, inventory reservations, seat counts, vote limits
-- Auth flows: password reset/OTP consumption, session minting, device trust
-- File/object storage: multi-part finalize, version writes, share-link generation
-- Background jobs: export/import create/finalize endpoints; job cancellation/approve
-- GraphQL mutations and batch operations; WebSocket actions
+- 支付：鉴权/收款/退款/作废；积分/忠诚度点数；礼品卡
+- 优惠券/折扣：一次性使用码，叠加检查，每用户限制
+- 配额/限制：API 用量、库存预留、席位数量、投票限制
+- 认证流程：密码重置/OTP 消费、会话创建、设备信任
+- 文件/对象存储：分段上传完成、版本写入、分享链接生成
+- 后台任务：导出/导入的创建/完成端点；任务取消/审批
+- GraphQL 变更和批量操作；WebSocket 动作
 
-## Reconnaissance
+## 侦察
 
-### Identify Race Windows
+### 识别竞态窗口
 
-- Look for explicit sequences: "check balance then deduct", "verify coupon then apply", "check inventory then purchase"
-- Watch for optimistic concurrency markers: ETag/If-Match, version fields, updatedAt checks
-- Examine idempotency-key support: scope (path vs principal), TTL, and persistence (cache vs DB)
-- Map cross-service steps: when is state written vs published, what retries/compensations exist
+- 寻找显式序列："检查余额然后扣款"、"验证优惠券然后应用"、"检查库存然后购买"
+- 关注乐观并发标记：ETag/If-Match、版本字段、updatedAt 检查
+- 检查幂等键支持：作用域（路径 vs 主体）、TTL 和持久化方式（缓存 vs 数据库）
+- 映射跨服务步骤：状态何时写入 vs 发布，存在哪些重试/补偿机制
 
-### Signals
+### 信号
 
-- Sequential request fails but parallel succeeds
-- Duplicate rows, negative counters, over-issuance, or inconsistent aggregates
-- Distinct response shapes/timings for simultaneous vs sequential requests
-- Audit logs out of order; multiple 2xx for the same intent; missing or duplicate correlation IDs
+- 串行请求失败但并行请求成功
+- 重复行、负数计数器、超额发放或不一致的聚合数据
+- 同步请求与串行请求响应形态/时机存在明显差异
+- 审计日志顺序错乱；同一意图出现多个 2xx 响应；缺失或重复的关联 ID
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Request Synchronization
+### 请求同步
 
-- HTTP/2 multiplexing for tight concurrency; send many requests on warmed connections
-- Last-byte synchronization: hold requests open and release final byte simultaneously
-- Connection warming: pre-establish sessions, cookies, and TLS to remove jitter
+- 利用 HTTP/2 多路复用实现紧密并发；在已预热连接上发送大量请求
+- 最后字节同步：保持请求打开，同时释放最后一个字节
+- 连接预热：预先建立会话、Cookie 和 TLS 以减少抖动
 
-### Idempotency and Dedup Bypass
+### 幂等性与去重绕过
 
-- Reuse the same idempotency key across different principals/paths if scope is inadequate
-- Hit the endpoint before the idempotency store is written (cache-before-commit windows)
-- App-level dedup drops only the response while side effects (emails/credits) still occur
+- 在作用域不足的情况下，跨不同主体/路径重用同一幂等键
+- 在幂等存储写入之前命中端点（缓存先于提交的窗口）
+- 应用层去重仅丢弃响应，但副作用（邮件/积分）仍会发生
 
-### Atomicity Gaps
+### 原子性缺口
 
-- Lost update: read-modify-write increments without atomic DB statements
-- Partial two-phase workflows: success committed before validation completes
-- Unique checks done outside a unique index/upsert: create duplicates under load
+- 丢失更新：读-改-写增量操作未使用原子数据库语句
+- 部分的两阶段工作流：验证完成之前成功已提交
+- 在唯一索引/UPSERT 之外做唯一性检查：负载下产生重复数据
 
-### Cross-Service Races
+### 跨服务竞态
 
-- Saga/compensation timing gaps: execute compensation without preventing the original success path
-- Eventual consistency windows: act in Service B before Service A's write is visible
-- Retry storms: duplicate side effects due to at-least-once delivery without idempotent consumers
+- Saga/补偿时序间隙：执行补偿操作时未阻止原始成功路径
+- 最终一致性窗口：在服务 A 的写入可见之前操作服务 B
+- 重试风暴：由于至少一次投递且消费者非幂等，导致重复副作用
 
-### Rate Limits and Quotas
+### 速率限制与配额
 
-- Per-IP or per-connection enforcement: bypass with multiple IPs/sessions
-- Counter updates not atomic or sharded inconsistently; send bursts before counters propagate
+- 基于 IP 或连接的限制：通过多个 IP/会话绕过
+- 计数器更新非原子性或分片不一致：在计数器传播前发送突发请求
 
-### Optimistic Concurrency Evasion
+### 乐观并发规避
 
-- Omit If-Match/ETag where optional; supply stale versions if server ignores them
-- Version fields accepted but not validated across all code paths (e.g., GraphQL vs REST)
+- 在可选情况下省略 If-Match/ETag；若服务端忽略版本字段则提供过期版本
+- 版本字段被接收但未在所有代码路径中验证（如 GraphQL vs REST）
 
-### Database Isolation
+### 数据库隔离
 
-- Exploit READ COMMITTED/REPEATABLE READ anomalies: phantoms, non-serializable sequences
-- Upsert races: use unique indexes with proper ON CONFLICT/UPSERT or exploit naive existence checks
-- Lock granularity issues: row vs table; application locks held only in-process
+- 利用 READ COMMITTED/REPEATABLE READ 异常：幻读、不可串行化序列
+- UPSERT 竞态：使用带正确 ON CONFLICT/UPSERT 的唯一索引，或利用朴素的存活性检查
+- 锁粒度问题：行锁 vs 表锁；应用层锁仅在进程内持有
 
-### Distributed Locks
+### 分布式锁
 
-- Redis locks without NX/EX or fencing tokens allow multiple winners
-- Locks stored in memory on a single node; bypass by hitting other nodes/regions
+- 没有 NX/EX 或 fencing 令牌的 Redis 锁允许多个赢家
+- 锁存储在单节点内存中；通过访问其他节点/区域绕过
 
-## Bypass Techniques
+## 绕过技巧
 
-- Distribute across IPs, sessions, and user accounts to evade per-entity throttles
-- Switch methods/content-types/endpoints that trigger the same state change via different code paths
-- Intentionally trigger timeouts to provoke retries that cause duplicate side effects
-- Degrade the target (large payloads, slow endpoints) to widen race windows
+- 分散到不同 IP、会话和用户账号以规避单实体限流
+- 切换方法/内容类型/端点，通过不同代码路径触发相同的状态变更
+- 故意触发超时以引发重试，造成重复副作用
+- 降低目标性能（大载荷、慢端点）以扩大竞态窗口
 
-## Special Contexts
+## 特殊场景
 
 ### GraphQL
 
-- Parallel mutations and batched operations may bypass per-mutation guards
-- Ensure resolver-level idempotency and atomicity
-- Persisted queries and aliases can hide multiple state changes in one request
+- 并行变更和批量操作可能绕过每次变更的防护
+- 确保解析器级别的幂等性和原子性
+- 持久化查询和别名可在单个请求中隐藏多个状态变更
 
 ### WebSocket
 
-- Per-message authorization and idempotency must hold
-- Concurrent emits can create duplicates if only the handshake is checked
+- 每条消息的鉴权和幂等性必须成立
+- 若仅检查握手阶段，并发发送可产生重复
 
-### Files and Storage
+### 文件与存储
 
-- Parallel finalize/complete on multi-part uploads can create duplicate or corrupted objects
-- Re-use pre-signed URLs concurrently
+- 分段上传上的并行完成操作可产生重复或损坏的对象
+- 并发重用预签名 URL
 
-### Auth Flows
+### 认证流程
 
-- Concurrent consumption of one-time tokens (reset codes, magic links) to mint multiple sessions
-- Verify consume is atomic
+- 一次性令牌（重置码、魔法链接）的并发消费导致创建多个会话
+- 验证消费操作是原子性的
 
-## Chaining Attacks
+## 链式攻击
 
-- Race + Business logic: violate invariants (double-refund, limit slicing)
-- Race + IDOR: modify or read others' resources before ownership checks complete
-- Race + CSRF: trigger parallel actions from a victim to amplify effects
-- Race + Caching: stale caches re-serve privileged states after concurrent changes
+- 竞态 + 业务逻辑：违反不变性（双重退款、限额切片）
+- 竞态 + IDOR：在所有权检查完成前修改或读取他人资源
+- 竞态 + CSRF：从受害者处触发并行操作以放大效果
+- 竞态 + 缓存：并发变更后，过期缓存重新提供特权状态
 
-## Testing Methodology
+## 测试方法
 
-1. **Model invariants** - Conservation of value, uniqueness, maximums for each workflow
-2. **Identify reads/writes** - Where they occur (service, DB, cache)
-3. **Baseline** - Single requests to establish expected behavior
-4. **Concurrent requests** - Issue parallel requests with identical inputs; observe deltas
-5. **Scale and synchronize** - Ramp up parallelism, use HTTP/2, align timing (last-byte sync)
-6. **Cross-channel** - Test across web, API, GraphQL, WebSocket
-7. **Confirm durability** - Verify state changes persist and are reproducible
+1. **建立不变性模型** - 每个工作流的值守恒、唯一性、最大值
+2. **识别读写点** - 它们发生在何处（服务、数据库、缓存）
+3. **基线测试** - 单次请求以确定预期行为
+4. **并发请求** - 发送具有相同输入的并行请求；观察差异
+5. **扩展同步** - 提升并行度，使用 HTTP/2，对齐时序（最后字节同步）
+6. **跨通道** - 在 Web、API、GraphQL、WebSocket 间测试
+7. **确认持久性** - 验证状态变更持久化且可重现
 
-## Validation
+## 验证
 
-1. Single request denied; N concurrent requests succeed where only 1 should
-2. Durable state change proven (ledger entries, inventory counts, role/flag changes)
-3. Reproducible under controlled synchronization (HTTP/2, last-byte sync) across multiple runs
-4. Evidence across channels (e.g., REST and GraphQL) if applicable
-5. Include before/after state and exact request set used
+1. 单次请求被拒绝；N 次并发请求中本应只有 1 次成功却全部成功
+2. 证明存在持久化状态变更（账本条目、库存计数、角色/标志变更）
+3. 在受控同步（HTTP/2、最后字节同步）下跨多次运行可重现
+4. 跨通道证据（如 REST 和 GraphQL）如适用
+5. 包含前后状态以及使用的精确请求集
 
-## False Positives
+## 误报
 
-- Truly idempotent operations with enforced ETag/version checks or unique constraints
-- Serializable transactions or correct advisory locks/queues
-- Visual-only glitches without durable state change
-- Rate limits that reject excess with atomic counters
+- 真正的幂等操作，带有强制的 ETag/版本检查或唯一约束
+- 可串行化事务或正确的咨询锁/队列
+- 仅有视觉异常而无持久化状态变更
+- 使用原子计数器拒绝超额请求的速率限制
 
-## Impact
+## 影响
 
-- Financial loss (double spend, over-issuance of credits/refunds)
-- Policy/limit bypass (quotas, single-use tokens, seat counts)
-- Data integrity corruption and audit trail inconsistencies
-- Privilege or role errors due to concurrent updates
+- 经济损失（双重支付、超额发放积分/退款）
+- 策略/限制绕过（配额、一次性令牌、席位数量）
+- 数据完整性破坏和审计线索不一致
+- 因并发更新导致的权限或角色错误
 
-## Pro Tips
+## 专业建议
 
-1. Favor HTTP/2 with warmed connections; add last-byte sync for precision
-2. Start small (N=5–20), then scale; too much noise can mask the window
-3. Target read–modify–write code paths and endpoints with idempotency keys
-4. Compare REST vs GraphQL vs WebSocket; protections often differ
-5. Look for cross-service gaps (queues, jobs, webhooks) and retry semantics
-6. Check unique constraints and upsert usage; avoid relying on pre-insert checks
-7. Use correlation IDs and logs to prove concurrent interleaving
-8. Widen windows by adding server load or slow backend dependencies
-9. Validate on production-like latency; some races only appear under real load
-10. Document minimal, repeatable request sets that demonstrate durable impact
+1. 优先使用 HTTP/2 和预热连接；加入最后字节同步以提高精度
+2. 从小规模开始（N=5–20），再逐步扩大；过多噪声可能掩盖窗口
+3. 针对读-改-写代码路径和带有幂等键的端点
+4. 对比 REST vs GraphQL vs WebSocket；防护措施往往不同
+5. 寻找跨服务缺口（队列、任务、Webhook）和重试语义
+6. 检查唯一约束和 UPSERT 的使用；避免依赖插入前检查
+7. 使用关联 ID 和日志证明并发交错
+8. 通过增加服务器负载或依赖慢速后端来扩大窗口
+9. 在接近生产环境的延迟下验证；某些竞态仅在真实负载下出现
+10. 记录能证明持久化影响的最小可重复请求集
 
-## Summary
+## 总结
 
-Concurrency safety is a property of every path that mutates state. If any path lacks atomicity, proper isolation, or idempotency, parallel requests will eventually break invariants.
+并发安全是每个变更状态路径的属性。如果任何路径缺乏原子性、适当的隔离或幂等性，并行请求最终将破坏不变性。

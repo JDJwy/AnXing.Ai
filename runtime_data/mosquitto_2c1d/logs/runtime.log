@@ -1,0 +1,26 @@
+2026-07-15 17:17:22 | INFO | __main__ | 事件=scan_start 说明=启动扫描执行 字段=run_name=mosquitto_2c1d,targets=1
+2026-07-15 17:17:22 | INFO | cli.cli | 事件=scan_config 说明=初始化扫描配置
+2026-07-15 17:17:22 | INFO | cli.cli | 事件=sandbox_retention 说明=沙箱容器保留策略 字段=preserve_container=True
+2026-07-15 17:17:22 | INFO | cli.cli | 事件=root_skills 说明=Root技能加载策略 字段=skills=['root_agent', 'c_project']
+2026-07-15 17:17:22 | INFO | cli.cli | 事件=scan_mode 说明=扫描模式 字段=mode=c_project
+2026-07-15 17:17:22 | INFO | core.ai_gateway.memory_compressor | 事件=memory_compressor_init 说明=压缩器初始化 字段=model=deepseek/deepseek-v4-flash,ctx_window=40000,max_tokens=32000,recent_msgs=10,chunk_size=5
+2026-07-15 17:17:22 | INFO | app.skills | Loaded skill: root_agent -> root_agent (mode=c_project)
+2026-07-15 17:17:22 | INFO | app.skills | Loaded skill: c_project -> c_project (mode=c_project)
+2026-07-15 17:17:22 | ERROR | core.ai_gateway.prompt_builder | 事件=prompt_load 说明=加载 system prompt 失败 字段=error='system_prompt.jinja' not found in search paths: '/home/lenovo/publish/github/Specter_sourcecode_agent_engine-0714/prompts', '/home/lenovo/publish/github/Specter_sourcecode_agent_engine-0714/app/prompts', '/home/lenovo/publish/github/Specter_sourcecode_agent_engine-0714/app/skills'
+2026-07-15 17:17:22 | INFO | app.agents.base_agent | 事件=agent_graph_register 说明=代理注册到图结构 字段=agent_id=agent_d5c6f477,parent_id=None,name=Root Agent,agent_type=SpecterAgent
+2026-07-15 17:17:22 | INFO | core.sandbox.docker_runtime | 事件=sandbox_create 说明=准备创建沙箱 字段=scan_id=mosquitto_2c1d,agent_id=agent_d5c6f477
+2026-07-15 17:17:22 | INFO | core.sandbox.docker_runtime | 事件=container_create_needed 说明=未发现可用容器，准备创建 字段=container_name=specter-scan-mosquitto_2c1d
+2026-07-15 17:17:22 | INFO | core.sandbox.docker_runtime | 事件=container_create 说明=启动容器 字段=container_name=specter-scan-mosquitto_2c1d,image=specter-sandbox-ubuntu:latest,attempt=1
+2026-07-15 17:17:22 | INFO | core.sandbox.docker_runtime | 事件=container_created 说明=容器创建成功 字段=container_id=9f60e65a0239b1641d587f5f10558ed7938ec0f8413ed7b4bc3b61c6ef236c63,container_name=specter-scan-mosquitto_2c1d
+2026-07-15 17:17:22 | INFO | core.sandbox.docker_runtime | 事件=tool_server_wait 说明=等待工具服务健康检查 字段=health_url=http://127.0.0.1:45751/health,retries=30,timeout=5
+2026-07-15 17:17:27 | INFO | core.sandbox.docker_runtime | 事件=tool_server_ready 说明=工具服务健康检查通过 字段=elapsed_s=5
+2026-07-15 17:17:27 | INFO | core.sandbox.docker_runtime | 事件=sandbox_copy_source 说明=复制本地目录到沙箱 字段=index=1,source=/home/lenovo/mosquitto,target=mosquitto
+2026-07-15 17:17:28 | INFO | core.sandbox.docker_runtime | 事件=sandbox_ready 说明=沙箱就绪 字段=workspace_id=9f60e65a0239b1641d587f5f10558ed7938ec0f8413ed7b4bc3b61c6ef236c63,api_url=http://127.0.0.1:45751,tool_server_port=45751
+2026-07-15 17:17:28 | INFO | app.agents.base_agent | 事件=agent_loop 说明=主agent进入第1轮迭代 字段=累计总轮次=1
+2026-07-15 17:17:28 | INFO | core.ai_gateway.session_engine | 事件=conversation_request 说明=本次请求消息摘要
+    total_chars: 248
+    total_tokens: 73
+2026-07-15 17:17:28 | INFO | core.ai_gateway.session_engine | 事件=llm_call_start 说明=开始调用大模型 字段=model=deepseek/deepseek-v4-flash,agent_id=agent_d5c6f477,iteration=1,attempt=1/4,messages=3,timeout=600
+2026-07-15 17:17:29 | INFO | core.ops_signal.scan_journal | 📊 Essential scan data saved to: /home/lenovo/publish/github/Specter_sourcecode_agent_engine-0714/reports/mosquitto_2c1d
+2026-07-15 17:17:29 | INFO | core.ops_signal.scan_journal | 📊 Essential scan data saved to: /home/lenovo/publish/github/Specter_sourcecode_agent_engine-0714/reports/mosquitto_2c1d
+2026-07-15 17:17:29 | INFO | core.sandbox.docker_runtime | 事件=sandbox_cleanup_skip 说明=退出时保留沙箱容器 字段=container_name=specter-scan-mosquitto_2c1d,scan_id=mosquitto_2c1d

@@ -1,178 +1,178 @@
 ---
 name: business-logic
-description: Business logic testing for workflow bypass, state manipulation, and domain invariant violations
+description: 针对工作流绕过、状态篡改和领域不变性违反的业务逻辑测试
 ---
 
-# Business Logic Flaws
+# 业务逻辑缺陷
 
-Business logic flaws exploit intended functionality to violate domain invariants: move money without paying, exceed limits, retain privileges, or bypass reviews. They require a model of the business, not just payloads.
+业务逻辑缺陷利用预期功能来违反领域不变性：不付款转移资金、超出限额、保留权限或绕过审核。它们需要业务模型，而不仅仅是攻击载荷。
 
-## Attack Surface
+## 攻击面
 
-- Financial logic: pricing, discounts, payments, refunds, credits, chargebacks
-- Account lifecycle: signup, upgrade/downgrade, trial, suspension, deletion
-- Authorization-by-logic: feature gates, role transitions, approval workflows
-- Quotas/limits: rate/usage limits, inventory, entitlements, seat licensing
-- Multi-tenant isolation: cross-organization data or action bleed
-- Event-driven flows: jobs, webhooks, sagas, compensations, idempotency
+- 财务逻辑：定价、折扣、支付、退款、积分、拒付
+- 账户生命周期：注册、升级/降级、试用、暂停、注销
+- 基于逻辑的授权：功能开关、角色转换、审批工作流
+- 配额/限制：速率/用量限制、库存、权益、席位许可
+- 多租户隔离：跨组织的数据或操作泄漏
+- 事件驱动流：任务、Webhook、Saga、补偿、幂等性
 
-## High-Value Targets
+## 高价值目标
 
-- Pricing/cart: price locks, quote to order, tax/shipping computation
-- Discount engines: stacking, mutual exclusivity, scope (cart vs item), once-per-user enforcement
-- Payments: auth/capture/void/refund sequences, partials, split tenders, chargebacks, idempotency keys
-- Credits/gift cards/vouchers: issuance, redemption, reversal, expiry, transferability
-- Subscriptions: proration, upgrade/downgrade, trial extension, seat counts, meter reporting
-- Refunds/returns/RMAs: multi-item partials, restocking fees, return window edges
-- Admin/staff operations: impersonation, manual adjustments, credit/refund issuance, account flags
-- Quotas/limits: daily/monthly usage, inventory reservations, feature usage counters
+- 定价/购物车：价格锁定、报价转订单、税费/运费计算
+- 折扣引擎：叠加、互斥、作用域（购物车级别 vs 商品级别）、每人一次强制
+- 支付：授权/捕获/作废/退款序列、部分退款、分账支付、拒付、幂等键
+- 积分/礼品卡/代金券：发放、兑换、撤销、过期、可转让性
+- 订阅：按比例分配、升级/降级、试用延期、席位数量、计量报告
+- 退款/退货/RMA：多商品部分退款、补货费、退货窗口边界
+- 管理员/运营操作：模拟、手动调整、信用/退款发放、账户标记
+- 配额/限制：日/月用量、库存预留、功能使用计数器
 
-## Reconnaissance
+## 侦察
 
-### Workflow Mapping
+### 工作流映射
 
-- Derive endpoints from the UI and proxy/network logs; map hidden/undocumented API calls, especially finalize/confirm endpoints
-- Identify tokens/flags: stepToken, paymentIntentId, orderStatus, reviewState, approvalId; test reuse across users/sessions
-- Document invariants: conservation of value (ledger balance), uniqueness (idempotency), monotonicity (non-decreasing counters), exclusivity (one active subscription)
+- 从UI和代理/网络日志中推导端点；发现隐藏/未记录的API调用，特别是最终确认/确认端点
+- 识别令牌/标记：stepToken、paymentIntentId、orderStatus、reviewState、approvalId；测试跨用户/会话的复用
+- 记录不变性：价值守恒（账本余额）、唯一性（幂等性）、单调性（非递减计数器）、排他性（一个有效订阅）
 
-### Input Surface
+### 输入面
 
-- Hidden fields and client-computed totals; server must recompute on trusted sources
-- Alternate encodings and shapes: arrays instead of scalars, objects with unexpected keys, null/empty/0/negative, scientific notation
-- Business selectors: currency, locale, timezone, tax region; vary to trigger rounding and ruleset changes
+- 隐藏字段和客户端计算的总额；服务器必须在可信源上重新计算
+- 替代编码和形状：数组代替标量、含意外键的对象、null/空/0/负数、科学计数法
+- 业务选择器：货币、区域设置、时区、税务区域；变化以触发舍入和规则集变更
 
-### State and Time Axes
+### 状态和时间轴
 
-- Replays: resubmit stale finalize/confirm requests
-- Out-of-order: call finalize before verify; refund before capture; cancel after ship
-- Time windows: end-of-day/month cutovers, daylight saving, grace periods, trial expiry edges
+- 重放：重新提交过期的最终确认/确认请求
+- 乱序：在验证前调用最终确认；在捕获前退款；在发货后取消
+- 时间窗口：日/月末切换、夏令时、宽限期、试用到期边界
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### State Machine Abuse
+### 状态机滥用
 
-- Skip or reorder steps via direct API calls; verify server enforces preconditions on each transition
-- Replay prior steps with altered parameters (e.g., swap price after approval but before capture)
-- Split a single constrained action into many sub-actions under the threshold (limit slicing)
+- 通过直接API调用跳过或重排序步骤；验证服务器在每个转换上强制执行前置条件
+- 使用更改的参数重放之前的步骤（例如，在批准后但在捕获前调换价格）
+- 将单个受限操作拆分为多个低于阈值的子操作（限额切片）
 
-### Concurrency and Idempotency
+### 并发与幂等性
 
-- Parallelize identical operations to bypass atomic checks (create, apply, redeem, transfer)
-- Abuse idempotency: key scoped to path but not principal → reuse other users' keys; or idempotency stored only in cache
-- Message reprocessing: queue workers re-run tasks on retry without idempotent guards; cause duplicate fulfillment/refund
+- 并行执行相同操作以绕过原子性检查（创建、应用、兑换、转移）
+- 滥用幂等性：键作用域绑定到路径但不绑定到主体 → 复用其他用户的键；或幂等性仅存储在缓存中
+- 消息重处理：队列工作器在重试时无幂等防护地重新运行任务；导致重复履行/退款
 
-### Numeric and Currency
+### 数字与货币
 
-- Floating point vs decimal rounding; rounding/truncation favoring attacker at boundaries
-- Cross-currency arbitrage: buy in currency A, refund in B at stale rates; tax rounding per-item vs per-order
-- Negative amounts, zero-price, free shipping thresholds, minimum/maximum guardrails
+- 浮点数与十进制舍入的比较；在边界处有利于攻击者的舍入/截断
+- 跨币种套利：用币种A购买，以过期汇率用币种B退款；逐个商品与整单的税费舍入差异
+- 负数金额、零价格、免运费门槛、最小/最大防护
 
-### Quotas, Limits, and Inventory
+### 配额、限制与库存
 
-- Off-by-one and time-bound resets (UTC vs local); pre-warm at T-1s and post-fire at T+1s
-- Reservation/hold leaks: reserve multiple, complete one, release not enforced; backorder logic inconsistencies
-- Distributed counters without strong consistency enabling double-consumption
+- 差一错误和基于时间的重置（UTC vs 本地）；在T-1秒预热和在T+1秒后触发
+- 预留/持有泄漏：预留多个，完成一个，释放未强制执行；缺货逻辑不一致
+- 分布式计数器缺乏强一致性导致双重消耗
 
-### Refunds and Chargebacks
+### 退款与拒付
 
-- Double-refund: refund via UI and support tool; refund partials summing above captured amount
-- Refund after benefits consumed (downloaded digital goods, shipped items) due to missing post-consumption checks
+- 双重退款：通过UI和支持工具退款；部分退款之和超过已捕获金额
+- 消费权益后（已下载数字商品、已发货商品）仍可退款，缺少消费后检查
 
-### Feature Gates and Roles
+### 功能开关与角色
 
-- Feature flags enforced client-side or at edge but not in core services; toggle names guessed or fallback to default-enabled
-- Role transitions leaving stale capabilities (retain premium after downgrade; retain admin endpoints after demotion)
+- 功能标记在客户端或边缘强制执行，但核心服务未强制执行；开关名称被猜测或回退至默认启用
+- 角色转换后残留过期的能力（降级后仍保留高级权限；降职后仍保留管理员端点）
 
-## Advanced Techniques
+## 高级技术
 
-### Event-Driven Sagas
+### 事件驱动Saga
 
-- Saga/compensation gaps: trigger compensation without original success; or execute success twice without compensation
-- Outbox/Inbox patterns missing idempotency → duplicate downstream side effects
-- Cron/backfill jobs operating outside request-time authorization; mutate state broadly
+- Saga/补偿缺口：在无原始成功的情况下触发补偿；或成功执行两次而无补偿
+- Outbox/Inbox模式缺少幂等性 → 重复的下游副作用
+- Cron/回填任务在请求时授权之外操作；大规模变更状态
 
-### Microservices Boundaries
+### 微服务边界
 
-- Cross-service assumption mismatch: one service validates total, another trusts line items; alter between calls
-- Header trust: internal services trusting X-Role or X-User-Id from untrusted edges
-- Partial failure windows: two-phase actions where phase 1 commits without phase 2, leaving exploitable intermediate state
+- 跨服务假设不匹配：一个服务验证总额，另一个信任行项目；在调用之间篡改
+- 头信任：内部服务信任来自不可信边缘的X-Role或X-User-Id
+- 部分失败窗口：两阶段操作中阶段一已提交但阶段二未执行，留下可利用的中间状态
 
-### Multi-Tenant Isolation
+### 多租户隔离
 
-- Tenant-scoped counters and credits updated without tenant key in the where-clause; leak across orgs
-- Admin aggregate views allowing actions that impact other tenants due to missing per-tenant enforcement
+- 租户范围计数器和积分在WHERE子句中缺少租户键的情况下更新；跨组织泄漏
+- 管理员聚合视图允许因缺少每租户强制执行而影响其他租户的操作
 
-## Bypass Techniques
+## 绕过技术
 
-- Content-type switching (JSON/form/multipart) to hit different code paths
-- Method alternation (GET performing state change; overrides via X-HTTP-Method-Override)
-- Client recomputation: totals, taxes, discounts computed on client and accepted by server
-- Cache/gateway differentials: stale decisions from CDN/APIM that are not identity-aware
+- Content-type切换（JSON/表单/multipart）以命中不同的代码路径
+- 方法替换（GET执行状态变更；通过X-HTTP-Method-Override覆盖）
+- 客户端重新计算：由客户端计算并被服务器接受的总额、税费、折扣
+- 缓存/网关差异：来自CDN/APIM的过期决策未感知身份
 
-## Special Contexts
+## 特殊场景
 
-### E-commerce
+### 电子商务
 
-- Stack incompatible discounts via parallel apply; remove qualifying item after discount applied; retain free shipping after cart changes
-- Modify shipping tier post-quote; abuse returns to keep product and refund
+- 通过并行应用叠加不兼容的折扣；应用折扣后移除符合条件的商品；购物车变更后保留免运费
+- 报价后修改配送等级；滥用退货机制保留商品并退款
 
-### Banking/Fintech
+### 银行/金融科技
 
-- Split transfers to bypass per-transaction threshold; schedule vs instant path inconsistencies
-- Exploit grace periods on holds/authorizations to withdraw again before settlement
+- 拆分转账以绕过每笔交易阈值；预约与即时路径的不一致性
+- 利用持有/授权上的宽限期在结算前再次提款
 
 ### SaaS/B2B
 
-- Seat licensing: race seat assignment to exceed purchased seats; stale license checks in background tasks
-- Usage metering: report late or duplicate usage to avoid billing or to over-consume
+- 席位许可：竞争性席位分配以超过已购买席位；后台任务中的过期许可证检查
+- 用量计量：延迟或重复上报用量以避免计费或过度消费
 
-## Chaining Attacks
+## 链式攻击
 
-- Business logic + race: duplicate benefits before state updates
-- Business logic + IDOR: operate on others' resources once a workflow leak reveals IDs
-- Business logic + CSRF: force a victim to complete a sensitive step sequence
+- 业务逻辑 + 竞争条件：在状态更新前重复获取权益
+- 业务逻辑 + IDOR：一旦工作流泄漏暴露ID，便对他人资源进行操作
+- 业务逻辑 + CSRF：强制受害者完成敏感步骤序列
 
-## Testing Methodology
+## 测试方法论
 
-1. **Enumerate state machine** - Per critical workflow (states, transitions, pre/post-conditions); note invariants
-2. **Build Actor × Action × Resource matrix** - Unauth, basic user, premium, staff/admin; identify actions per role
-3. **Test transitions** - Step skipping, repetition, reordering, late mutation
-4. **Introduce variance** - Time, concurrency, channel (mobile/web/API/GraphQL), content-types
-5. **Validate persistence boundaries** - All services, queues, and jobs re-enforce invariants
+1. **枚举状态机** - 针对每个关键工作流（状态、转换、前置/后置条件）；记录不变性
+2. **构建操作者 × 操作 × 资源矩阵** - 未认证、普通用户、高级用户、管理员/员工；识别每个角色的操作
+3. **测试转换** - 跳过步骤、重复、重排序、后期篡改
+4. **引入变量** - 时间、并发、渠道（移动端/Web/API/GraphQL）、Content-type
+5. **验证持久化边界** - 所有服务、队列和任务都重新强制执行不变性
 
-## Validation
+## 验证
 
-1. Show an invariant violation (e.g., two refunds for one charge, negative inventory, exceeding quotas)
-2. Provide side-by-side evidence for intended vs abused flows with the same principal
-3. Demonstrate durability: the undesired state persists and is observable in authoritative sources (ledger, emails, admin views)
-4. Quantify impact per action and at scale (unit loss × feasible repetitions)
+1. 展示不变性违反（例如，一笔收费两次退款、负库存、超出配额）
+2. 提供同一主体下预期流程与被滥用流程的对比证据
+3. 证明持久性：非期望状态持续存在，并在权威源（账本、邮件、管理视图）中可观测
+4. 量化每次操作的影响以及规模化后的影响（单位损失 × 可行重复次数）
 
-## False Positives
+## 误报
 
-- Promotional behavior explicitly allowed by policy (documented free trials, goodwill credits)
-- Visual-only inconsistencies with no durable or exploitable state change
-- Admin-only operations with proper audit and approvals
+- 策略明确允许的促销行为（文档化的免费试用、善意积分）
+- 仅有视觉不一致而无持久或可利用的状态变更
+- 仅有管理员可执行且具有适当审计和审批的操作
 
-## Impact
+## 影响
 
-- Direct financial loss (fraud, arbitrage, over-refunds, unpaid consumption)
-- Regulatory/contractual violations (billing accuracy, consumer protection)
-- Denial of inventory/services to legitimate users through resource exhaustion
-- Privilege retention or unauthorized access to premium features
+- 直接财务损失（欺诈、套利、过度退款、未付费消费）
+- 监管/合同违规（计费准确性、消费者保护）
+- 通过资源耗尽导致合法用户无法获得库存/服务
+- 权限保留或未经授权访问高级功能
 
-## Pro Tips
+## 专业技巧
 
-1. Start from invariants and ledgers, not UI—prove conservation of value breaks
-2. Test with time and concurrency; many bugs only appear under pressure
-3. Recompute totals server-side; never accept client math—flag when you observe otherwise
-4. Treat idempotency and retries as first-class: verify key scope and persistence
-5. Probe background workers and webhooks separately; they often skip auth and rule checks
-6. Validate role/feature gates at the service that mutates state, not only at the edge
-7. Explore end-of-period edges (month-end, trial end, DST) for rounding and window issues
-8. Use minimal, auditable PoCs that demonstrate durable state change and exact loss
-9. Chain with authorization tests (IDOR/Function-level access) to magnify impact
-10. When in doubt, map the state machine; gaps appear where transitions lack server-side guards
+1. 从不变性和账本出发，而非UI——证明价值守恒被打破
+2. 结合时间和并发进行测试；许多漏洞仅在压力下才显现
+3. 在服务端重新计算总额；永远不要接受客户端的计算结果——如观察到相反情况请标记
+4. 将幂等性和重试视为一等公民：验证键的作用域和持久性
+5. 单独探测后台工作器和Webhook；它们经常跳过认证和规则检查
+6. 在进行状态变更的服务上验证角色/功能开关，而不仅仅是在边缘层
+7. 探索期末边界（月末、试用期结束、夏令时）以发现舍入和窗口问题
+8. 使用最小化、可审计的PoC来展示持久的状态变更和精确损失
+9. 与授权测试（IDOR/功能级访问控制）链式结合以放大影响
+10. 如有疑问，绘制状态机图；缺少服务端防护的转换处就会出现缺口
 
-## Summary
+## 总结
 
-Business logic security is the enforcement of domain invariants under adversarial sequencing, timing, and inputs. If any step trusts the client or prior steps, expect abuse.
+业务逻辑安全是在对抗性序列、时序和输入下对领域不变性的强制执行。如果任何步骤信任客户端或先前步骤，即可预期被滥用。

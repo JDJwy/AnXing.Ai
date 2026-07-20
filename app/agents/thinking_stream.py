@@ -16,8 +16,6 @@ _SECRET_PATTERNS = (
 )
 _PROMPT_HINT_PATTERNS = (
     re.compile(r"(?i)^\s*you are "),
-    re.compile(r"(?i)<function>"),
-    re.compile(r"(?i)</function>"),
     re.compile(r"(?i)tool schema"),
 )
 

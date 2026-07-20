@@ -162,8 +162,8 @@ def calculate_cvss_and_severity(
     except Exception:
         import logging
 
-        logging.exception("Failed to calculate CVSS")
-        return 7.5, "high", ""
+        logging.warning("事件=cvss_calculation_failed 说明=CVSS计算失败，使用默认值5.0(Medium)。这表示报告参数可能有问题。")
+        return 5.0, "medium", ""
     else:
         return base_score, severity, vector
 
@@ -253,12 +253,19 @@ def create_vulnerability_report(  # noqa: PLR0912
     poc_description: str,
     poc_script_code: str,
     remediation_steps: str,
-    cvss_breakdown: str,
+    attack_vector: str,
+    attack_complexity: str,
+    privileges_required: str,
+    user_interaction: str,
+    scope: str,
+    confidentiality: str,
+    integrity: str,
+    availability: str,
     endpoint: str | None = None,
     method: str | None = None,
     cve: str | None = None,
     cwe: str | None = None,
-    code_locations: str | None = None,
+    code_locations: Any = None,
 ) -> dict[str, Any]:
     validation_errors = _validate_required_fields(
         title=title,
@@ -271,13 +278,34 @@ def create_vulnerability_report(  # noqa: PLR0912
         remediation_steps=remediation_steps,
     )
 
-    parsed_cvss = parse_cvss_xml(cvss_breakdown)
-    if not parsed_cvss:
-        validation_errors.append("cvss: could not parse CVSS breakdown XML")
-    else:
-        validation_errors.extend(_validate_cvss_parameters(**parsed_cvss))
+    # CVSS: 直接使用 8 个独立参数构建 parsed_cvss
+    parsed_cvss = {
+        "attack_vector": attack_vector,
+        "attack_complexity": attack_complexity,
+        "privileges_required": privileges_required,
+        "user_interaction": user_interaction,
+        "scope": scope,
+        "confidentiality": confidentiality,
+        "integrity": integrity,
+        "availability": availability,
+    }
+    validation_errors.extend(_validate_cvss_parameters(**parsed_cvss))
 
-    parsed_locations = parse_code_locations_xml(code_locations) if code_locations else None
+    # code_locations: 兼容 list（新 JSON 格式）和 str（旧 XML 格式）
+    # 注意：arg_transformer 可能将 XML 字符串错误地转为单元素 list，
+    # 所以需要检查 list 元素是否为 dict（正确 JSON）还是 str（被误转的 XML）
+    if isinstance(code_locations, list):
+        if code_locations and isinstance(code_locations[0], dict):
+            parsed_locations = code_locations
+        elif code_locations and isinstance(code_locations[0], str):
+            # arg_transformer 误将 XML 字符串转为单元素 list，需要恢复
+            parsed_locations = parse_code_locations_xml(code_locations[0])
+        else:
+            parsed_locations = code_locations if code_locations else None
+    elif isinstance(code_locations, str):
+        parsed_locations = parse_code_locations_xml(code_locations)
+    else:
+        parsed_locations = None
 
     if parsed_locations:
         validation_errors.extend(_validate_code_locations(parsed_locations))
@@ -295,7 +323,6 @@ def create_vulnerability_report(  # noqa: PLR0912
     if validation_errors:
         return {"success": False, "message": "Validation failed", "errors": validation_errors}
 
-    assert parsed_cvss is not None
     cvss_score, severity, cvss_vector = calculate_cvss_and_severity(**parsed_cvss)
     raw_method = str(method).strip() if method is not None else None
     normalized_method = _normalize_vulnerability_method(raw_method)

@@ -29,15 +29,8 @@ def get_specter_resource_path(*parts: str) -> Path:
     head = parts[0]
     tail = parts[1:]
 
-    if head == "agents":
-        prompt_root = root / "app" / "prompts"
-        agent_dir = prompt_root / "agents" / Path(*tail)
-        if agent_dir.exists():
-            return agent_dir
-        direct_agent_dir = prompt_root / Path(*tail)
-        if direct_agent_dir.exists():
-            return direct_agent_dir
-        return prompt_root
+    if head == "prompts":
+        return (root / "app" / "prompts").joinpath(*tail)
 
     if head == "skills":
         return (root / "app" / "skills").joinpath(*tail)

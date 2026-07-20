@@ -1,10 +1,7 @@
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Sequence
 
 
 ROOT_AGENT_SKILL = "root_agent"
-OWASP_ROUTER_SKILL = "owasp_router"
-_CODE_TARGET_TYPES = {"repository", "local_code"}
 
 
 def _stable_dedupe(skills: Sequence[str]) -> list[str]:
@@ -18,21 +15,32 @@ def _stable_dedupe(skills: Sequence[str]) -> list[str]:
     return deduped
 
 
-def _has_code_targets(targets: Sequence[Mapping[str, Any]] | None) -> bool:
-    if not targets:
-        return False
+def _get_mode_base_skills(mode_name: str) -> list[str]:
+    """获取模式的 base_skills，懒加载避免循环导入。"""
+    try:
+        from app.modes import get_mode
 
-    for target in targets:
-        target_type = target.get("type")
-        if isinstance(target_type, str) and target_type in _CODE_TARGET_TYPES:
-            return True
+        mode_config = get_mode(mode_name)
+        if mode_config and mode_config.base_skills:
+            return list(mode_config.base_skills)
+    except Exception:
+        pass
+    return []
 
-    return False
 
+def derive_root_skills(
+    targets: Sequence[dict[str, object]] | None = None,
+    mode_name: str = "c_project",
+) -> list[str]:
+    """根据模式推导 Root Agent 的初始技能。
 
-def derive_root_skills(targets: Sequence[Mapping[str, Any]] | None = None) -> list[str]:
+    Args:
+        targets: 扫描目标列表（暂未使用，预留扩展）。
+        mode_name: 当前模式名称。
+
+    Returns:
+        去重后的技能名称列表，至少包含 ROOT_AGENT_SKILL。
+    """
     skills = [ROOT_AGENT_SKILL]
-    if _has_code_targets(targets):
-        skills.append(OWASP_ROUTER_SKILL)
+    skills.extend(_get_mode_base_skills(mode_name))
     return _stable_dedupe(skills)
-

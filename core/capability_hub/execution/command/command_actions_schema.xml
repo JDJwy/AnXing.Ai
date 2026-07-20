@@ -1,39 +1,39 @@
 <tools>
   <tool name="terminal_execute">
-    <description>Execute a bash command in a persistent terminal session. The terminal maintains state (environment variables, current directory, running processes) between commands.</description>
+    <description>在持久终端会话中执行 bash 命令。终端在命令之间维护状态（环境变量、当前目录、运行进程）。</description>
     <parameters>
       <parameter name="command" type="string" required="true">
-        <description>The bash command to execute. Can be empty to check output of running commands (will wait for timeout period to collect output).
+        <description>要执行的 bash 命令。可以为空以检查正在运行的命令的输出（将等待超时期间收集输出）。
 
-        Supported special keys and sequences (based on official tmux key names):
-        - Control sequences: C-c, C-d, C-z, C-a, C-e, C-k, C-l, C-u, C-w, etc. (also ^c, ^d, etc.)
-        - Navigation keys: Up, Down, Left, Right, Home, End
-        - Page keys: PageUp, PageDown, PgUp, PgDn, PPage, NPage
-        - Function keys: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12
-        - Special keys: Enter, Escape, Space, Tab, BTab, BSpace, DC, IC
-        - Note: Use official tmux names (BSpace not Backspace, DC not Delete, IC not Insert, Escape not Esc)
-        - Meta/Alt sequences: M-key (e.g., M-f, M-b) - tmux official modifier
-        - Shift sequences: S-key (e.g., S-F6, S-Tab, S-Left)
-        - Combined modifiers: C-S-key, C-M-key, S-M-key, etc.
+        支持的特殊键和序列（基于官方 tmux 键名）：
+        - 控制序列：C-c、C-d、C-z、C-a、C-e、C-k、C-l、C-u、C-w 等（也可用 ^c、^d 等）
+        - 导航键：Up、Down、Left、Right、Home、End
+        - 翻页键：PageUp、PageDown、PgUp、PgDn、PPage、NPage
+        - 功能键：F1、F2、F3、F4、F5、F6、F7、F8、F9、F10、F11、F12
+        - 特殊键：Enter、Escape、Space、Tab、BTab、BSpace、DC、IC
+        - 注意：使用官方 tmux 名称（BSpace 而非 Backspace，DC 而非 Delete，IC 而非 Insert，Escape 而非 Esc）
+        - Meta/Alt 序列：M-key（例如 M-f、M-b）- tmux 官方修饰符
+        - Shift 序列：S-key（例如 S-F6、S-Tab、S-Left）
+        - 组合修饰符：C-S-key、C-M-key、S-M-key 等
 
-        Special keys work automatically - no need to set is_input=true for keys like C-c, C-d, etc.
-        These are useful for interacting with vim, emacs, REPLs, and other interactive applications.</description>
+        特殊键自动工作——无需为 C-c、C-d 等键设置 is_input=true。
+        这些对于与 vim、emacs、REPL 和其他交互式应用程序交互非常有用。</description>
       </parameter>
       <parameter name="is_input" type="boolean" required="false">
-        <description>If true, the command is sent as input to a currently running process. If false (default), the command is executed as a new bash command.
-        Note: Special keys (C-c, C-d, etc.) automatically work when a process is running - you don't need to set is_input=true for them.
-        Use is_input=true for regular text input to running processes.</description>
+        <description>如果为 true，命令作为输入发送给当前正在运行的进程。如果为 false（默认），命令作为新 bash 命令执行。
+        注意：特殊键（C-c、C-d 等）在进程运行时自动工作——不需要为它们设置 is_input=true。
+        对正在运行的进程进行常规文本输入时使用 is_input=true。</description>
       </parameter>
       <parameter name="timeout" type="number" required="false">
-        <description>Optional timeout in seconds for command execution. CAPPED AT 60 SECONDS. If not provided, uses default wait (30s). On timeout, the command keeps running and the tool returns with status 'running'. For truly long-running tasks, prefer backgrounding with '&'.</description>
+        <description>命令执行的可选超时时间（秒）。上限为 60 秒。如果未提供，使用默认等待时间（30秒）。超时时，命令继续运行，工具返回状态为'running'。真正的长时间运行任务，建议使用'&'后台执行。</description>
       </parameter>
       <parameter name="terminal_id" type="string" required="false">
-        <description>Identifier for the terminal session. Defaults to "default". Use different IDs to manage multiple concurrent terminal sessions.</description>
+        <description>终端会话的标识符。默认为"default"。使用不同的 ID 管理多个并发终端会话。</description>
       </parameter>
       <parameter name="no_enter" type="boolean" required="false">
-        <description>If true, don't automatically add Enter/newline after the command. Useful for:
-        - Interactive prompts where you want to send keys without submitting
-        - Navigation keys in full-screen applications
+        <description>如果为 true，不在命令后自动添加 Enter/换行。适用于：
+        - 想要发送按键而不提交的交互式提示
+        - 全屏应用程序中的导航键
 
         Examples:
         - terminal_execute("gg", is_input=true, no_enter=true)  # Vim: go to top
@@ -42,55 +42,51 @@
       </parameter>
     </parameters>
     <returns type="Dict[str, Any]">
-      <description>Response containing:
-      - content: Command output
-      - exit_code: Exit code of the command (only for completed commands)
-      - command: The executed command
-      - terminal_id: The terminal session ID
-      - status: Command status ('completed' or 'running')
-      - working_dir: Current working directory after command execution</description>
+      <description>响应包含：
+      - content：命令输出
+      - exit_code：命令的退出码（仅对已完成命令）
+      - command：已执行的命令
+      - terminal_id：终端会话 ID
+      - status：命令状态（'completed' 或 'running'）
+      - working_dir：命令执行后的当前工作目录</description>
     </returns>
     <notes>
-  Important usage rules:
-  1. PERSISTENT SESSION: The terminal maintains state between commands. Environment variables,
-     current directory, and running processes persist across multiple tool calls.
+  重要使用规则：
+  1. 持久会话：终端在命令之间维护状态。环境变量、当前目录和运行中的进程在多次工具调用间持续存在。
 
-  2. COMMAND EXECUTION:
-     - AVOID: Long pipelines, complex bash scripts, or convoluted one-liners
-     - Break complex operations into multiple simple tool calls for clarity and debugging
-     - For multiple commands, prefer separate tool calls over chaining with && or ;
+  2. 命令执行：
+     - 避免：长管道、复杂 bash 脚本或冗长单行命令
+     - 将复杂操作拆分为多个简单工具调用，便于清晰和调试
+     - 多个命令时，优先使用独立工具调用而非 && 或 ; 链接
 
-  3. LONG-RUNNING COMMANDS:
-     - Commands never get killed automatically - they keep running in background
-     - Set timeout to control how long to wait for output before returning
-     - For daemons/servers or very long jobs, append '&' to run in background
-     - Use empty command "" to check progress (waits for timeout period to collect output)
-     - Use C-c, C-d, C-z to interrupt processes (works automatically, no is_input needed)
+  3. 长时间运行命令：
+     - 命令永远不会被自动终止——它们在后台持续运行
+     - 设置 timeout 控制返回前等待输出的时间
+     - 守护进程/服务器或超长任务，在命令末尾加 '&' 后台运行
+     - 使用空命令 "" 检查进度（等待 timeout 期间收集输出）
+     - 使用 C-c、C-d、C-z 中断进程（自动生效，无需 is_input）
 
-  4. TIMEOUT HANDLING:
-     - Timeout controls how long to wait before returning current output (max 60s cap)
-     - Commands are NEVER killed on timeout - they keep running
-     - After timeout, you can run new commands or check progress with empty command
-     - On timeout, status is 'running'; on completion, status is 'completed'
+  4. 超时处理：
+     - timeout 控制等待多久后返回当前输出（上限 60 秒）
+     - 命令在超时后不会被终止——它们继续运行
+     - 超时后可以运行新命令或用空命令检查进度
+     - 超时时状态为 'running'；完成时状态为 'completed'
 
-  5. MULTIPLE TERMINALS: Use different terminal_id values to run multiple concurrent sessions.
+  5. 多终端：使用不同的 terminal_id 运行多个并发会话。
 
-  6. INTERACTIVE PROCESSES:
-     - Special keys (C-c, C-d, etc.) work automatically when a process is running
-     - Use is_input=true for regular text input to running processes like:
-       * Interactive shells, REPLs, or prompts
-       * Long-running applications waiting for input
-       * Background processes that need interaction
-     - Use no_enter=true for stuff like Vim navigation, password typing, or multi-step commands
+  6. 交互式进程：
+     - 特殊键（C-c、C-d 等）在进程运行时自动生效
+     - 对运行中的进程输入常规文本时使用 is_input=true：
+       * 交互式 shell、REPL 或提示符
+       * 等待输入的长时间运行应用
+       * 需要交互的后台进程
+     - 对 Vim 导航、密码输入或多步命令使用 no_enter=true
 
-  7. WORKING DIRECTORY: The terminal tracks and returns the current working directory.
-     Use absolute paths or cd commands to change directories as needed.
+  7. 工作目录：终端跟踪并返回当前工作目录。使用绝对路径或 cd 命令切换目录。
 
-  8. OUTPUT HANDLING: Large outputs are automatically truncated. The tool provides
-     the most relevant parts of the output for analysis.
+  8. 输出处理：大输出会自动截断。工具提供最相关的输出部分供分析。
     </notes>
     <examples>
-  # Execute a simple command
   <function=terminal_execute>
   <parameter=command>ls -la</parameter>
   </function>
@@ -101,47 +97,39 @@ pwd
 ls -la</parameter>
   </function>
 
-  # Run a command with custom timeout
   <function=terminal_execute>
   <parameter=command>npm install</parameter>
   <parameter=timeout>60</parameter>
   </function>
 
-  # Check progress of running command (waits for timeout to collect output)
   <function=terminal_execute>
   <parameter=command></parameter>
   <parameter=timeout>5</parameter>
   </function>
 
-  # Start a background service
   <function=terminal_execute>
   <parameter=command>python app.py > server.log 2>&1 &</parameter>
   </function>
 
-  # Interact with a running process
   <function=terminal_execute>
   <parameter=command>y</parameter>
   <parameter=is_input>true</parameter>
   </function>
 
-  # Interrupt a running process (special keys work automatically)
   <function=terminal_execute>
   <parameter=command>C-c</parameter>
   </function>
 
-  # Send Escape key (use official tmux name)
   <function=terminal_execute>
   <parameter=command>Escape</parameter>
   <parameter=is_input>true</parameter>
   </function>
 
-  # Use a different terminal session
   <function=terminal_execute>
   <parameter=command>python3</parameter>
   <parameter=terminal_id>python_session</parameter>
   </function>
 
-  # Send input to Python REPL in specific session
   <function=terminal_execute>
   <parameter=command>print("Hello World")</parameter>
   <parameter=is_input>true</parameter>

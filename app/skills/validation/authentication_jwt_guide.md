@@ -1,156 +1,156 @@
 ---
 name: authentication-jwt
-description: JWT and OIDC security testing covering token forgery, algorithm confusion, and claim manipulation
+description: 涵盖令牌伪造、算法混淆和声明操控的 JWT 与 OIDC 安全测试
 ---
 
-# Authentication / JWT / OIDC
+# 认证 / JWT / OIDC
 
-JWT/OIDC failures often enable token forgery, token confusion, cross-service acceptance, and durable account takeover. Do not trust headers, claims, or token opacity without strict validation bound to issuer, audience, key, and context.
+JWT/OIDC 漏洞往往会导致令牌伪造、令牌混淆、跨服务接受以及持久的帐户接管。不要信任标头、声明或令牌的不透明性，除非已严格验证并将其绑定到颁发者、受众、密钥和上下文。
 
-## Attack Surface
+## 攻击面
 
-- Web/mobile/API authentication using JWT (JWS/JWE) and OIDC/OAuth2
-- Access vs ID tokens, refresh tokens, device/PKCE/Backchannel flows
-- First-party and microservices verification, gateways, and JWKS distribution
+- 使用 JWT（JWS/JWE）和 OIDC/OAuth2 的 Web/移动端/API 认证
+- 访问令牌与 ID 令牌、刷新令牌、设备/PKCE/Backchannel 流程
+- 第一方与微服务验证、网关及 JWKS 分发
 
-## Reconnaissance
+## 侦察
 
-### Endpoints
+### 端点
 
-- Well-known: `/.well-known/openid-configuration`, `/oauth2/.well-known/openid-configuration`
-- Keys: `/jwks.json`, rotating key endpoints, tenant-specific JWKS
-- Auth: `/authorize`, `/token`, `/introspect`, `/revoke`, `/logout`, device code endpoints
-- App: `/login`, `/callback`, `/refresh`, `/me`, `/session`, `/impersonate`
+- 知名端点：`/.well-known/openid-configuration`、`/oauth2/.well-known/openid-configuration`
+- 密钥端点：`/jwks.json`、轮转密钥端点、租户特定 JWKS
+- 认证端点：`/authorize`、`/token`、`/introspect`、`/revoke`、`/logout`、设备码端点
+- 应用端点：`/login`、`/callback`、`/refresh`、`/me`、`/session`、`/impersonate`
 
-### Token Features
+### 令牌特征
 
-- Headers: `{"alg":"RS256","kid":"...","typ":"JWT","jku":"...","x5u":"...","jwk":{...}}`
-- Claims: `{"iss":"...","aud":"...","azp":"...","sub":"user","scope":"...","exp":...,"nbf":...,"iat":...}`
-- Formats: JWS (signed), JWE (encrypted). Note unencoded payload option (`"b64":false`) and critical headers (`"crit"`)
+- 标头：`{"alg":"RS256","kid":"...","typ":"JWT","jku":"...","x5u":"...","jwk":{...}}`
+- 声明：`{"iss":"...","aud":"...","azp":"...","sub":"user","scope":"...","exp":...,"nbf":...,"iat":...}`
+- 格式：JWS（已签名）、JWE（已加密）。注意未编码载荷选项（`"b64":false`）和关键标头（`"crit"`）
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Signature Verification
+### 签名验证
 
-- RS256→HS256 confusion: change alg to HS256 and use the RSA public key as HMAC secret if algorithm is not pinned
-- "none" algorithm acceptance: set `"alg":"none"` and drop the signature if libraries accept it
-- ECDSA malleability/misuse: weak verification settings accepting non-canonical signatures
+- RS256→HS256 混淆：如果算法未固定，将 alg 改为 HS256，并使用 RSA 公钥作为 HMAC 密钥
+- "none" 算法接受：设 `"alg":"none"` 并删除签名（若库接受）
+- ECDSA 可延展性/误用：接受非规范签名的弱验证设置
 
-### Header Manipulation
+### 标头操控
 
-- **kid injection**: path traversal `../../../../keys/prod.key`, SQL/command/template injection in key lookup, or pointing to world-readable files
-- **jku/x5u abuse**: host attacker-controlled JWKS/X509 chain; if not pinned/whitelisted, server fetches and trusts attacker keys
-- **jwk header injection**: embed attacker JWK in header; some libraries prefer inline JWK over server-configured keys
-- **SSRF via remote key fetch**: exploit JWKS URL fetching to reach internal hosts
+- **kid 注入**：路径遍历 `../../../../keys/prod.key`、密钥查找中的 SQL/命令/模板注入，或指向全局可读的文件
+- **jku/x5u 滥用**：托管攻击者控制的 JWKS/X509 证书链；若未固定/白名单，服务器会获取并信任攻击者的密钥
+- **jwk 标头注入**：在标头中嵌入攻击者 JWK；部分库优先使用内联 JWK 而非服务器配置的密钥
+- **通过远程密钥获取进行 SSRF**：利用 JWKS URL 获取功能访问内部主机
 
-### Key and Cache Issues
+### 密钥与缓存问题
 
-- JWKS caching TTL and key rollover: accept obsolete keys; race rotation windows; missing kid pinning → accept any matching kty/alg
-- Mixed environments: same secrets across dev/stage/prod; key reuse across tenants or services
-- Fallbacks: verification succeeds when kid not found by trying all keys or no keys (implementation bugs)
+- JWKS 缓存 TTL 与密钥轮转：接受已过期的密钥；竞态利用轮转窗口；缺少 kid 固定 → 接受任何匹配的 kty/alg
+- 混合环境：开发/预发布/生产环境使用相同密钥；跨租户或跨服务复用密钥
+- 回退行为：因实现缺陷，kid 未找到时通过尝试所有密钥或不使用密钥即验证通过
 
-### Claims Validation Gaps
+### 声明验证缺口
 
-- iss/aud/azp not enforced: cross-service token reuse; accept tokens from any issuer or wrong audience
-- scope/roles fully trusted from token: server does not re-derive authorization; privilege inflation via claim edits when signature checks are weak
-- exp/nbf/iat not enforced or large clock skew tolerance; accept long-expired or not-yet-valid tokens
-- typ/cty not enforced: accept ID token where access token required (token confusion)
+- iss/aud/azp 未强制校验：跨服务复用令牌；接受来自任意颁发者或错误受众的令牌
+- scope/roles 完全信任令牌中的值：服务器未重新推导授权；签名检查薄弱时通过编辑声明实现权限提升
+- exp/nbf/iat 未强制校验或时钟偏差容忍度过大；接受已过期很久或尚未生效的令牌
+- typ/cty 未强制校验：在需要访问令牌的地方接受 ID 令牌（令牌混淆）
 
-### Token Confusion and OIDC
+### 令牌混淆与 OIDC
 
-- Access vs ID token swap: use ID token against APIs when they only verify signature but not audience/typ
-- OIDC mix-up: redirect_uri and client mix-ups causing tokens for Client A to be redeemed at Client B
-- PKCE downgrades: missing S256 requirement; accept plain or absent code_verifier
-- State/nonce weaknesses: predictable or missing → CSRF/logical interception of login
-- Device/Backchannel flows: codes and tokens accepted by unintended clients or services
+- 访问令牌与 ID 令牌互换：使用 ID 令牌访问仅验证签名而不验证 audience/typ 的 API
+- OIDC mix-up：redirect_uri 和客户端混淆导致客户端 A 的令牌在客户端 B 处被兑付
+- PKCE 降级：缺少 S256 要求；接受明文或缺失的 code_verifier
+- State/nonce 弱点：可预测或缺失 → CSRF/登录逻辑劫持
+- Device/Backchannel 流程：代码和令牌被非预期的客户端或服务接受
 
-### Refresh and Session
+### 刷新令牌与会话
 
-- Refresh token rotation not enforced: reuse old refresh token indefinitely; no reuse detection
-- Long-lived JWTs with no revocation: persistent access post-logout
-- Session fixation: bind new tokens to attacker-controlled session identifiers or cookies
+- 刷新令牌轮转未强制实施：无限期复用旧刷新令牌；无重用检测
+- 无撤销机制的长寿 JWT：登出后仍持久可访问
+- 会话固定：将新令牌绑定到攻击者控制的会话标识符或 Cookie
 
-### Transport and Storage
+### 传输与存储
 
-- Token in localStorage/sessionStorage: susceptible to XSS exfiltration; cookie vs header trade-offs with SameSite/CSRF
-- Insecure CORS: wildcard origins with credentialed requests expose tokens and protected responses
-- TLS and cookie flags: missing Secure/HttpOnly; lack of mTLS or DPoP/"cnf" binding permits replay from another device
+- 令牌存储在 localStorage/sessionStorage：易受 XSS 窃取；Cookie 与标头在 SameSite/CSRF 上的权衡
+- 不安全的 CORS：通配符源搭配带凭据的请求，暴露令牌和受保护的响应
+- TLS 与 Cookie 标志：缺少 Secure/HttpOnly；缺少 mTLS 或 DPoP/"cnf" 绑定允许从其他设备重放
 
-## Advanced Techniques
+## 高级技术
 
-### Microservices and Gateways
+### 微服务与网关
 
-- Audience mismatch: internal services verify signature but ignore aud → accept tokens for other services
-- Header trust: edge or gateway injects X-User-Id; backend trusts it over token claims
-- Asynchronous consumers: workers process messages with bearer tokens but skip verification on replay
+- 受众不匹配：内部服务验证签名但忽略 aud → 接受面向其他服务的令牌
+- 标头信任：边缘或网关注入 X-User-Id；后端信任其值而忽略令牌声明
+- 异步消费者：工作进程使用 Bearer 令牌处理消息，但在重放时跳过验证
 
-### JWS Edge Cases
+### JWS 边界情况
 
-- Unencoded payload (b64=false) with crit header: libraries mishandle verification paths
-- Nested JWT (JWT-in-JWT) verification order errors; outer token accepted while inner claims ignored
+- 带有 crit 标头的未编码载荷（b64=false）：库在验证路径上处理不当
+- 嵌套 JWT（JWT 中包含 JWT）验证顺序错误；外部令牌被接受而内部声明被忽略
 
-## Special Contexts
+## 特殊上下文
 
-### Mobile
+### 移动端
 
-- Deep-link/redirect handling bugs leak codes/tokens; insecure WebView bridges exposing tokens
-- Token storage in plaintext files/SQLite/Keychain/SharedPrefs; backup/adb accessible
+- 深度链接/重定向处理漏洞泄露代码/令牌；不安全的 WebView 桥接暴露令牌
+- 令牌以纯文本文件/SQLite/Keychain/SharedPrefs 存储；可通过备份/adb 访问
 
-### SSO Federation
+### SSO 联合
 
-- Misconfigured trust between multiple IdPs/SPs, mixed metadata, or stale keys lead to acceptance of foreign tokens
+- 多个 IdP/SP 之间的信任配置错误、混合元数据或过期密钥，导致接受外部令牌
 
-## Chaining Attacks
+## 链式攻击
 
-- XSS → token theft → replay across services with weak audience checks
-- SSRF → fetch private JWKS → sign tokens accepted by internal services
-- Host header poisoning → OIDC redirect_uri poisoning → code capture
-- IDOR in sessions/impersonation endpoints → mint tokens for other users
+- XSS → 令牌窃取 → 在受众检查薄弱的服务间重放
+- SSRF → 获取私有 JWKS → 签名的令牌被内部服务接受
+- Host 标头投毒 → OIDC redirect_uri 投毒 → 代码捕获
+- 会话/模拟端点中的 IDOR → 为其他用户生成令牌
 
-## Testing Methodology
+## 测试方法论
 
-1. **Inventory issuers/consumers** - Identity providers, API gateways, services, mobile/web clients
-2. **Capture tokens** - Access and ID tokens for multiple roles; note header, claims, signature
-3. **Map verification endpoints** - `/.well-known`, `/jwks.json`
-4. **Build matrix** - Token Type × Audience × Service; attempt cross-use
-5. **Mutate components** - Headers (alg, kid, jku/x5u/jwk), claims (iss/aud/azp/sub/exp), signatures
-6. **Verify enforcement** - What is actually checked vs assumed
+1. **清点颁发者/消费者** - 身份提供者、API 网关、服务、移动端/Web 客户端
+2. **捕获令牌** - 多个角色的访问令牌和 ID 令牌；记录标头、声明、签名
+3. **映射验证端点** - `/.well-known`、`/jwks.json`
+4. **构建矩阵** - 令牌类型 × 受众 × 服务；尝试交叉使用
+5. **变异组件** - 标头（alg、kid、jku/x5u/jwk）、声明（iss/aud/azp/sub/exp）、签名
+6. **验证强制校验** - 实际检查了什么 vs 假设检查了什么
 
-## Validation
+## 验证
 
-1. Show forged or cross-context token acceptance (wrong alg, wrong audience/issuer, or attacker-signed JWKS)
-2. Demonstrate access token vs ID token confusion at an API
-3. Prove refresh token reuse without rotation detection or revocation
-4. Confirm header abuse (kid/jku/x5u/jwk) leading to key selection under attacker control
-5. Provide owner vs non-owner evidence with identical requests differing only in token context
+1. 展示伪造或跨上下文令牌被接受（错误的 alg、错误的 audience/issuer，或攻击者签名的 JWKS）
+2. 演示在 API 上访问令牌与 ID 令牌混淆
+3. 证明刷新令牌在无轮转检测或撤销的情况下被重用
+4. 确认标头滥用（kid/jku/x5u/jwk）导致密钥选择受攻击者控制
+5. 提供所有者与非所有者的证据，请求除令牌上下文外完全相同
 
-## False Positives
+## 误报
 
-- Token rejected due to strict audience/issuer enforcement
-- Key pinning with JWKS whitelist and TLS validation
-- Short-lived tokens with rotation and revocation on logout
-- ID token not accepted by APIs that require access tokens
+- 因严格的 audience/issuer 强制校验导致令牌被拒绝
+- 使用 JWKS 白名单和 TLS 验证的密钥固定
+- 短寿命令牌，登出时进行轮转和撤销
+- 需要访问令牌的 API 不接受 ID 令牌
 
-## Impact
+## 影响
 
-- Account takeover and durable session persistence
-- Privilege escalation via claim manipulation or cross-service acceptance
-- Cross-tenant or cross-application data access
-- Token minting by attacker-controlled keys or endpoints
+- 帐户接管和持久会话持久化
+- 通过声明操控或跨服务接受实现权限提升
+- 跨租户或跨应用的数据访问
+- 使用攻击者控制的密钥或端点生成令牌
 
-## Pro Tips
+## 专业提示
 
-1. Pin verification to issuer and audience; log and diff claim sets across services
-2. Attempt RS256→HS256 and "none" first only if algorithm pinning is unclear; otherwise focus on header key control (kid/jku/x5u/jwk)
-3. Test token reuse across all services; many backends only check signature, not audience/typ
-4. Exploit JWKS caching and rotation races; try retired keys and missing kid fallbacks
-5. Exercise OIDC flows with PKCE/state/nonce variants and mixed clients; look for mix-up
-6. Try DPoP/mTLS absence to replay tokens from different devices
-7. Treat refresh as its own surface: rotation, reuse detection, and audience scoping
-8. Validate every acceptance path: gateway, service, worker, WebSocket, and gRPC
-9. Favor minimal PoCs that clearly show cross-context acceptance and durable access
-10. When in doubt, assume verification differs per stack (mobile vs web vs gateway) and test each
+1. 将验证固定到颁发者和受众；跨服务记录并比对声明集合
+2. 仅在算法固定不明确时优先尝试 RS256→HS256 和 "none"；否则专注于标头密钥控制（kid/jku/x5u/jwk）
+3. 在所有服务中测试令牌重用；许多后端仅检查签名而不检查 audience/typ
+4. 利用 JWKS 缓存和轮转竞态；尝试已废弃的密钥和缺失 kid 时的回退
+5. 使用 PKCE/state/nonce 变体和混合客户端测试 OIDC 流程；寻找 mix-up
+6. 尝试缺失 DPoP/mTLS 的情况，从不同设备重放令牌
+7. 将刷新令牌视为独立的攻击面：轮转、重用检测和受众范围限定
+8. 验证每一个接受路径：网关、服务、工作进程、WebSocket 和 gRPC
+9. 倾向于能够清晰展示跨上下文接受和持久访问的最小化 PoC
+10. 如有疑问，假设不同技术栈（移动端 vs Web 端 vs 网关）的验证方式不同，分别测试
 
-## Summary
+## 总结
 
-Verification must bind the token to the correct issuer, audience, key, and client context on every acceptance path. Any missing binding enables forgery or confusion.
+验证必须在每一个接受路径上将令牌绑定到正确的颁发者、受众、密钥和客户端上下文。任何缺失的绑定都会导致伪造或混淆。

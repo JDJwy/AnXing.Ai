@@ -8,22 +8,14 @@ from typing import TYPE_CHECKING, Any, Optional
 if TYPE_CHECKING:
     from core.ops_signal.scan_journal import Tracer
 
-from jinja2 import (
-    Environment,
-    FileSystemLoader,
-    select_autoescape,
-)
-
 from app.config import Config
 from core.ai_gateway import LLM, LLMConfig, LLMRequestFailedError
 from core.ai_gateway.memory_compressor import _extract_message_text, _get_message_tokens
 from core.ai_gateway.utils import clean_content
 from core.sandbox import SandboxInitializationError
 from core.capability_hub import process_tool_invocations
-from core.foundation.resource_paths import get_specter_resource_path
 
 from .iteration_budget import SharedIterationBudget, SharedIterationCounter
-from .rag_capability import resolve_scan_rag_capability
 from .state import AgentState
 from .thinking_stream import create_agent_thinking_stream
 
@@ -47,7 +39,6 @@ def _normalize_skill_names(skills: Any) -> list[str]:
 
 class AgentMeta(type):
     agent_name: str
-    jinja_env: Environment
 
     def __new__(cls, name: str, bases: tuple[type, ...], attrs: dict[str, Any]) -> type:
         new_cls = super().__new__(cls, name, bases, attrs)
@@ -55,21 +46,14 @@ class AgentMeta(type):
         if name == "BaseAgent":
             return new_cls
 
-        prompt_dir = get_specter_resource_path("agents", name)
-
         new_cls.agent_name = name
-        new_cls.jinja_env = Environment(
-            loader=FileSystemLoader(prompt_dir),
-            autoescape=select_autoescape(enabled_extensions=(), default_for_string=False),
-        )
 
         return new_cls
 
 
 class BaseAgent(metaclass=AgentMeta):
-    max_iterations = 300
+    max_iterations = 200
     agent_name: str = ""
-    jinja_env: Environment
     default_llm_config: LLMConfig | None = None
 
     def __init__(self, config: dict[str, Any]):
@@ -123,10 +107,7 @@ class BaseAgent(metaclass=AgentMeta):
             tracer=tracer,
         )
         if self.state.parent_id is None:
-            rag_capability = resolve_scan_rag_capability()
-            self.state.update_context("rag_available", bool(rag_capability.get("rag_available")))
-            self.state.update_context("rag_health_status", rag_capability.get("rag_health_status"))
-            self.state.update_context("rag_disabled_reason", rag_capability.get("rag_disabled_reason"))
+            pass
 
         if tracer:
             initial_skills = _normalize_skill_names(getattr(self.llm_config, "skills", None))
@@ -145,20 +126,6 @@ class BaseAgent(metaclass=AgentMeta):
                     args=scan_config,
                 )
                 tracer.update_tool_execution(execution_id=exec_id, status="completed", result={})
-                rag_exec_id = tracer.log_tool_execution_start(
-                    agent_id=self.state.agent_id,
-                    tool_name="rag_health_check",
-                    args={},
-                )
-                tracer.update_tool_execution(
-                    execution_id=rag_exec_id,
-                    status="completed",
-                    result={
-                        "rag_available": bool(self.state.context.get("rag_available")),
-                        "rag_health_status": self.state.context.get("rag_health_status"),
-                        "rag_disabled_reason": self.state.context.get("rag_disabled_reason"),
-                    },
-                )
 
             else:
                 exec_id = tracer.log_tool_execution_start(
@@ -220,6 +187,11 @@ class BaseAgent(metaclass=AgentMeta):
             agents_graph_actions._root_agent_id = self.state.agent_id
 
     def _consume_agent_iteration_budget(self, tracer: Optional["Tracer"]) -> bool:
+        # 如果本轮是工具重试（不消耗新的迭代预算），直接返回 True
+        if self.state.context.get("retry_in_progress"):
+            self.state.context["retry_in_progress"] = False
+            return True
+
         snapshot = self.shared_iteration_budget.consume()
         if snapshot.granted:
             counter_snapshot = self.shared_iteration_counter.consume()
@@ -295,23 +267,20 @@ class BaseAgent(metaclass=AgentMeta):
                 self.state.max_iterations_warning_sent = True
                 remaining = self.state.max_iterations - self.state.iteration
                 warning_msg = (
-                    f"URGENT: You are approaching the maximum iteration limit. "
-                    f"Current: {self.state.iteration}/{self.state.max_iterations} "
-                    f"({remaining} iterations remaining). "
-                    f"Please prioritize completing your required task(s) and calling "
-                    f"the appropriate finish tool (finish_scan for root agent, "
-                    f"agent_finish for sub-agents) as soon as possible."
+                    f"紧急：你正在接近最大迭代次数限制。"
+                    f"当前：{self.state.iteration}/{self.state.max_iterations} "
+                    f"（剩余 {remaining} 次迭代）。"
+                    f"请优先完成你的必要任务，并尽快调用相应的结束工具"
+                    f"（根代理使用 finish_scan，子代理使用 agent_finish）。"
                 )
                 self.state.add_message("user", warning_msg)
 
             if self.state.iteration == self.state.max_iterations - 3:
                 final_warning_msg = (
-                    "CRITICAL: You have only 3 iterations left! "
-                    "Your next message MUST be the tool call to the appropriate "
-                    "finish tool: finish_scan if you are the root agent, or "
-                    "agent_finish if you are a sub-agent. "
-                    "No other actions should be taken except finishing your work "
-                    "immediately."
+                    "紧急：你只剩下 3 次迭代！"
+                    "你的下一条消息必须是调用相应的结束工具："
+                    "如果你是根代理请使用 finish_scan，如果你是子代理请使用 agent_finish。"
+                    "除了立即结束你的工作外，不应采取其他任何行动。"
                 )
                 self.state.add_message("user", final_warning_msg)
 
@@ -341,6 +310,15 @@ class BaseAgent(metaclass=AgentMeta):
                         return self.state.final_result or {}
                     await self._enter_waiting_state(tracer, task_completed=True)
                     continue
+
+                # 检测 _process_iteration 是否通过迭代内部完成了工具重试
+                try:
+                    tool_retry_count = int(self.state.context.get("tool_retry_count", 0))
+                except (TypeError, ValueError):
+                    tool_retry_count = 0
+                if tool_retry_count > 0:
+                    # 已通过 _process_iteration 内部的 retry 分支处理，消耗的迭代预算已经退还
+                    self.state.context["tool_retry_count"] = 0
 
             except asyncio.CancelledError:
                 self._current_task = None
@@ -552,6 +530,24 @@ class BaseAgent(metaclass=AgentMeta):
         if prev_count < 0 or prev_count > len(history):
             prev_count = 0
         self.llm.set_log_delta_messages(list(history[prev_count:]))
+
+        # 工具重试最大次数
+        try:
+            max_tool_retry = int(Config.get("specter_tool_retry_max") or "3")
+        except (TypeError, ValueError):
+            max_tool_retry = 3
+        if max_tool_retry < 1:
+            max_tool_retry = 1
+
+        # 清空错误签名缓存，准备新一轮迭代
+        self.state.clear_error_signatures()
+
+        # 本轮工具重试计数器（从 context 中读取）
+        try:
+            retry_count = int(self.state.context.get("tool_retry_count", 0))
+        except (TypeError, ValueError):
+            retry_count = 0
+
         final_response = self.llm.generate(history)
         if tracer and final_response.content:
             tracer.update_streaming_content(self.state.agent_id, final_response.content)
@@ -576,13 +572,14 @@ class BaseAgent(metaclass=AgentMeta):
             empty_count = int(self.state.context.get("empty_no_action_count", 0)) + 1
             self.state.context["empty_no_action_count"] = empty_count
             logger.warning(
-                "事件=agent_empty_response 说明=模型响应为空且无工具调用 字段=agent_id=%s,iteration=%s,has_content=%s,parsed_tool_calls=%s,empty_no_action_count=%s,threshold=%s",
+                "事件=agent_empty_response 说明=模型响应为空且无工具调用 字段=agent_id=%s,iteration=%s,has_content=%s,parsed_tool_calls=%s,empty_no_action_count=%s,threshold=%s,model=%s",
                 self.state.agent_id,
                 self.state.iteration,
                 False,
                 0,
                 empty_count,
                 empty_limit,
+                self.llm_config.model_name,
             )
             if empty_count >= empty_limit:
                 fail_message = (
@@ -659,10 +656,79 @@ class BaseAgent(metaclass=AgentMeta):
                 final_response.tool_invocations,
             )
         else:
-            logger.info("事件=tool_calls 说明=本轮无工具调用")
+            logger.info(
+                "事件=tool_calls 说明=本轮无工具调用 字段=model=%s,has_content=%s",
+                self.llm_config.model_name,
+                bool(content_stripped),
+            )
         if actions:
-            should_finish = await self._execute_actions(actions, tracer)
+            should_finish, retry_pending = await self._execute_actions(actions, tracer)
             self._log_new_message_summary()
+
+            # 工具重试循环：当 _execute_actions 返回 retry_pending=True 时，
+            # 在同一轮迭代中重新调用 LLM，重试次数不超过 max_tool_retry
+            if retry_pending:
+                retry_count += 1
+                self.state.context["tool_retry_count"] = retry_count
+                if retry_count > max_tool_retry:
+                    logger.warning(
+                        "事件=tool_retry_exhausted 说明=工具调用重试次数耗尽 字段=agent_id=%s,retry_count=%s,max_retry=%s",
+                        self.state.agent_id,
+                        retry_count,
+                        max_tool_retry,
+                    )
+                    self.state.add_error(f"工具调用重试 {max_tool_retry} 次后仍失败，终止本轮迭代。")
+                    return False
+
+                # 退还本轮迭代预算（不消耗迭代次数）
+                self.state.context["retry_in_progress"] = True
+
+                logger.info(
+                    "事件=tool_retry 说明=工具调用参数错误，第 %d/%d 次重试 字段=agent_id=%s",
+                    retry_count,
+                    max_tool_retry,
+                    self.state.agent_id,
+                )
+
+                # 重新调用 LLM 生成（已有纠正消息在 history 中）
+                history2 = self.state.get_conversation_history()
+                self.llm.set_log_delta_messages(list(history2[prev_count:]))
+                final_response2 = self.llm.generate(history2)
+
+                if final_response2 is None:
+                    return False
+
+                actions2 = (
+                    final_response2.tool_invocations
+                    if hasattr(final_response2, "tool_invocations") and final_response2.tool_invocations
+                    else []
+                )
+                content_stripped2 = (final_response2.content or "").strip()
+
+                if content_stripped2:
+                    self.state.add_message("assistant", final_response2.content)
+                if tracer and content_stripped2:
+                    tracer.update_streaming_content(self.state.agent_id, final_response2.content)
+
+                if not actions2:
+                    logger.warning(
+                        "事件=tool_retry_no_action 说明=重试后模型未返回工具调用 字段=agent_id=%s,retry_count=%s",
+                        self.state.agent_id,
+                        retry_count,
+                    )
+                    # 没有工具调用就再试一次
+                    return False
+
+                # 执行重试后的工具调用
+                should_finish2, _ = await self._execute_actions(actions2, tracer)
+                self._log_new_message_summary()
+
+                # 如果是 finish 类工具成功，直接返回
+                if should_finish2:
+                    return True
+
+                return False
+
             return should_finish
 
         if content_stripped:
@@ -703,8 +769,8 @@ class BaseAgent(metaclass=AgentMeta):
         lines.append(f"    total_tokens: {total_tokens}")
         logger.info("\n".join(lines))
 
-    async def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> bool:
-        """Execute actions and return True if agent should finish."""
+    async def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> tuple[bool, bool]:
+        """Execute actions and return (should_finish, retry_pending)."""
         self._emit_thinking_clear()
         for action in actions:
             self.state.add_action(action)
@@ -730,7 +796,7 @@ class BaseAgent(metaclass=AgentMeta):
                         self.state.iteration,
                         elapsed,
                     )
-            should_agent_finish = await tool_task
+            should_agent_finish, retry_pending = await tool_task
             self._current_task = None
         except asyncio.CancelledError:
             self._current_task = None
@@ -753,20 +819,27 @@ class BaseAgent(metaclass=AgentMeta):
                     len(str(content_text)),
                 )
 
+        if retry_pending:
+            self._emit_thinking_replace(
+                phase="analyze",
+                text="工具参数有误，正在重新生成调用。",
+            )
+            return False, True
+
         if should_agent_finish:
             self._emit_thinking_clear()
             self.state.set_completed({"success": True})
             if tracer:
                 tracer.update_agent_status(self.state.agent_id, "completed")
             if self.non_interactive and self.state.parent_id is None:
-                return True
-            return True
+                return True, False
+            return True, False
 
         self._emit_thinking_replace(
             phase="verify",
             text="正在核对工具结果并准备下一步决策。",
         )
-        return False
+        return False, False
 
     def _check_agent_messages(self, state: AgentState) -> None:  # noqa: PLR0912
         try:
@@ -813,10 +886,9 @@ class BaseAgent(metaclass=AgentMeta):
 
                             message_content = f"""<inter_agent_message>
     <delivery_notice>
-        <important>You have received a message from another agent. You should acknowledge
-        this message and respond appropriately based on its content. However, DO NOT echo
-        back or repeat the entire message structure in your response. Simply process the
-        content and respond naturally as/if needed.</important>
+        <important>你收到了来自其他代理的消息。你应该根据其内容
+        确认并适当回应。但是，不要在你的回复中重复整个消息结构。
+        只需处理内容并按需自然回应。</important>
     </delivery_notice>
     <sender>
         <agent_name>{sender_name}</agent_name>
@@ -831,8 +903,7 @@ class BaseAgent(metaclass=AgentMeta):
 {message.get("content", "")}
     </content>
     <delivery_info>
-        <note>This message was delivered during your task execution.
-        Please acknowledge and respond if needed.</note>
+        <note>此消息在你的任务执行期间送达。请确认并按需回应。</note>
     </delivery_info>
 </inter_agent_message>"""
                             state.add_message("user", message_content.strip())

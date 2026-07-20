@@ -1,190 +1,190 @@
 ---
 name: path-traversal-lfi-rfi
-description: Path traversal and file inclusion testing for local/remote file access and code execution
+description: 路径穿越与文件包含测试，用于本地/远程文件访问及代码执行
 ---
 
-# Path Traversal / LFI / RFI
+# 路径穿越 / 本地文件包含 / 远程文件包含
 
-Improper file path handling and dynamic inclusion enable sensitive file disclosure, config/source leakage, SSRF pivots, and code execution. Treat all user-influenced paths, names, and schemes as untrusted; normalize and bind them to an allowlist or eliminate user control entirely.
+不当的文件路径处理与动态包含可能导致敏感文件泄露、配置/源码泄露、SSRF 跳板攻击以及代码执行。应将所有用户可控的路径、文件名和协议方案视为不可信；对其进行规范化处理并绑定到白名单，或彻底消除用户控制权。
 
-## Attack Surface
+## 攻击面
 
-**Path Traversal**
-- Read files outside intended roots via `../`, encoding, normalization gaps
+**路径穿越**
+- 通过 `../`、编码、规范化差异等方式读取预期根目录之外的文件
 
-**Local File Inclusion (LFI)**
-- Include server-side files into interpreters/templates
+**本地文件包含（LFI）**
+- 将服务器端文件包含到解释器/模板中
 
-**Remote File Inclusion (RFI)**
-- Include remote resources (HTTP/FTP/wrappers) for code execution
+**远程文件包含（RFI）**
+- 包含远程资源（HTTP/FTP/包装器）以实现代码执行
 
-**Archive Extraction**
-- Zip Slip: write outside target directory upon unzip/untar
+**压缩包解压**
+- Zip Slip：解压/解包时将文件写入目标目录之外
 
-**Normalization Mismatches**
-- Server/proxy differences (nginx alias/root, upstream decoders)
-- OS-specific paths: Windows separators, device names, UNC, NT paths, alternate data streams
+**规范化不一致**
+- 服务器/代理差异（nginx alias/root、上游解码器）
+- 操作系统特定路径：Windows 分隔符、设备名、UNC、NT 路径、备用数据流
 
-## High-Value Targets
+## 高价值目标
 
 **Unix**
-- `/etc/passwd`, `/etc/hosts`, application `.env`/`config.yaml`
-- SSH keys, cloud creds, service configs/logs
+- `/etc/passwd`、`/etc/hosts`、应用的 `.env`/`config.yaml`
+- SSH 密钥、云凭证、服务配置/日志
 
 **Windows**
-- `C:\Windows\win.ini`, IIS/web.config, programdata configs, application logs
+- `C:\Windows\win.ini`、IIS/web.config、ProgramData 配置、应用日志
 
-**Application**
-- Source code templates and server-side includes
-- Secrets in env dumps, framework caches
+**应用**
+- 源代码模板和服务器端包含文件
+- 环境变量转储中的密钥、框架缓存
 
-## Reconnaissance
+## 侦察
 
-### Surface Map
+### 攻击面映射
 
-- HTTP params: `file`, `path`, `template`, `include`, `page`, `view`, `download`, `export`, `report`, `log`, `dir`, `theme`, `lang`
-- Upload and conversion pipelines: image/PDF renderers, thumbnailers, office converters
-- Archive extract endpoints and background jobs; imports with ZIP/TAR/GZ/7z
-- Server-side template rendering (PHP/Smarty/Twig/Blade), email templates, CMS themes/plugins
-- Reverse proxies and static file servers (nginx, CDN) in front of app handlers
+- HTTP 参数：`file`、`path`、`template`、`include`、`page`、`view`、`download`、`export`、`report`、`log`、`dir`、`theme`、`lang`
+- 上传与转换管线：图片/PDF 渲染器、缩略图生成器、Office 转换器
+- 压缩包解压接口及后台任务；支持 ZIP/TAR/GZ/7z 的导入功能
+- 服务器端模板渲染（PHP/Smarty/Twig/Blade）、邮件模板、CMS 主题/插件
+- 位于应用处理器之前的反向代理和静态文件服务器（nginx、CDN）
 
-### Capability Probes
+### 能力探测
 
-- Path traversal baseline: `../../etc/hosts` and `C:\Windows\win.ini`
-- Encodings: `%2e%2e%2f`, `%252e%252e%252f`, `..%2f`, `..%5c`, mixed UTF-8 (`%c0%2e`), Unicode dots and slashes
-- Normalization tests: `..../`, `..\\`, `././`, trailing dot/double dot segments; repeated decoding
-- Absolute path acceptance: `/etc/passwd`, `C:\Windows\System32\drivers\etc\hosts`
-- Server mismatch: `/static/..;/../etc/passwd` ("..;"), encoded slashes (`%2F`), double-decoding via upstream
+- 路径穿越基线：`../../etc/hosts` 和 `C:\Windows\win.ini`
+- 编码：`%2e%2e%2f`、`%252e%252e%252f`、`..%2f`、`..%5c`、混合 UTF-8（`%c0%2e`）、Unicode 点和斜杠
+- 规范化测试：`..../`、`..\\`、`././`、尾部点/双点段；重复解码
+- 绝对路径接受：`/etc/passwd`、`C:\Windows\System32\drivers\etc\hosts`
+- 服务器不一致：`/static/..;/../etc/passwd`（"..;"）、编码斜杠（`%2F`）、上游双重解码
 
-## Detection Channels
+## 检测渠道
 
-### Direct
+### 直接检测
 
-- Response body discloses file content (text, binary, base64)
-- Error pages echo real paths
+- 响应体泄露文件内容（文本、二进制、base64）
+- 错误页面回显真实路径
 
-### Error-Based
+### 基于错误的检测
 
-- Exception messages expose canonicalized paths or `include()` warnings with real filesystem locations
+- 异常消息暴露规范化路径或包含真实文件系统位置的 `include()` 警告
 
-### OAST
+### 带外应用安全测试（OAST）
 
-- RFI/LFI with wrappers that trigger outbound fetches (HTTP/DNS) to confirm inclusion/execution
+- 使用触发外发请求（HTTP/DNS）的包装器进行 RFI/LFI，以确认包含/执行
 
-### Side Effects
+### 副作用
 
-- Archive extraction writes files unexpectedly outside target
-- Verify with directory listings or follow-up reads
+- 压缩包解压意外将文件写入目标目录之外
+- 通过目录列表或后续读取进行验证
 
-## Key Vulnerabilities
+## 关键漏洞
 
-### Path Traversal Bypasses
+### 路径穿越绕过
 
-**Encodings**
-- Single/double URL-encoding, mixed case, overlong UTF-8, UTF-16, path normalization oddities
+**编码**
+- 单次/双重 URL 编码、大小写混合、过长 UTF-8、UTF-16、路径规范化异常
 
-**Mixed Separators**
-- `/` and `\\` on Windows; `//` and `\\\\` collapse differences across frameworks
+**混合分隔符**
+- Windows 上的 `/` 和 `\\`；`//` 和 `\\\\` 在不同框架间的折叠差异
 
-**Dot Tricks**
-- `....//` (double dot folding), trailing dots (Windows), trailing slashes, appended valid extension
+**点号技巧**
+- `....//`（双点折叠）、尾部点号（Windows）、尾部斜杠、追加有效扩展名
 
-**Absolute Path Injection**
-- Bypass joins by supplying a rooted path
+**绝对路径注入**
+- 通过提供根路径来绕过路径拼接
 
-**Alias/Root Mismatch**
-- nginx alias without trailing slash with nested location allows `../` to escape
-- Try `/static/../etc/passwd` and ";" variants (`..;`)
+**Alias/Root 不匹配**
+- nginx alias 缺少尾部斜杠且嵌套 location 时，`../` 可逃逸
+- 尝试 `/static/../etc/passwd` 和 ";" 变体（`..;`）
 
-**Upstream vs Backend Decoding**
-- Proxies/CDNs decoding `%2f` differently; test double-decoding and encoded dots
+**上游与后端解码**
+- 代理/CDN 对 `%2f` 的解码方式不同；测试双重解码和编码点号
 
-### LFI Wrappers and Techniques
+### LFI 包装器与技术
 
-**PHP Wrappers**
-- `php://filter/convert.base64-encode/resource=index.php` (read source)
+**PHP 包装器**
+- `php://filter/convert.base64-encode/resource=index.php`（读取源码）
 - `zip://archive.zip#file.txt`
 - `data://text/plain;base64`
-- `expect://` (if enabled)
+- `expect://`（如果已启用）
 
-**Log/Session Poisoning**
-- Inject PHP/templating payloads into access/error logs or session files then include them
+**日志/会话投毒**
+- 将 PHP/模板 payload 注入访问/错误日志或会话文件，然后包含它们
 
-**Upload Temp Names**
-- Include temporary upload files before relocation; race with scanners
+**上传临时文件名**
+- 在文件重定位之前包含临时上传文件；与扫描器竞速
 
-**Proc and Caches**
-- `/proc/self/environ` and framework-specific caches for readable secrets
+**Proc 与缓存**
+- `/proc/self/environ` 和框架特定缓存，用于读取可访问的密钥
 
-**Legacy Tricks**
-- Null-byte (`%00`) truncation in older stacks; path length truncation
+**遗留技巧**
+- 旧版本栈中的空字节（`%00`）截断；路径长度截断
 
-### Template Engines
+### 模板引擎
 
-- PHP include/require; Smarty/Twig/Blade with dynamic template names
-- Java/JSP/FreeMarker/Velocity; Node.js ejs/handlebars/pug engines
-- Seek dynamic template resolution from user input (theme/lang/template)
+- PHP include/require；Smarty/Twig/Blade 的动态模板名
+- Java/JSP/FreeMarker/Velocity；Node.js ejs/handlebars/pug 引擎
+- 寻找来自用户输入的动态模板解析（theme/lang/template）
 
-### RFI Conditions
+### RFI 条件
 
-**Requirements**
-- Remote includes (`allow_url_include`/`allow_url_fopen` in PHP)
-- Custom fetchers that eval/execute retrieved content
-- SSRF-to-exec bridges
+**要求**
+- 远程包含（PHP 中的 `allow_url_include`/`allow_url_fopen`）
+- 对获取内容执行 eval/execute 的自定义抓取器
+- SSRF 到代码执行的桥梁
 
-**Protocol Handlers**
-- http, https, ftp; language-specific stream handlers
+**协议处理器**
+- http、https、ftp；语言特定的流处理器
 
-**Exploitation**
-- Host a minimal payload that proves code execution
-- Prefer OAST beacons or deterministic output over heavy shells
-- Chain with upload or log poisoning when remote includes are disabled
+**利用**
+- 托管一个最小 payload 来证明代码执行
+- 优先使用 OAST 信标或确定性输出，而非重型 shell
+- 当远程包含被禁用时，与上传或日志投毒链式利用
 
-### Archive Extraction (Zip Slip)
+### 压缩包解压（Zip Slip）
 
-- Files within archives containing `../` or absolute paths escape target extract directory
-- Test multiple formats: zip/tar/tgz/7z
-- Verify symlink handling and path canonicalization prior to write
-- Impact: overwrite config/templates or drop webshells into served directories
+- 压缩包内包含 `../` 或绝对路径的文件会逃逸目标解压目录
+- 测试多种格式：zip/tar/tgz/7z
+- 验证写入前的符号链接处理和路径规范化
+- 影响：覆盖配置/模板或将 webshell 投放到可访问目录
 
-## Testing Methodology
+## 测试方法
 
-1. **Inventory file operations** - Downloads, previews, templates, logs, exports/imports, report engines, uploads, archive extractors
-2. **Identify input joins** - Path joins (base + user), include/require/template loads, resource fetchers, archive extract destinations
-3. **Probe normalization** - Separators, encodings, double-decodes, case, trailing dots/slashes
-4. **Compare behaviors** - Web server vs application behavior
-5. **Escalate** - From disclosure (read) to influence (write/extract/include), then to execution (wrapper/engine chains)
+1. **盘点文件操作** - 下载、预览、模板、日志、导出/导入、报表引擎、上传、压缩包解压器
+2. **识别输入拼接点** - 路径拼接（基础路径 + 用户输入）、include/require/模板加载、资源抓取器、压缩包解压目标
+3. **探测规范化** - 分隔符、编码、双重解码、大小写、尾部点号/斜杠
+4. **比较行为** - Web 服务器与应用行为对比
+5. **升级利用** - 从泄露（读取）到影响（写入/解压/包含），再到执行（包装器/引擎链）
 
-## Validation
+## 验证
 
-1. Show a minimal traversal read proving out-of-root access (e.g., `/etc/hosts`) with a same-endpoint in-root control
-2. For LFI, demonstrate inclusion of a benign local file or harmless wrapper output (`php://filter` base64 of index.php)
-3. For RFI, prove remote fetch by OAST or controlled output; avoid destructive payloads
-4. For Zip Slip, create an archive with `../` entries and show write outside target (e.g., marker file read back)
-5. Provide before/after file paths, exact requests, and content hashes/lengths for reproducibility
+1. 展示一个最小的穿越读取，证明越权访问（例如 `/etc/hosts`），并提供同一接口的根目录内对照
+2. 对于 LFI，演示包含一个良性本地文件或无害的包装器输出（`php://filter` 对 index.php 的 base64 编码）
+3. 对于 RFI，通过 OAST 或受控输出证明远程获取；避免破坏性 payload
+4. 对于 Zip Slip，创建一个包含 `../` 条目的压缩包，并展示写入目标目录之外（例如回读标记文件）
+5. 提供前后文件路径、精确请求以及内容哈希/长度，以确保可复现性
 
-## False Positives
+## 误报
 
-- In-app virtual paths that do not map to filesystem; content comes from safe stores (DB/object storage)
-- Canonicalized paths constrained to an allowlist/root after normalization
-- Wrappers disabled and includes using constant templates only
-- Archive extractors that sanitize paths and enforce destination directories
+- 应用内虚拟路径不映射到文件系统；内容来自安全存储（数据库/对象存储）
+- 规范化后的路径在规范化之后被约束到白名单/根目录
+- 包装器已禁用，且包含仅使用常量模板
+- 压缩包解压器对路径进行了清理并强制限定目标目录
 
-## Impact
+## 影响
 
-- Sensitive configuration/source disclosure → credential and key compromise
-- Code execution via inclusion of attacker-controlled content or overwritten templates
-- Persistence via dropped files in served directories; lateral movement via revealed secrets
-- Supply-chain impact when report/template engines execute attacker-influenced files
+- 敏感配置/源码泄露 → 凭证和密钥泄露
+- 通过包含攻击者可控内容或覆盖模板实现代码执行
+- 通过向可访问目录投放文件实现持久化；通过泄露的密钥进行横向移动
+- 当报表/模板引擎执行攻击者可控文件时产生供应链影响
 
-## Pro Tips
+## 专业技巧
 
-1. Compare content-length/ETag when content is masked; read small canonical files (hosts) to avoid noise
-2. Test proxy/CDN and app separately; decoding/normalization order differs, especially for `%2f` and `%2e` encodings
-3. For LFI, prefer `php://filter` base64 probes over destructive payloads; enumerate readable logs and sessions
-4. Validate extraction code with synthetic archives; include symlinks and deep `../` chains
-5. Use minimal PoCs and hard evidence (hashes, paths). Avoid noisy DoS against filesystems
+1. 当内容被遮蔽时，对比 Content-Length/ETag；读取小型规范文件（hosts）以避免噪声
+2. 分别测试代理/CDN 和应用；解码/规范化顺序不同，尤其是 `%2f` 和 `%2e` 编码
+3. 对于 LFI，优先使用 `php://filter` base64 探测而非破坏性 payload；枚举可读的日志和会话
+4. 使用合成压缩包验证解压代码；包含符号链接和深层 `../` 链
+5. 使用最小 PoC 和确凿证据（哈希、路径）。避免对文件系统造成噪声 DoS
 
-## Summary
+## 总结
 
-Eliminate user-controlled paths where possible. Otherwise, resolve to canonical paths and enforce allowlists, forbid remote schemes, and lock down interpreters and extractors. Normalize consistently at the boundary closest to IO.
+尽可能消除用户可控的路径。否则，解析为规范路径并强制执行白名单，禁止远程协议方案，并锁定解释器和解压器。在最接近 IO 的边界处进行一致的规范化。

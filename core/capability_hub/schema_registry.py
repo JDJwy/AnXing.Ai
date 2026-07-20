@@ -14,7 +14,6 @@ LEGACY_MODULE_SCHEMAS: dict[str, str] = {
     "core.capability_hub.notebook.notes_ops": "knowledge/journal/journal_actions_schema.xml",
     "core.capability_hub.traffic_proxy.proxy_ops": "networking/traffic/traffic_actions_schema.xml",
     "core.capability_hub.py_runtime.python_ops": "execution/script/script_actions_schema.xml",
-    "core.capability_hub.rag.rag_actions": "knowledge/retrieval/retrieval_actions_schema.xml",
     "core.capability_hub.issue_report.report_ops": "delivery/finding_docs/finding_actions_schema.xml",
     "core.capability_hub.shell_exec.terminal_ops": "execution/command/command_actions_schema.xml",
     "core.capability_hub.reasoning.reasoning_ops": "knowledge/cognition/cognition_actions_schema.xml",
