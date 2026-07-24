@@ -10,7 +10,7 @@ FULL_MODE_MODULES: Final[list[str]] = [
     "core.capability_hub.delivery.finalization.finalization_actions",
     "core.capability_hub.knowledge.journal.journal_actions",
     "core.capability_hub.knowledge.skills.skill_actions",
-    #"core.capability_hub.networking.traffic.traffic_actions",
+    "core.capability_hub.networking.traffic.traffic_actions",
     "core.capability_hub.execution.script.script_actions",
     "core.capability_hub.delivery.finding_docs.finding_actions",
     "core.capability_hub.execution.command.command_actions",

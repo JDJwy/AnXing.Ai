@@ -8,7 +8,7 @@ WEB_CONFIG = ModeConfig(
     description="Web 应用源码安全审计，专注于 Web 漏洞检测",
     skill_dir="web",
     base_skills=["root_agent", "web"],
-    # Web 白盒审计技能白名单
+    # Web 白盒审计技能白名单（含 mapping 和 tooling 分类）
     allowed_skills={
         # intake 类
         "root_agent",
@@ -47,8 +47,26 @@ WEB_CONFIG = ModeConfig(
         "dependency_rules",
         "config_rules",
         "code_quality_rules",
+        # mapping 类：框架和技术栈
+        "fastapi",
+        "graphql",
+        "nextjs",
+        "kubernetes",
+        "supabase",
+        "firebase_firestore",
+        # tooling 类：工具使用指南
+        "ffuf",
+        "sqlmap",
+        "nuclei",
+        "httpx",
+        "katana",
+        "naabu",
+        "nmap",
+        "subfinder",
+        "agent_browser",
+        "python",
     },
-    # Web 白盒审计允许的工具（对齐系统中实际注册的 24 个工具名）
+    # Web 白盒审计允许的工具
     allowed_tools={
         # 代码编辑类
         "str_replace_editor",
@@ -68,6 +86,8 @@ WEB_CONFIG = ModeConfig(
         "create_vulnerability_report",
         "create_note",
         "update_note",
+        "list_notes",
+        "delete_note",
         # 任务跟踪类
         "create_todo",
         "list_todos",
@@ -75,6 +95,17 @@ WEB_CONFIG = ModeConfig(
         "mark_todo_done",
         "mark_todo_pending",
         "delete_todo",
+        # 代理流量工具
+        "list_requests",
+        "view_request",
+        "send_request",
+        "repeat_request",
+        "scope_rules",
+        "list_sitemap",
+        "view_sitemap_entry",
+        # 浏览器和搜索
+        "browser_action",
+        "web_search",
         # 其他
         "python_action",
         "view_agent_graph",

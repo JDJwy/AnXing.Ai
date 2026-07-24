@@ -48,7 +48,7 @@ class Config:
 
     # Tool & Feature Configuration
     perplexity_api_key = None
-    specter_disable_browser = "true"
+    specter_disable_browser = "false"
     thinking_stream_enabled = "true"
     thinking_visibility = "brief"
     thinking_throttle_ms = "300"

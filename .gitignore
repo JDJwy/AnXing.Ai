@@ -2,7 +2,8 @@
 .idea
 sctest.py
 demo.py
-*test.py
+test_*.py
+*_test.py
 venv
 __pycache__/
 *.py[cod]
@@ -26,3 +27,12 @@ __pycache__/
 # Control-plane bridge 本地配置
 .specter_cp_bridge/config.yaml
 .specter_cp_bridge/config.yml
+
+# Local env / generated files
+.venv/
+.python-version
+coverage.xml
+memory/
+reports/
+runtime_data/
+MEMORY.md

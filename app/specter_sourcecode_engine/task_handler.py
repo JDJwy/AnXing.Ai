@@ -1048,7 +1048,7 @@ def _heartbeat_interval_seconds(*, task_message: TaskScanMessage) -> int:
         if isinstance(engine_config.get("event_policy"), dict)
         else {}
     )
-    interval = event_policy.get("heartbeat_interval_sec", 15)
+    interval = event_policy.get("heartbeat_interval_sec", 30)
     return max(int(interval), 0)
 
 
