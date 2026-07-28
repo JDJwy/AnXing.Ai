@@ -11,6 +11,7 @@ from litellm import completion_cost, supports_function_calling, supports_reasoni
 from litellm.utils import supports_prompt_caching, supports_vision
 
 from app.config import Config
+from core.ai_gateway.utils import resolve_specter_model, resolve_canonical_model
 from core.ai_gateway.client import call_llm_completion, describe_exception_briefly
 from core.ai_gateway.config import LLMConfig
 from core.ai_gateway.memory_compressor import MemoryCompressor, _extract_message_text, _get_message_tokens
@@ -134,11 +135,14 @@ class LLM:
         max_retries = int(Config.get("specter_llm_max_retries") or "5")
         quota_max_retries = int(Config.get("specter_llm_quota_retries") or "2")
         quota_base_delay = int(Config.get("specter_llm_quota_base_delay") or "10")
+        # 预计算实际传给 litellm 的模型名（含提供方前缀），用于日志打印
+        log_model, _ = resolve_specter_model(self.config.model_name)
+        log_model = log_model or self.config.model_name or ""
         for attempt in range(max_retries + 1):
             request_start = time.time()
             logger.info(
                 "事件=llm_call_start 说明=开始调用大模型 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,messages=%d,timeout=%s",
-                self.config.model_name,
+                log_model,
                 self.agent_id or "unknown",
                 self._current_iteration if self._current_iteration is not None else -1,
                 attempt + 1,
@@ -153,7 +157,7 @@ class LLM:
                 elapsed_ms = int((time.time() - request_start) * 1000)
                 logger.info(
                     "事件=llm_call_end 说明=大模型调用完成 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,elapsed_ms=%d",
-                    self.config.model_name,
+                    log_model,
                     self.agent_id or "unknown",
                     self._current_iteration if self._current_iteration is not None else -1,
                     attempt + 1,
@@ -314,8 +318,11 @@ class LLM:
         if not self._supports_vision():
             messages = self._strip_images(messages)
 
+        # 使用规范化后的模型名传递给 litellm（无前缀时默认加 openai/）
+        litellm_model, _ = resolve_specter_model(self.config.model_name)
+
         args: dict[str, Any] = {
-            "model": self.config.model_name,
+            "model": litellm_model or self.config.model_name,
             "messages": messages,
             "timeout": self.config.timeout,
         }
@@ -360,7 +367,7 @@ class LLM:
         其他模型使用 litellm 静态检测；无法判断时默认传 tools。
         ollama 本地模型不保证原生 tools 支持，排除在外。
         """
-        model = (self.config.model_name or "").lower()
+        model = (resolve_canonical_model(self.config.model_name) or self.config.model_name or "").lower()
         if not model:
             return False
         if model in self._NATIVE_TOOLS_WHITELIST:
@@ -490,13 +497,15 @@ class LLM:
 
     def _supports_vision(self) -> bool:
         try:
-            return bool(supports_vision(model=self.config.model_name))
+            model = resolve_canonical_model(self.config.model_name) or self.config.model_name
+            return bool(supports_vision(model=model))
         except Exception:  # noqa: BLE001
             return False
 
     def _supports_reasoning(self) -> bool:
         try:
-            return bool(supports_reasoning(model=self.config.model_name))
+            model = resolve_canonical_model(self.config.model_name) or self.config.model_name
+            return bool(supports_reasoning(model=model))
         except Exception:  # noqa: BLE001
             return False
 
@@ -517,7 +526,8 @@ class LLM:
         return result
 
     def _add_cache_control(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not messages or not supports_prompt_caching(self.config.model_name):
+        model = resolve_canonical_model(self.config.model_name) or self.config.model_name
+        if not messages or not supports_prompt_caching(model):
             return messages
 
         result = list(messages)

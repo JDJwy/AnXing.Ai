@@ -44,22 +44,113 @@ SPECTER_MODEL_MAP: dict[str, str] = {
     "glm-4.7": "openrouter/z-ai/glm-4.7",
 }
 
+# 模型名前缀 → 提供方前缀映射表（按匹配优先级排序，长前缀优先）
+# 用于自动为无前缀模型名匹配正确的 LiteLLM provider
+MODEL_PROVIDER_MAP: list[tuple[str, str]] = [
+    # DeepSeek 系列
+    ("deepseek-", "deepseek/"),
+    ("deepseek", "deepseek/"),
+    # 千问系列（DashScope 阿里云）
+    ("qwen3.5-35b-a3b-instruct", "dashscope/"),
+    ("qwen3.5-35b-a3b", "dashscope/"),
+    ("qwen3.5-35b", "dashscope/"),
+    ("qwen3.5-27b", "dashscope/"),
+    ("qwen3.5-", "dashscope/"),
+    ("qwen3-", "dashscope/"),
+    ("qwen2.5-", "dashscope/"),
+    ("qwen2-", "dashscope/"),
+    ("qwen-", "dashscope/"),
+    ("qwen", "dashscope/"),
+    # 智谱 GLM 系列
+    ("glm-5", "openrouter/z-ai/"),
+    ("glm-4.7", "openrouter/z-ai/"),
+    ("glm-4", "openrouter/z-ai/"),
+    ("glm-", "openrouter/z-ai/"),
+    ("glm", "openrouter/z-ai/"),
+    # 月之暗面 Moonshot
+    ("moonshot-", "moonshot/"),
+    ("kimi-", "moonshot/"),
+    # 百度文心
+    ("ernie-", "baidu/"),
+    ("ernie", "baidu/"),
+    # 字节豆包
+    ("doubao-", "ark/"),
+    ("doubao", "ark/"),
+    # 零一万物
+    ("yi-", "zero-one/"),
+    ("yi", "zero-one/"),
+    # 百川
+    ("baichuan-", "baichuan/"),
+    ("baichuan", "baichuan/"),
+    # 腾讯混元
+    ("hunyuan-", "tencent-hunyuan/"),
+    ("hunyuan", "tencent-hunyuan/"),
+    # OpenAI 系列
+    ("gpt-", "openai/"),
+    ("o1-", "openai/"),
+    ("o3-", "openai/"),
+    ("o4-", "openai/"),
+    # Anthropic 系列
+    ("claude-", "anthropic/"),
+    ("claude", "anthropic/"),
+    # Google 系列
+    ("gemini-", "gemini/"),
+    ("gemini", "gemini/"),
+    # Meta Llama 系列
+    ("llama-", "together/"),
+    ("llama", "together/"),
+    ("codellama-", "together/"),
+    # Mistral 系列
+    ("mistral-", "mistral/"),
+    ("mixtral-", "mistral/"),
+    ("mistral", "mistral/"),
+]
+
 
 def resolve_specter_model(model_name: str | None) -> tuple[str | None, str | None]:
-    """Resolve a specter/ model into names for API calls and capability lookups.
+    """解析模型名，返回 (litellm_api_model, canonical_model)。
 
-    Returns (api_model, canonical_model):
-    - api_model: openai/<base> for API calls (Specter API is OpenAI-compatible)
-    - canonical_model: actual provider model name for litellm capability lookups
-    Non-specter models return the same name for both.
+    - litellm_api_model: 传递给 litellm API 调用的模型名（带提供方前缀）
+    - canonical_model: 用于 litellm 能力检查的规范化模型名
+
+    Resolution rules:
+    - specter/xxx     → openai/xxx（查 SPECTER_MODEL_MAP 获取 canonical 名）
+    - xxx/yyy (已有提供方前缀) → 原样返回
+    - xxx (无前缀)     → 根据 MODEL_PROVIDER_MAP 匹配提供方前缀
     """
-    if not model_name or not model_name.startswith("specter/"):
+    if not model_name:
+        return None, None
+
+    if model_name.startswith("specter/"):
+        base_model = model_name[len("specter/") :]
+        api_model = f"openai/{base_model}"
+        canonical_model = SPECTER_MODEL_MAP.get(base_model, api_model)
+        return api_model, canonical_model
+
+    # 已有提供方前缀（如 openai/xxx, anthropic/xxx）→ 原样
+    if "/" in model_name:
         return model_name, model_name
 
-    base_model = model_name[len("specter/") :]
-    api_model = f"openai/{base_model}"
-    canonical_model = SPECTER_MODEL_MAP.get(base_model, api_model)
-    return api_model, canonical_model
+    # 根据模型名匹配提供方前缀
+    model_lower = model_name.lower()
+    for prefix, provider in MODEL_PROVIDER_MAP:
+        if model_lower.startswith(prefix):
+            full_model = f"{provider}{model_name}"
+            return full_model, full_model
+
+    # 默认 fallback 到 openai/
+    return f"openai/{model_name}", f"openai/{model_name}"
+
+
+def resolve_canonical_model(model_name: str | None) -> str | None:
+    """返回规范化后的模型名（带提供方前缀），用于能力检查等场景。
+
+    与 resolve_specter_model() 的区别：
+    - resolve_specter_model() 对 specter/ 前缀会返回不同的 api_model 和 canonical_model
+    - resolve_canonical_model() 统一返回 canonical_model（适合能力检查、token 计数等）
+    """
+    _, canonical = resolve_specter_model(model_name)
+    return canonical
 
 
 def _truncate_to_first_function(content: str) -> str:

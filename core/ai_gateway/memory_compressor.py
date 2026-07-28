@@ -7,6 +7,7 @@ import litellm
 
 from app.config.config import Config, resolve_llm_config
 from core.ai_gateway.client import describe_exception_briefly
+from core.ai_gateway.utils import resolve_specter_model, resolve_canonical_model
 
 
 logger = logging.getLogger(__name__)
@@ -298,6 +299,10 @@ def _summarize_messages(
     if not messages:
         return _build_fallback_summary(messages, model_name=model)
 
+    # 规范化模型名（无前缀时默认加 openai/）
+    litellm_model, _ = resolve_specter_model(model)
+    effective_model = litellm_model or model
+
     formatted = []
     for msg in messages:
         role = msg.get("role", "unknown")
@@ -313,7 +318,7 @@ def _summarize_messages(
 
     try:
         completion_args: dict[str, Any] = {
-            "model": model,
+            "model": effective_model,
             "messages": [{"role": "user", "content": prompt}],
             "timeout": timeout,
             "num_retries": 0,
@@ -377,7 +382,9 @@ class MemoryCompressor:
         timeout: int | None = None,
     ):
         self.max_images = max_images
-        self.model_name = model_name or Config.get("specter_llm")
+        raw_model = model_name or Config.get("specter_llm")
+        # 规范化模型名，确保 token 计数和能力检查使用正确的提供方前缀
+        self.model_name = resolve_canonical_model(raw_model) or raw_model
         self.timeout = timeout or int(Config.get("specter_memory_compressor_timeout") or "120")
 
         if not self.model_name:

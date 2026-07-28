@@ -10,7 +10,7 @@ from typing import Any
 import litellm
 
 from app.config import Config
-from core.ai_gateway.utils import parse_native_tool_invocations, parse_tool_arguments
+from core.ai_gateway.utils import parse_native_tool_invocations, parse_tool_arguments, resolve_specter_model
 
 
 litellm.suppress_debug_info = True
@@ -378,8 +378,12 @@ def run_llm_preflight_check(
     api_base: str | None = None,
 ) -> str:
     """执行轻量 LLM 预检并返回可用模式。"""
+    litellm_model, _ = resolve_specter_model(model_name)
+    if not litellm_model:
+        raise LLMPreflightFailedError("模型名为空，无法执行预检。")
+
     completion_kwargs: dict[str, Any] = {
-        "model": model_name,
+        "model": litellm_model,
         "messages": [
             {"role": "system", "content": "你是一个有帮助的助手。"},
             {"role": "user", "content": "Reply with just 'OK'."},

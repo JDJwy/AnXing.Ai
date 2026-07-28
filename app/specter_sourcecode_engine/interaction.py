@@ -470,10 +470,13 @@ def _stringify_content(content: Any) -> str:
 
 def _build_readonly_completion_args(*, messages: list[dict[str, str]]) -> dict[str, Any]:
     from core.ai_gateway.config import LLMConfig
+    from core.ai_gateway.utils import resolve_specter_model
 
     llm_config = LLMConfig(skills=[])
+    # 规范化模型名（无前缀时默认加 openai/）
+    litellm_model, _ = resolve_specter_model(llm_config.model_name)
     completion_args: dict[str, Any] = {
-        "model": llm_config.model_name,
+        "model": litellm_model or llm_config.model_name,
         "messages": messages,
         "timeout": llm_config.timeout,
     }
@@ -536,8 +539,10 @@ def _temporary_environment(overrides: dict[str, str]) -> Iterator[None]:
 def _supports_reasoning(*, model_name: str) -> bool:
     try:
         from litellm import supports_reasoning
+        from core.ai_gateway.utils import resolve_canonical_model
 
-        return bool(supports_reasoning(model=model_name))
+        model = resolve_canonical_model(model_name) or model_name
+        return bool(supports_reasoning(model=model))
     except Exception:
         return False
 
