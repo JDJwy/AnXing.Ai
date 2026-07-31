@@ -93,7 +93,7 @@ def _get_model_params(model_name: str) -> tuple[int, int]:
         if prefix in model_lower:
             return ctx_window, recent_count
     # 默认保守值
-    return 80000, 10
+    return 150000, 10
 
 
 def _classify_message(msg: dict[str, Any]) -> MessageType:
@@ -277,7 +277,7 @@ def _build_structured_summary(
     summary_parts.append("</context_summary>")
 
     return {
-        "role": "user",
+        "role": "assistant",
         "content": "\n".join(summary_parts),
     }
 
@@ -290,7 +290,7 @@ def _summarize_messages(
     """尝试用 LLM 压缩消息摘要。
 
     压缩请求直接调用 litellm.completion（绕过 call_llm_completion 的
-    stream↔non_stream 嵌套 fallback），并设置 num_retries=0 禁止 LiteLLM
+    stream↔non_stream 嵌套 fallback），并设置 max_retries=0 禁止 LiteLLM
     内部自动重试放大。
 
     所有失败路径（异常、空响应）均走 _build_fallback_summary 本地摘要，
@@ -321,7 +321,7 @@ def _summarize_messages(
             "model": effective_model,
             "messages": [{"role": "user", "content": prompt}],
             "timeout": timeout,
-            "num_retries": 0,
+            "max_retries": 0,
         }
         if api_key:
             completion_args["api_key"] = api_key
@@ -471,7 +471,7 @@ class MemoryCompressor:
         )
 
         # 确定压缩阶段
-        stage, recent_count = self._determine_compression_stage(
+        stage, recent_count, old_ratio = self._determine_compression_stage(
             total_tokens, len(regular_msgs)
         )
 
@@ -480,35 +480,44 @@ class MemoryCompressor:
             return messages
 
         logger.info(
-            "事件=memory_compress_start 说明=开始压缩 字段=stage=%s,recent_count=%s,total_tokens=%s,threshold=%s",
+            "事件=memory_compress_start 说明=开始压缩 字段=stage=%s,recent_count=%s,old_ratio=%.2f,total_tokens=%s,threshold=%s",
             stage,
             recent_count,
+            old_ratio,
             total_tokens,
             int(self.max_total_tokens * 0.9),
         )
 
         # 按阶段分离消息
         recent_msgs = regular_msgs[-recent_count:]
-        old_msgs = regular_msgs[:-recent_count]
+        all_old = regular_msgs[:-recent_count]
 
-        if not old_msgs:
+        if not all_old:
             return system_msgs + recent_msgs
 
-        # 按消息类型压缩 old_msgs
-        compressed = self._compress_old_messages(old_msgs, model_name)
+        # 按 old_ratio 比例切分：只压缩比例部分，其余保留原样
+        cut = int(len(all_old) * old_ratio)
+        old_msgs_to_compress = all_old[:cut]
+        old_msgs_keep = all_old[cut:]  # 保留的旧消息，不压缩
 
-        # 所有 chunk 的 LLM 摘要均失败时，先尝试对全部 old_msgs
+        if not old_msgs_to_compress:
+            return system_msgs + all_old + recent_msgs
+
+        # 按消息类型压缩 old_msgs_to_compress
+        compressed = self._compress_old_messages(old_msgs_to_compress, model_name)
+
+        # 所有 chunk 的 LLM 摘要均失败时，先尝试对全部 old_msgs_to_compress
         # 做一次本地 fallback summary，再判断是否需要走 truncation
         if not compressed:
             logger.warning(
                 "事件=memory_compress_all_chunks_failed 说明=所有chunk LLM摘要均失败，尝试整体fallback 字段=system_count=%s,old_count=%s,recent_count=%s,total_tokens=%s",
                 len(system_msgs),
-                len(old_msgs),
+                len(old_msgs_to_compress),
                 len(recent_msgs),
                 total_tokens,
             )
-            bulk_fallback = _build_fallback_summary(old_msgs, model_name=model_name)
-            tentative = system_msgs + [bulk_fallback] + recent_msgs
+            bulk_fallback = _build_fallback_summary(old_msgs_to_compress, model_name=model_name)
+            tentative = system_msgs + [bulk_fallback] + old_msgs_keep + recent_msgs
             tentative_tokens = sum(_get_message_tokens(m, model_name) for m in tentative)
             if tentative_tokens <= self.max_total_tokens * 0.9:
                 logger.info(
@@ -532,10 +541,27 @@ class MemoryCompressor:
             logger.warning(
                 "事件=memory_compress_partial_fallback 说明=部分chunk使用fallback，已跳过失败chunk 字段=success_chunks=%s,total_chunks=%s",
                 len(compressed),
-                len(old_msgs) // self.chunk_size + (1 if len(old_msgs) % self.chunk_size else 0),
+                len(old_msgs_to_compress) // self.chunk_size + (1 if len(old_msgs_to_compress) % self.chunk_size else 0),
             )
 
-        return system_msgs + compressed + recent_msgs
+        # 压缩后校验：重新计算总 token 是否满足要求
+        result = system_msgs + compressed + old_msgs_keep + recent_msgs
+        result_tokens = sum(_get_message_tokens(m, model_name) for m in result)
+        if result_tokens <= self.max_total_tokens * 0.9:
+            logger.info(
+                "事件=memory_compress_ok 说明=压缩后token满足限制 字段=tokens=%s,threshold=%s",
+                result_tokens,
+                int(self.max_total_tokens * 0.9),
+            )
+            return result
+
+        # 压缩后仍超标，降级到 truncation
+        logger.warning(
+            "事件=memory_compress_still_exceeded 说明=压缩后token仍超标，进入truncation 字段=compressed_tokens=%s,threshold=%s",
+            result_tokens,
+            int(self.max_total_tokens * 0.9),
+        )
+        return self._fallback_truncation(system_msgs, recent_msgs, result_tokens, model_name)
 
     def _dedupe_retry_and_error_messages(
         self, messages: list[dict[str, Any]]
@@ -586,17 +612,17 @@ class MemoryCompressor:
 
     def _determine_compression_stage(
         self, total_tokens: int, total_messages: int
-    ) -> tuple[str | None, int]:
+    ) -> tuple[str | None, int, float]:
         """根据 token 超量程度确定压缩阶段。
 
         Returns:
-            (stage, recent_count)
-            stage=None 表示不需要压缩
+            (stage, recent_count, old_ratio)
+            stage=None 表示不需要压缩，old_ratio 为 0.0
         """
         threshold = int(self.max_total_tokens * 0.9)
 
         if total_tokens <= threshold:
-            return None, self.min_recent_messages
+            return None, self.min_recent_messages, 0.0
 
         # 计算超量比例
         excess_ratio = (total_tokens - threshold) / threshold
@@ -622,7 +648,7 @@ class MemoryCompressor:
             recent_count = max(3, int(self.min_recent_messages * 0.3))
             stage = "extreme"
 
-        return stage, recent_count
+        return stage, recent_count, old_ratio
 
     def _compress_old_messages(
         self, old_msgs: list[dict[str, Any]], model_name: str
@@ -640,13 +666,9 @@ class MemoryCompressor:
         filterable_msgs = []
         for msg in old_msgs:
             msg_type = _classify_message(msg)
-            if msg_type in (MessageType.TOOL_RETRY,):
-                filterable_msgs.append(msg)
-            elif msg_type == MessageType.TOOL_ERROR:
-                # 保留但标记为可压缩
-                filterable_msgs.append(msg)
-            else:
-                filterable_msgs.append(msg)
+            if msg_type == MessageType.TOOL_RETRY:
+                continue  # 直接丢弃，不加入压缩批次
+            filterable_msgs.append(msg)
 
         for i in range(0, len(filterable_msgs), self.chunk_size):
             chunk = filterable_msgs[i : i + self.chunk_size]

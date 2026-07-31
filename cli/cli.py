@@ -49,7 +49,7 @@ def run_cli(
         preserve_sandbox,
     )
 
-    root_skills = derive_root_skills(args.targets_info)
+    root_skills = derive_root_skills(args.targets_info, mode_name=scan_mode)
     llm_config = LLMConfig(scan_mode=scan_mode, skills=root_skills)
     # 使用模式配置的 max_iterations 作为默认值
     final_max_iterations = max_iterations

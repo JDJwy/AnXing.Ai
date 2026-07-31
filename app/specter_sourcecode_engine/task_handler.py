@@ -1090,7 +1090,8 @@ def _resolve_root_skills(
     configured_skills = _normalize_skill_list(llm_config.get("skills"))
     if configured_skills:
         return configured_skills
-    return derive_root_skills(targets_info)
+    scan_mode = engine_config.get("scan_mode", "c_project")
+    return derive_root_skills(targets_info, mode_name=scan_mode)
 
 
 @contextlib.contextmanager

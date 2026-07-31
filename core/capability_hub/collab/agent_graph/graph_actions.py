@@ -254,6 +254,28 @@ def create_agent(
         from core.ai_gateway.config import LLMConfig
 
         parent_agent = _agent_instances.get(parent_id)
+
+        # 模式白名单校验：检查请求的技能是否在当前模式的 allowed_skills 中
+        # （对齐 load_skill 工具中的模式校验逻辑，skill_actions.py）
+        if skill_list and parent_agent is not None and hasattr(parent_agent, "llm_config"):
+            mode_config = getattr(parent_agent.llm_config, "mode_config", None)
+            if mode_config is not None and mode_config.allowed_skills is not None:
+                disallowed: list[str] = []
+                for skill in skill_list:
+                    if not mode_config.is_skill_allowed(skill):
+                        disallowed.append(skill)
+                if disallowed:
+                    allowed_list = sorted(mode_config.allowed_skills)
+                    return {
+                        "success": False,
+                        "error": (
+                            f"技能 {disallowed} 不在当前模式 "
+                            f"({mode_config.name}) 的白名单中。"
+                            f"当前模式允许的技能: {', '.join(allowed_list)}"
+                        ),
+                        "agent_id": None,
+                    }
+
         shared_counter = None
         max_iterations = 100
         # 子 agent 固定为 100 轮，不继承父 agent 轮次

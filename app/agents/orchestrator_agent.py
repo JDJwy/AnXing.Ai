@@ -15,7 +15,9 @@ class SpecterAgent(BaseAgent):
         if state is None or (hasattr(state, "parent_id") and state.parent_id is None):
             # Backward-compatible fallback for callers that do not pass llm_config.
             # Primary root-skill selection is handled by startup entrypoints.
-            default_skills = derive_root_skills(config.get("scan_targets"))
+            llm_config = config.get("llm_config")
+            mode_name = getattr(llm_config, "scan_mode", "c_project") if llm_config else "c_project"
+            default_skills = derive_root_skills(config.get("scan_targets"), mode_name=mode_name)
 
         self.default_llm_config = LLMConfig(skills=default_skills)
 

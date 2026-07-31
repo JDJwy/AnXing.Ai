@@ -134,3 +134,67 @@ Web 白盒审计模式用于对 Web 应用源代码进行深度安全审计。�
 - 所有发现必须满足漏洞确认三条件（攻击路径、输入可控、安全边界突破）
 - 白盒发现问题后，应通过动态验证确认可利用性
 - 修复建议应贴合代码实际上下文，避免通用描述
+
+## 技能加载树
+
+创建子 agent 时，按以下技能映射表选择正确的技能。
+
+### 子 agent 创建规则
+
+1. **必须通过 `skills` 参数为子 agent 加载专项技能** — 不传 skills 的子 agent 只能依赖模型自身知识，审计精度不足
+2. **每个子 agent 只专注一个漏洞类型或一个组件**，不要混合多个不相关的漏洞类型
+3. **推荐技能映射**：
+
+| 子 agent 任务 | 应加载的 skills | 适用场景 |
+|---------------|----------------|---------|
+| **代码架构映射**（纯理解任务） | `web` | 白盒：理解项目结构、技术栈、入口点 |
+| **SQL 注入检测** | `sql_injection` | 白盒+黑盒 |
+| **XSS 检测** | `xss` | 白盒+黑盒 |
+| **SSRF 检测** | `ssrf` | 白盒+黑盒 |
+| **XXE 检测** | `xxe` | 白盒+黑盒 |
+| **CSRF 检测** | `csrf` | 白盒+黑盒 |
+| **SSTI 检测** | `ssti` | 白盒+黑盒 |
+| **RCE 检测** | `rce` | 白盒+黑盒 |
+| **路径遍历/LFI/RFI 检测** | `path_traversal_lfi_rfi` | 白盒+黑盒 |
+| **IDOR 检测** | `idor` | 白盒+黑盒 |
+| **开放重定向检测** | `open_redirect` | 白盒+黑盒 |
+| **不安全文件上传检测** | `insecure_file_uploads` | 白盒+黑盒 |
+| **HTTP 头注入检测** | `header_injection` | 白盒+黑盒 |
+| **HTTP 请求走私检测** | `http_request_smuggling` | 黑盒 |
+| **认证/JWT 漏洞检测** | `authentication_jwt` | 白盒+黑盒 |
+| **功能级授权缺陷检测** | `broken_function_level_authorization` | 白盒+黑盒 |
+| **业务逻辑缺陷检测** | `business_logic` | 白盒+黑盒 |
+| **边界条件绕过检测** | `boundary_condition_bypass` | 白盒+黑盒 |
+| **批量赋值检测** | `mass_assignment` | 白盒+黑盒 |
+| **NoSQL 注入检测** | `nosql_injection` | 白盒+黑盒 |
+| **JS 原型链污染检测** | `js_prototype_chain_abuse` | 白盒+黑盒 |
+| **竞态条件检测** | `race_conditions` | 白盒+黑盒 |
+| **信息泄露检测** | `information_disclosure` | 白盒+黑盒 |
+| **WebSocket 攻击面检测** | `websocket_attack_surface` | 黑盒 |
+| **CORS 错误配置检测** | `cross_origin_policy_abuse` | 黑盒 |
+| **MFA 绕过检测** | `multi_factor_evasion` | 黑盒 |
+| **子域名接管检测** | `subdomain_takeover` | 黑盒 |
+| **点击劫持检测** | `ui_redress_attacks` | 黑盒 |
+| **FastAPI 专项审计** | `fastapi` | 白盒：FastAPI 项目 |
+| **GraphQL 专项审计** | `graphql` | 白盒+黑盒：GraphQL API |
+| **Next.js 专项审计** | `nextjs` | 白盒：Next.js 项目 |
+| **Kubernetes 安全检测** | `kubernetes` | 黑盒：K8s 集群 |
+| **Supabase 专项审计** | `supabase` | 白盒：Supabase 项目 |
+| **Firebase 专项审计** | `firebase_firestore` | 白盒：Firebase 项目 |
+| **依赖风险审计** | `dependency_rules` | 白盒 |
+| **安全配置审计** | `config_rules` | 白盒 |
+| **代码质量审计** | `code_quality_rules` | 白盒 |
+| **工具扫描（ffuf）** | `ffuf` | 黑盒：Web 模糊测试 |
+| **工具扫描（sqlmap）** | `sqlmap` | 黑盒：SQL 注入自动化 |
+| **工具扫描（nuclei）** | `nuclei` | 黑盒：漏洞扫描 |
+| **工具扫描（httpx）** | `httpx` | 黑盒：HTTP 探测 |
+| **工具扫描（katana）** | `katana` | 黑盒：Web 爬虫 |
+| **工具扫描（nmap）** | `nmap` | 黑盒：端口扫描 |
+| **工具扫描（subfinder）** | `subfinder` | 黑盒：子域名枚举 |
+| **浏览器自动化测试** | `agent_browser` | 黑盒：浏览器交互 |
+| **Python 脚本自动化** | `python` | 通用：自定义脚本 |
+
+4. **如果子 agent 需要额外知识**，子 agent 自身可在运行时使用 `load_skill` 按需加载
+5. **不要加载与 Web 应用无关的技能** — 以下技能属于 C/C++ 项目审计专用，在 Web 审计模式下不可用：`c_project`、`buffer_overflow`、`memory_safety`、`format_string`、`integer_overflow`、`c_crypto_audit`、`build_verification`、`file_operations`、`false_positive_elimination`、`adversarial_verification`。工具级约束已生效，你只能选择白名单内的技能
+6. **白盒代码审计优先使用 validation 类技能**（如 `sql_injection`、`xss`、`ssrf`），黑盒测试可组合使用 tooling 类技能（如 `ffuf`、`sqlmap`、`nuclei`）和 validation 类技能
+7. **框架专项技能**（如 `fastapi`、`nextjs`、`graphql`）仅在项目使用对应技术栈时加载

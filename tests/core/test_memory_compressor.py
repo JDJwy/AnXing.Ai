@@ -29,8 +29,48 @@ def _load_memory_compressor() -> Any:
         def _describe_exception_briefly(error: Exception, max_len: int = 240) -> str:
             return str(error)[:max_len]
 
+        def _call_llm_completion(*args: Any, **kwargs: Any) -> Any:
+            return None
+
         _mock_client.describe_exception_briefly = _describe_exception_briefly
+        _mock_client.call_llm_completion = _call_llm_completion
         sys.modules["core.ai_gateway.client"] = _mock_client
+
+    # 预注册 session_engine 避免 __init__.py 触发完整导入链
+    if "core.ai_gateway.session_engine" not in sys.modules:
+        import types as _types
+        _mock_session = _types.ModuleType("core.ai_gateway.session_engine")
+
+        class _MockLLM:
+            def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+            def generate(self, *args: Any, **kwargs: Any) -> Any: return None
+
+        class _MockLLMRequestFailedError(Exception): ...
+
+        _mock_session.LLM = _MockLLM
+        _mock_session.LLMRequestFailedError = _MockLLMRequestFailedError
+        sys.modules["core.ai_gateway.session_engine"] = _mock_session
+
+    # 预注册 memory_compressor 自身，避免 session_engine 的循环导入
+    if "core.ai_gateway.memory_compressor" not in sys.modules:
+        import types as _types
+        _mock_mc = _types.ModuleType("core.ai_gateway.memory_compressor")
+        sys.modules["core.ai_gateway.memory_compressor"] = _mock_mc
+
+    if "core.ai_gateway.utils" not in sys.modules:
+        import types as _types
+
+        _mock_utils = _types.ModuleType("core.ai_gateway.utils")
+
+        def _resolve_specter_model(model: str) -> tuple[str | None, str | None]:
+            return model, None
+
+        def _resolve_canonical_model(model: str | None) -> str | None:
+            return model
+
+        _mock_utils.resolve_specter_model = _resolve_specter_model
+        _mock_utils.resolve_canonical_model = _resolve_canonical_model
+        sys.modules["core.ai_gateway.utils"] = _mock_utils
 
     if "app.config.config" not in sys.modules:
         import types as _types
@@ -51,6 +91,7 @@ def _load_memory_compressor() -> Any:
         sys.modules["app.config.config"] = _mock_config
         sys.modules["app.config"] = _types.ModuleType("app.config")
         sys.modules["app.config"].config = _mock_config
+        sys.modules["app.config"].Config = _MockConfig
         sys.modules["app"] = _types.ModuleType("app")
 
     path = pathlib.Path.cwd() / "core" / "ai_gateway" / "memory_compressor.py"
@@ -99,7 +140,7 @@ def test_build_fallback_summary_empty(mc: Any) -> None:
     # 新格式使用结构化 XML，验证关键字段存在
     assert "<total_messages>0</total_messages>" in result["content"]
     assert "<fallback>true</fallback>" in result["content"]
-    assert result["role"] == "user"
+    assert result["role"] == "assistant"
 
 
 def test_build_fallback_summary_few_messages(mc: Any) -> None:
@@ -199,7 +240,7 @@ class TestSummarizeMessagesFallback:
         monkeypatch.setattr(mc.litellm, "completion", fake_completion)
 
         mc._summarize_messages([_message(1)], "openai/gpt-5.4", 5)
-        assert captured["num_retries"] == 0
+        assert captured["max_retries"] == 0
         assert captured["timeout"] == 5
 
     def test_summarizer_successful_compression(self, mc: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,7 +307,17 @@ class TestMemoryCompressor:
     def test_compress_history_partial_fallback(self, mc: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         """部分 chunk 成功时，失败 chunk 用 fallback，整体仍能返回压缩结果。"""
         monkeypatch.setattr(mc.Config, "get", lambda name: {"specter_llm": "openai/gpt-5.4"}.get(name))
-        monkeypatch.setattr(mc, "_get_message_tokens", lambda *_: 5000)
+
+        # 模拟 token 计数：普通消息 5000，压缩摘要 500（模拟摘要后变小）
+        orig_token_counter = mc._get_message_tokens
+
+        def smart_token_counter(msg, model):
+            content = str(msg.get("content", ""))
+            if "compressed" in content or "summary_batch" in content:
+                return 500  # 压缩后的摘要很小
+            return 5000  # 普通消息很大
+
+        monkeypatch.setattr(mc, "_get_message_tokens", smart_token_counter)
 
         call_count = [0]
 
@@ -276,7 +327,7 @@ class TestMemoryCompressor:
                 # 返回 None 表示 chunk 失败
                 return None
             return {
-                "role": "user",
+                "role": "assistant",
                 "content": f"<context_summary>\n  <metadata>\n    <total_messages>{len(messages)}</total_messages>\n    <fallback>false</fallback>\n  </metadata>\n  <compressed_summaries>\n    <summary_batch index='1'>\ncompressed\n    </summary_batch>\n  </compressed_summaries>\n</context_summary>",
             }
 
@@ -284,7 +335,7 @@ class TestMemoryCompressor:
 
         msgs = [_message(i) for i in range(20)]
         compressor = mc.MemoryCompressor(timeout=1)
-        compressor.max_total_tokens = 100
+        compressor.max_total_tokens = 50000  # 足够大，让压缩后的结果通过验证
         compressor.min_recent_messages = 2
         result = compressor.compress_history(msgs)
 

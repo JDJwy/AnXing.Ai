@@ -216,7 +216,7 @@ class LLM:
                 effective_max = quota_max_retries if is_quota else max_retries
                 logger.warning(
                     "事件=llm_call_error 说明=大模型调用失败 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,elapsed_ms=%d,error=%s,retry_type=%s",
-                    self.config.model_name,
+                    log_model,
                     self.agent_id or "unknown",
                     self._current_iteration if self._current_iteration is not None else -1,
                     attempt + 1,
@@ -260,7 +260,8 @@ class LLM:
         return messages
 
     def _log_request_message_summary(self, messages: list[dict[str, Any]]) -> None:
-        model_name = self.config.model_name
+        log_model, _ = resolve_specter_model(self.config.model_name)
+        model_name = log_model or self.config.model_name or ""
         if not messages:
             lines = [
                 "事件=conversation_request 说明=本次请求消息摘要",
