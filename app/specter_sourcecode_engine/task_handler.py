@@ -270,6 +270,11 @@ class TaskHandler:
             request.max_iterations,
             source_root,
         )
+        logger.info(
+            "【扫描模式确认】execution_id=%s 当前扫描模式: %s",
+            task_message.execution_id,
+            request.scan_mode,
+        )
         with _temporary_environment(env_overrides):
             self._run_llm_preflight(execution_id=task_message.execution_id)
             self._execute_scan_request(
