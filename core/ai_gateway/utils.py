@@ -153,6 +153,26 @@ def resolve_canonical_model(model_name: str | None) -> str | None:
     return canonical
 
 
+def normalize_model_name_for_runtime(model_name: str | None) -> str | None:
+    """将模型名归一化为可直接传给运行时/LLM 的形式。
+
+    规则：
+    - 已经带厂商前缀的模型保持不变
+    - specter/xxx 会按现有规则转换为对应的提供方模型名
+    - 无前缀模型按厂商映射表补前缀；未命中时默认回退到 openai/xxx
+    """
+    if not model_name:
+        return None
+
+    litellm_model, _ = resolve_specter_model(model_name)
+    if litellm_model:
+        return litellm_model
+
+    if "/" not in model_name:
+        return f"openai/{model_name}"
+    return model_name
+
+
 def _truncate_to_first_function(content: str) -> str:
     if not content:
         return content

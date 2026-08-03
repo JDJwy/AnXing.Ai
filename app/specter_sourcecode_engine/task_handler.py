@@ -34,6 +34,7 @@ from app.specter_sourcecode_engine.models import (
     TaskScanMessage,
 )
 from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
+from core.ai_gateway.utils import normalize_model_name_for_runtime
 
 
 logger = logging.getLogger(__name__)
@@ -329,8 +330,10 @@ class TaskHandler:
             if isinstance(engine_config.get("sandbox"), dict)
             else {}
         )
+        raw_model_name = _optional_str(llm_config.get("model_name"))
+        normalized_model_name = normalize_model_name_for_runtime(raw_model_name)
         overrides = {
-            "SPECTER_LLM": _optional_str(llm_config.get("model_name")),
+            "SPECTER_LLM": normalized_model_name,
             "LLM_API_KEY": _optional_str(llm_config.get("api_key")),
             "LLM_API_BASE": _optional_str(llm_config.get("api_base")),
             "LLM_TIMEOUT": _optional_str(llm_config.get("timeout_sec")),

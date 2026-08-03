@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from app.config import Config
 from app.specter_sourcecode_engine.models import TaskControlMessage, TaskScanMessage
+from core.ai_gateway.utils import normalize_model_name_for_runtime
 from core.sandbox import cleanup_runtime
 
 
@@ -501,8 +502,10 @@ def _build_readonly_llm_env_overrides(*, task_message: TaskScanMessage) -> dict[
         task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
     )
     llm_config = engine_config.get("llm", {}) if isinstance(engine_config.get("llm"), dict) else {}
+    raw_model_name = _optional_str(llm_config.get("model_name"))
+    normalized_model_name = normalize_model_name_for_runtime(raw_model_name)
     overrides = {
-        "SPECTER_LLM": _optional_str(llm_config.get("model_name")),
+        "SPECTER_LLM": normalized_model_name,
         "LLM_API_KEY": _optional_str(llm_config.get("api_key")),
         "LLM_API_BASE": _optional_str(llm_config.get("api_base")),
         "LLM_TIMEOUT": _optional_str(llm_config.get("timeout_sec")),
