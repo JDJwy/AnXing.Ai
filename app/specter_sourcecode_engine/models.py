@@ -345,7 +345,13 @@ class TaskScanMessage:
         if not execution_id:
             raise ValueError("任务消息缺少 execution_id。")
 
-        input_raw = raw.get("input", {})
+        input_raw = raw.get("input")
+        if input_raw is None:
+            task_raw = raw.get("task", {})
+            if isinstance(task_raw, dict) and "targets" in task_raw:
+                input_raw = {"kind": "network_targets", "targets": task_raw["targets"]}
+            else:
+                input_raw = {}
         if not isinstance(input_raw, dict):
             raise ValueError("任务消息字段 input 必须为对象。")
         input_kind = str(input_raw.get("kind", "")).strip()

@@ -121,6 +121,31 @@ def test_task_scan_message_parses_network_targets_without_download_url() -> None
     ]
 
 
+def test_task_scan_message_parses_network_targets_from_task_payload() -> None:
+    message = TaskScanMessage.from_raw(
+        {
+            "message_id": "msg-network-2",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-network-2",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "task": {
+                "targets": [{"type": "ip_address", "target_ip": "192.168.1.10"}],
+            },
+            "engine_config": {"scan_mode": "web"},
+            "callback": {
+                "exchange": "engine.event.exchange",
+                "routing_key": "event.specter_sourcecode_agent_engine",
+            },
+        }
+    )
+
+    assert isinstance(message.input_spec, NetworkTargetInputSpec)
+    assert message.input_spec.targets == [
+        {"type": "ip_address", "target_ip": "192.168.1.10"},
+    ]
+
+
 def test_task_scan_message_requires_execution_id() -> None:
     with pytest.raises(ValueError, match="execution_id"):
         TaskScanMessage.from_raw(
