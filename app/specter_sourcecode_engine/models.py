@@ -329,6 +329,13 @@ class TaskScanMessage:
     callback: EventCallbackConfig
     artifacts: list[ArtifactUploadTarget]
 
+    @property
+    def input_kind(self) -> str:
+        """返回归一化后的任务输入类型。"""
+        if isinstance(self.input_spec, NetworkTargetInputSpec):
+            return "network_targets"
+        return "source_archive"
+
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "TaskScanMessage":
         engine_config = raw.get("engine_config", raw.get("config", {}))

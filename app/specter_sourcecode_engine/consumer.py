@@ -293,7 +293,7 @@ class _InteractionRuntimeRegistry:
 
 
 class TaskConsumer:
-    """轮询 RabbitMQ 的源码引擎任务消费器。"""
+    """轮询 RabbitMQ 的引擎任务消费器。"""
 
     def __init__(
         self,
@@ -512,7 +512,7 @@ class TaskConsumer:
         self._start_cancel_listener()
         self._start_control_listener()
         logger.info(
-            "源码引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s control_queue=%s",
+            "引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s control_queue=%s",
             self._config.task_queue,
             self._config.task_cancel_queue,
             self._config.task_control_queue,
@@ -538,15 +538,16 @@ class TaskConsumer:
                 raw_message = json.loads(body.decode("utf-8"))
                 task_message = TaskScanMessage.from_raw(raw_message)
                 logger.info(
-                    "已拉取源码扫描任务。execution_id=%s session_id=%s delivery_tag=%s redelivered=%s",
+                    "已拉取扫描任务。execution_id=%s session_id=%s input_kind=%s delivery_tag=%s redelivered=%s",
                     task_message.execution_id,
                     task_message.session_id,
+                    task_message.input_kind,
                     method_frame.delivery_tag,
                     bool(getattr(method_frame, "redelivered", False)),
                 )
                 self._run_task_message(task_message=task_message)
             except Exception:
-                logger.exception("处理源码引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
+                logger.exception("处理引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
                 self._nack_task_delivery(
                     delivery_tag=method_frame.delivery_tag,
                     requeue=_should_requeue_current_exception(),
@@ -597,10 +598,11 @@ class TaskConsumer:
             )
 
         logger.info(
-            "主进程准备执行源码扫描任务。execution_id=%s session_id=%s task_id=%s callback_exchange=%s callback_routing_key=%s artifact_count=%s",
+            "主进程准备执行扫描任务。execution_id=%s session_id=%s task_id=%s input_kind=%s callback_exchange=%s callback_routing_key=%s artifact_count=%s",
             task_message.execution_id,
             task_message.session_id,
             task_message.task_id,
+            task_message.input_kind,
             task_message.callback.exchange,
             task_message.callback.routing_key,
             len(task_message.artifacts),
@@ -611,7 +613,7 @@ class TaskConsumer:
         try:
             task_process.start()
             logger.info(
-                "源码扫描子进程已启动。execution_id=%s session_id=%s child_pid=%s parent_pid=%s",
+                "扫描子进程已启动。execution_id=%s session_id=%s child_pid=%s parent_pid=%s",
                 task_message.execution_id,
                 task_message.session_id,
                 task_process.pid,
@@ -629,7 +631,7 @@ class TaskConsumer:
             while True:
                 if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
                     logger.info(
-                        "源码扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
+                        "扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
                         task_message.execution_id,
                         task_message.session_id,
                     )
@@ -645,7 +647,7 @@ class TaskConsumer:
                         execution_id=task_message.execution_id
                     )
                     logger.info(
-                        "源码扫描阶段已完成，父进程将确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
+                        "扫描阶段已完成，父进程将确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
                         task_message.execution_id,
                         task_message.session_id,
                         task_process.pid,
@@ -658,7 +660,7 @@ class TaskConsumer:
 
             task_process.join(timeout=0.1)
             logger.info(
-                "源码扫描子进程已结束。execution_id=%s session_id=%s child_pid=%s exitcode=%s",
+                "扫描子进程已结束。execution_id=%s session_id=%s child_pid=%s exitcode=%s",
                 task_message.execution_id,
                 task_message.session_id,
                 task_process.pid,
@@ -666,14 +668,14 @@ class TaskConsumer:
             )
             if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
                 logger.info(
-                    "源码扫描任务已响应取消指令并停止执行。execution_id=%s session_id=%s",
+                    "扫描任务已响应取消指令并停止执行。execution_id=%s session_id=%s",
                     task_message.execution_id,
                     task_message.session_id,
                 )
                 return
             if task_process.exitcode not in {0, None}:
                 raise RuntimeError(
-                    "源码扫描子进程异常退出。"
+                    "扫描子进程异常退出。"
                     f"execution_id={task_message.execution_id} exitcode={task_process.exitcode}"
                 )
         finally:
@@ -956,7 +958,7 @@ def _run_task_execution_process(
     from app.specter_sourcecode_engine.interaction import InteractionRuntime
 
     logger.info(
-        "源码扫描子进程已启动。execution_id=%s session_id=%s pid=%s parent_pid=%s callback_exchange=%s callback_routing_key=%s",
+        "扫描子进程已启动。execution_id=%s session_id=%s pid=%s parent_pid=%s callback_exchange=%s callback_routing_key=%s",
         task_message.execution_id,
         task_message.session_id,
         multiprocessing.current_process().pid,

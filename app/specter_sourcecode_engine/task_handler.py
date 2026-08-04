@@ -60,7 +60,7 @@ class ArtifactUploadRefreshFailedError(RuntimeError):
 
 
 class TaskHandler:
-    """单条源码扫描任务处理器。"""
+    """单条扫描任务处理器。"""
 
     def __init__(self, *, config: SpecterControlPlaneBridgeConfig) -> None:
         self._config = config
@@ -80,10 +80,11 @@ class TaskHandler:
         tracer = ControlPlaneTracer(run_name=task_message.execution_id, emitter=emitter)
         run_dir = _resolve_run_dir(run_name=task_message.execution_id)
         logger.info(
-            "源码扫描任务处理开始。execution_id=%s session_id=%s task_id=%s workdir=%s artifact_count=%s",
+            "扫描任务处理开始。execution_id=%s session_id=%s task_id=%s input_kind=%s workdir=%s artifact_count=%s",
             task_message.execution_id,
             task_message.session_id,
             task_message.task_id,
+            task_message.input_kind,
             workdir,
             len(task_message.artifacts),
         )
@@ -180,13 +181,13 @@ class TaskHandler:
                 await interaction_runtime.wait_until_closed()
                 await asyncio.to_thread(finalize_interaction_runtime, tracer=tracer)
             logger.info(
-                "源码扫描任务处理完成。execution_id=%s session_id=%s run_dir=%s",
+                "扫描任务处理完成。execution_id=%s session_id=%s run_dir=%s",
                 task_message.execution_id,
                 task_message.session_id,
                 run_dir,
             )
         except asyncio.CancelledError:
-            logger.info("源码扫描任务收到取消信号。execution_id=%s", task_message.execution_id)
+            logger.info("扫描任务收到取消信号。execution_id=%s", task_message.execution_id)
             raise
         except SystemExit as exc:
             await _cancel_task(task=heartbeat_task)
@@ -206,7 +207,7 @@ class TaskHandler:
                 message=f"扫描进程以退出码 {exit_code} 结束。",
             )
             logger.exception(
-                "源码扫描任务退出失败。execution_id=%s exit_code=%s",
+                "扫描任务退出失败。execution_id=%s exit_code=%s",
                 task_message.execution_id,
                 exit_code,
             )
@@ -237,7 +238,7 @@ class TaskHandler:
                 message=str(exc),
             )
             logger.exception(
-                "源码扫描任务处理失败。execution_id=%s session_id=%s task_id=%s",
+                "扫描任务处理失败。execution_id=%s session_id=%s task_id=%s",
                 task_message.execution_id,
                 task_message.session_id,
                 task_message.task_id,
@@ -274,7 +275,7 @@ class TaskHandler:
             request = self._build_network_scan_request(task_message=task_message)
         env_overrides = self._build_env_overrides(task_message=task_message)
         logger.info(
-            "源码扫描运行参数已构建。execution_id=%s run_name=%s scan_mode=%s max_iterations=%s source_root=%s",
+            "扫描运行参数已构建。execution_id=%s run_name=%s scan_mode=%s max_iterations=%s source_root=%s",
             task_message.execution_id,
             request.run_name,
             request.scan_mode,
@@ -451,7 +452,7 @@ class TaskHandler:
             timeout_sec = 300
         timeout_sec = max(5, min(timeout_sec, 60))
         logger.info(
-            "源码扫描 LLM 预检开始。execution_id=%s model=%s timeout_sec=%s",
+            "扫描 LLM 预检开始。execution_id=%s model=%s timeout_sec=%s",
             execution_id,
             model_name,
             timeout_sec,
@@ -464,7 +465,7 @@ class TaskHandler:
         )
         set_completion_mode(mode)
         logger.info(
-            "源码扫描 LLM 预检通过。execution_id=%s model=%s mode=%s",
+            "扫描 LLM 预检通过。execution_id=%s model=%s mode=%s",
             execution_id,
             model_name,
             mode,
