@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import ipaddress
 from typing import Any
+from urllib.parse import urlparse
 
 from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
 
@@ -239,7 +241,7 @@ class ArtifactUploadTarget:
 
 
 @dataclass(frozen=True)
-class TaskInputSpec:
+class SourceArchiveInputSpec:
     """源码输入规格。"""
 
     bucket: str
@@ -250,7 +252,7 @@ class TaskInputSpec:
     download_url: str
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "TaskInputSpec":
+    def from_raw(cls, raw: dict[str, Any]) -> "SourceArchiveInputSpec":
         download_url = str(raw.get("download_url", "")).strip()
         if not download_url:
             raise ValueError("任务消息缺少 input.download_url。")
@@ -265,6 +267,54 @@ class TaskInputSpec:
         )
 
 
+# 保留旧的公开类型名，避免既有调用方导入失败。
+TaskInputSpec = SourceArchiveInputSpec
+
+
+@dataclass(frozen=True)
+class NetworkTargetInputSpec:
+    """网络目标输入规格。"""
+
+    targets: list[dict[str, str]]
+
+    @classmethod
+    def from_raw(cls, raw: dict[str, Any]) -> "NetworkTargetInputSpec":
+        raw_targets = raw.get("targets")
+        if not isinstance(raw_targets, list) or not raw_targets:
+            raise ValueError("网络目标任务缺少 input.targets。")
+
+        targets: list[dict[str, str]] = []
+        for index, item in enumerate(raw_targets):
+            if not isinstance(item, dict):
+                raise ValueError(f"网络目标 input.targets[{index}] 必须为对象。")
+            target_type = str(item.get("type", "")).strip()
+            if target_type == "web_application":
+                value = str(item.get("target_url", item.get("target", ""))).strip()
+                targets.append({"type": target_type, "target_url": _normalize_web_target(value)})
+            elif target_type == "ip_address":
+                value = str(item.get("target_ip", item.get("target", ""))).strip()
+                try:
+                    normalized_ip = str(ipaddress.ip_address(value))
+                except ValueError as exc:
+                    raise ValueError(f"网络目标 input.targets[{index}] 的 IP 地址无效。") from exc
+                targets.append({"type": target_type, "target_ip": normalized_ip})
+            else:
+                raise ValueError(f"网络目标 input.targets[{index}] 的 type 无效。")
+        return cls(targets=targets)
+
+
+def _normalize_web_target(value: str) -> str:
+    if not value:
+        raise ValueError("网络目标缺少 URL 或域名。")
+    candidate = value if "://" in value else f"https://{value}"
+    parsed = urlparse(candidate)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("网络目标 URL 或域名无效。")
+    if parsed.username or parsed.password:
+        raise ValueError("网络目标 URL 不允许包含用户名或密码。")
+    return candidate
+
+
 @dataclass(frozen=True)
 class TaskScanMessage:
     """引擎扫描任务消息。"""
@@ -274,7 +324,7 @@ class TaskScanMessage:
     session_id: str
     execution_id: str
     engine_type: str
-    input_spec: TaskInputSpec
+    input_spec: SourceArchiveInputSpec | NetworkTargetInputSpec
     engine_config: dict[str, Any]
     callback: EventCallbackConfig
     artifacts: list[ArtifactUploadTarget]
@@ -295,13 +345,26 @@ class TaskScanMessage:
         if not execution_id:
             raise ValueError("任务消息缺少 execution_id。")
 
+        input_raw = raw.get("input", {})
+        if not isinstance(input_raw, dict):
+            raise ValueError("任务消息字段 input 必须为对象。")
+        input_kind = str(input_raw.get("kind", "")).strip()
+        if input_kind == "network_targets" or (
+            not input_kind and "download_url" not in input_raw and "targets" in input_raw
+        ):
+            input_spec: SourceArchiveInputSpec | NetworkTargetInputSpec = NetworkTargetInputSpec.from_raw(input_raw)
+        elif input_kind in {"", "source_archive"}:
+            input_spec: SourceArchiveInputSpec | NetworkTargetInputSpec = SourceArchiveInputSpec.from_raw(input_raw)
+        else:
+            raise ValueError("任务消息字段 input.kind 无效。")
+
         return cls(
             message_id=_require_non_empty_str(raw, "message_id"),
             task_id=_require_non_empty_str(raw, "task_id"),
             session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
             engine_type=_parse_engine_type(raw),
-            input_spec=TaskInputSpec.from_raw(raw.get("input", {})),
+            input_spec=input_spec,
             engine_config=engine_config,
             callback=EventCallbackConfig.from_raw(raw.get("callback", {})),
             artifacts=[ArtifactUploadTarget.from_raw(item) for item in raw_artifacts],

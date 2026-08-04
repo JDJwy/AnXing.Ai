@@ -30,7 +30,9 @@ from app.specter_sourcecode_engine.interaction import (
 from app.specter_sourcecode_engine.models import (
     ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     ArtifactUploadTarget,
+    NetworkTargetInputSpec,
     ScanExecutionRequest,
+    SourceArchiveInputSpec,
     TaskScanMessage,
 )
 from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
@@ -93,31 +95,37 @@ class TaskHandler:
                 payload={"stage": "preparing", "progress": 5, "message": "准备引擎任务"},
             )
 
-            archive_path = await asyncio.to_thread(
-                _download_input_archive,
-                download_url=task_message.input_spec.download_url,
-                destination=workdir / _derive_archive_name(task_message.input_spec.download_url),
-            )
-            await asyncio.to_thread(
-                _verify_input_archive,
-                archive_path=archive_path,
-                expected_sha256=task_message.input_spec.sha256,
-                expected_size=task_message.input_spec.size,
-            )
-            emitter.publish(
-                event_type="progress",
-                payload={"stage": "downloading_input", "progress": 15, "message": "源码归档已下载"},
-            )
-
-            source_root = await asyncio.to_thread(
-                _extract_input_archive,
-                archive_path=archive_path,
-                destination=workdir / "source",
-            )
-            emitter.publish(
-                event_type="progress",
-                payload={"stage": "input_ready", "progress": 30, "message": "源码归档已解压"},
-            )
+            source_root: Path | None = None
+            if isinstance(task_message.input_spec, SourceArchiveInputSpec):
+                archive_path = await asyncio.to_thread(
+                    _download_input_archive,
+                    download_url=task_message.input_spec.download_url,
+                    destination=workdir / _derive_archive_name(task_message.input_spec.download_url),
+                )
+                await asyncio.to_thread(
+                    _verify_input_archive,
+                    archive_path=archive_path,
+                    expected_sha256=task_message.input_spec.sha256,
+                    expected_size=task_message.input_spec.size,
+                )
+                emitter.publish(
+                    event_type="progress",
+                    payload={"stage": "downloading_input", "progress": 15, "message": "源码归档已下载"},
+                )
+                source_root = await asyncio.to_thread(
+                    _extract_input_archive,
+                    archive_path=archive_path,
+                    destination=workdir / "source",
+                )
+                emitter.publish(
+                    event_type="progress",
+                    payload={"stage": "input_ready", "progress": 30, "message": "源码归档已解压"},
+                )
+            else:
+                emitter.publish(
+                    event_type="progress",
+                    payload={"stage": "input_ready", "progress": 30, "message": "网络目标已就绪"},
+                )
 
             heartbeat_interval_sec = _heartbeat_interval_seconds(task_message=task_message)
             if heartbeat_interval_sec > 0:
@@ -128,11 +136,9 @@ class TaskHandler:
                     )
                 )
 
-            run_scan_kwargs: dict[str, Any] = {
-                "task_message": task_message,
-                "source_root": source_root,
-                "tracer": tracer,
-            }
+            run_scan_kwargs: dict[str, Any] = {"task_message": task_message, "tracer": tracer}
+            if source_root is not None:
+                run_scan_kwargs["source_root"] = source_root
             if interaction_runtime is not None:
                 run_scan_kwargs["preserve_runtime"] = True
             await asyncio.to_thread(
@@ -256,11 +262,16 @@ class TaskHandler:
         self,
         *,
         task_message: TaskScanMessage,
-        source_root: Path,
         tracer: ControlPlaneTracer,
+        source_root: Path | None = None,
         preserve_runtime: bool = False,
     ) -> None:
-        request = self._build_scan_request(task_message=task_message, source_root=source_root)
+        if isinstance(task_message.input_spec, SourceArchiveInputSpec):
+            if source_root is None:
+                raise ValueError("源码归档任务缺少解压后的源码目录。")
+            request = self._build_scan_request(task_message=task_message, source_root=source_root)
+        else:
+            request = self._build_network_scan_request(task_message=task_message)
         env_overrides = self._build_env_overrides(task_message=task_message)
         logger.info(
             "源码扫描运行参数已构建。execution_id=%s run_name=%s scan_mode=%s max_iterations=%s source_root=%s",
@@ -268,7 +279,7 @@ class TaskHandler:
             request.run_name,
             request.scan_mode,
             request.max_iterations,
-            source_root,
+            source_root or "无",
         )
         logger.info(
             "【扫描模式确认】execution_id=%s 当前扫描模式: %s",
@@ -317,6 +328,43 @@ class TaskHandler:
             scan_mode=str(engine_config.get("scan_mode", "c_project")),
             instruction=str(engine_config.get("instruction", "")),
             local_sources=local_sources,
+            root_skills=root_skills,
+            max_iterations=int(runtime_config.get("max_iterations", 200)),
+            non_interactive=True,
+        )
+
+    def _build_network_scan_request(self, *, task_message: TaskScanMessage) -> ScanExecutionRequest:
+        input_spec = task_message.input_spec
+        if not isinstance(input_spec, NetworkTargetInputSpec):
+            raise ValueError("当前任务不是网络目标任务。")
+        engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
+        scan_mode = str(engine_config.get("scan_mode", "web"))
+        if scan_mode != "web":
+            raise ValueError("网络目标任务仅支持 web 扫描模式。")
+        runtime_config = (
+            engine_config.get("runtime", {})
+            if isinstance(engine_config.get("runtime"), dict)
+            else {}
+        )
+        targets_info: list[dict[str, Any]] = []
+        for target in input_spec.targets:
+            target_type = target["type"]
+            if target_type == "web_application":
+                target_value = target["target_url"]
+                details = {"target_url": target_value}
+            else:
+                target_value = target["target_ip"]
+                details = {"target_ip": target_value}
+            targets_info.append(
+                {"type": target_type, "details": details, "original": target_value}
+            )
+        root_skills = _resolve_root_skills(engine_config=engine_config, targets_info=targets_info)
+        return ScanExecutionRequest(
+            run_name=task_message.execution_id,
+            targets_info=targets_info,
+            scan_mode=scan_mode,
+            instruction=str(engine_config.get("instruction", "")),
+            local_sources=[],
             root_skills=root_skills,
             max_iterations=int(runtime_config.get("max_iterations", 200)),
             non_interactive=True,

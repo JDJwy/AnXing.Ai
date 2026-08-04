@@ -5,6 +5,8 @@ import pytest
 from app.specter_sourcecode_engine.models import (
     ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     CANONICAL_ENGINE_TYPE,
+    NetworkTargetInputSpec,
+    SourceArchiveInputSpec,
     TaskCancelMessage,
     TaskControlMessage,
     TaskScanMessage,
@@ -86,6 +88,37 @@ def test_task_scan_message_from_raw() -> None:
         message.artifacts[0].upload_url_refresh.reply.routing_key
         == "artifact.upload_url.refresh.reply.specter_sourcecode_agent_engine"
     )
+    assert isinstance(message.input_spec, SourceArchiveInputSpec)
+
+
+def test_task_scan_message_parses_network_targets_without_download_url() -> None:
+    message = TaskScanMessage.from_raw(
+        {
+            "message_id": "msg-network-1",
+            "task_id": "task-1",
+            "session_id": "session-1",
+            "execution_id": "exec-network-1",
+            "engine_type": CANONICAL_ENGINE_TYPE,
+            "input": {
+                "kind": "network_targets",
+                "targets": [
+                    {"type": "web_application", "target_url": "a.example.com"},
+                    {"type": "ip_address", "target_ip": "192.168.1.10"},
+                ],
+            },
+            "engine_config": {"scan_mode": "web"},
+            "callback": {
+                "exchange": "engine.event.exchange",
+                "routing_key": "event.specter_sourcecode_agent_engine",
+            },
+        }
+    )
+
+    assert isinstance(message.input_spec, NetworkTargetInputSpec)
+    assert message.input_spec.targets == [
+        {"type": "web_application", "target_url": "https://a.example.com"},
+        {"type": "ip_address", "target_ip": "192.168.1.10"},
+    ]
 
 
 def test_task_scan_message_requires_execution_id() -> None:

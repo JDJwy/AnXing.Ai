@@ -58,6 +58,8 @@ def _build_task_message(
     input_bucket: str = "",
     input_object_key: str = "",
     input_sha256: str = "",
+    network_targets: list[dict[str, str]] | None = None,
+    scan_mode: str = "standard",
 ) -> TaskScanMessage:
     report_artifact: dict[str, object] = {
         "artifact_type": "report",
@@ -125,6 +127,15 @@ def _build_task_message(
     if llm_skills is not None:
         llm_config["skills"] = llm_skills
 
+    input_payload: dict[str, object] = {
+        "download_url": "https://example.com/source.zip",
+        "bucket": input_bucket,
+        "object_key": input_object_key,
+        "sha256": input_sha256,
+    }
+    if network_targets is not None:
+        input_payload = {"kind": "network_targets", "targets": network_targets}
+
     return TaskScanMessage.from_raw(
         {
             "message_id": "msg-1",
@@ -132,12 +143,7 @@ def _build_task_message(
             "session_id": "session-1",
             "execution_id": "exec-1",
             "engine_type": CANONICAL_ENGINE_TYPE,
-            "input": {
-                "download_url": "https://example.com/source.zip",
-                "bucket": input_bucket,
-                "object_key": input_object_key,
-                "sha256": input_sha256,
-            },
+            "input": input_payload,
             "callback": {
                 "exchange": "engine.event.exchange",
                 "routing_key": "event.specter_sourcecode_agent_engine",
@@ -145,7 +151,7 @@ def _build_task_message(
             "artifacts": [report_artifact, finding_artifact],
             "engine_config": {
                 "instruction": "Focus on auth",
-                "scan_mode": "standard",
+                "scan_mode": scan_mode,
                 "runtime": {"max_iterations": 42},
                 "llm": llm_config,
                 "perplexity": {"api_key": "perplexity-secret"},
@@ -223,6 +229,84 @@ def test_build_scan_request_falls_back_when_llm_skills_invalid(tmp_path) -> None
     request = handler._build_scan_request(task_message=task_message, source_root=source_root)
 
     assert request.root_skills == ["root_agent", "c_project"]
+
+
+def test_build_network_scan_request_has_no_local_sources(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(
+        network_targets=[
+            {"type": "web_application", "target_url": "https://a.example.com"},
+            {"type": "ip_address", "target_ip": "192.168.1.10"},
+        ],
+        scan_mode="web",
+    )
+
+    request = handler._build_network_scan_request(task_message=task_message)
+
+    assert request.scan_mode == "web"
+    assert request.local_sources == []
+    assert request.root_skills == ["root_agent", "web"]
+    assert request.targets_info == [
+        {
+            "type": "web_application",
+            "details": {"target_url": "https://a.example.com"},
+            "original": "https://a.example.com",
+        },
+        {
+            "type": "ip_address",
+            "details": {"target_ip": "192.168.1.10"},
+            "original": "192.168.1.10",
+        },
+    ]
+
+
+def test_build_network_scan_request_rejects_non_web_mode(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(
+        network_targets=[{"type": "ip_address", "target_ip": "192.168.1.10"}],
+        scan_mode="c_project",
+    )
+
+    with pytest.raises(ValueError, match="仅支持 web"):
+        handler._build_network_scan_request(task_message=task_message)
+
+
+@pytest.mark.asyncio
+async def test_handle_network_task_skips_archive_download_and_extraction(monkeypatch, tmp_path) -> None:
+    config = _build_config(tmp_path)
+    config.workdir.mkdir(parents=True, exist_ok=True)
+    handler = TaskHandler(config=config)
+    task_message = _build_task_message(
+        network_targets=[{"type": "web_application", "target_url": "a.example.com"}],
+        scan_mode="web",
+    )
+    emitter = RecordingEmitter()
+    captured: dict[str, ScanExecutionRequest] = {}
+
+    async def immediate_to_thread(func, /, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    def fail_archive_access(**_kwargs) -> None:
+        raise AssertionError("网络任务不应访问源码归档")
+
+    def fake_run_scan(*, task_message, tracer, source_root=None, preserve_runtime=False) -> None:
+        assert source_root is None
+        captured["request"] = handler._build_network_scan_request(task_message=task_message)
+
+    monkeypatch.setattr(task_handler_module.asyncio, "to_thread", immediate_to_thread)
+    monkeypatch.setattr(task_handler_module, "_download_input_archive", fail_archive_access)
+    monkeypatch.setattr(task_handler_module, "_extract_input_archive", fail_archive_access)
+    monkeypatch.setattr(handler, "_run_scan", fake_run_scan)
+    monkeypatch.setattr(handler, "_upload_artifacts", lambda **_kwargs: _empty_upload_summary())
+
+    await handler.handle(task_message=task_message, emitter=emitter)
+
+    assert captured["request"].local_sources == []
+    assert [event_type for event_type, _ in emitter.events].count("task_completed") == 1
+
+
+def _empty_upload_summary() -> dict[str, object]:
+    return {"uploaded_count": 0, "failed_count": 0, "uploaded": [], "failed": []}
 
 
 def test_run_scan_calls_bridge_execution_adapter(monkeypatch, tmp_path) -> None:
