@@ -15,5 +15,5 @@ task:
 event:
   exchange: engine.event.exchange
 
-workdir: ./.specter_cp_bridge
+workdir: ./.specter_cp_bridge/source
 poll_interval_sec: 1.0

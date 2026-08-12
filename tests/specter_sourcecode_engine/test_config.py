@@ -7,10 +7,6 @@ import yaml
 import app.specter_sourcecode_engine.config as config_module
 from app.specter_sourcecode_engine.config import (
     CANONICAL_ENGINE_TYPE,
-    DEFAULT_TASK_CONTROL_QUEUE,
-    DEFAULT_TASK_CONTROL_ROUTING_KEY,
-    DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE,
-    DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY,
     DEFAULT_EVENT_EXCHANGE,
     DEFAULT_POLL_INTERVAL_SEC,
     DEFAULT_RABBITMQ_URL,
@@ -131,12 +127,12 @@ def test_load_engine_config_uses_canonical_defaults_without_yaml(monkeypatch, tm
     assert config.task_routing_key == f"task.scan.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_queue == f"engine.task.cancel.{CANONICAL_ENGINE_TYPE}"
     assert config.task_cancel_routing_key == f"task.cancel.{CANONICAL_ENGINE_TYPE}"
-    assert config.task_control_queue == DEFAULT_TASK_CONTROL_QUEUE
-    assert config.task_control_routing_key == DEFAULT_TASK_CONTROL_ROUTING_KEY
-    assert config.task_artifact_refresh_reply_queue == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE
+    assert config.task_control_queue == f"engine.task.control.{CANONICAL_ENGINE_TYPE}"
+    assert config.task_control_routing_key == f"task.control.{CANONICAL_ENGINE_TYPE}"
+    assert config.task_artifact_refresh_reply_queue == f"engine.task.artifact_refresh.{CANONICAL_ENGINE_TYPE}"
     assert (
         config.task_artifact_refresh_reply_routing_key
-        == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY
+        == f"artifact.upload_url.refresh.reply.{CANONICAL_ENGINE_TYPE}"
     )
     assert config.event_exchange == DEFAULT_EVENT_EXCHANGE
     assert config.workdir == (tmp_path / DEFAULT_WORKDIR).resolve()
@@ -149,12 +145,12 @@ def test_packaged_yaml_matches_builtin_defaults() -> None:
 
     assert payload["rabbitmq"]["url"] == DEFAULT_RABBITMQ_URL
     assert payload["task"]["exchange"] == DEFAULT_TASK_EXCHANGE
-    assert payload["task"]["control_queue"] == DEFAULT_TASK_CONTROL_QUEUE
-    assert payload["task"]["control_routing_key"] == DEFAULT_TASK_CONTROL_ROUTING_KEY
-    assert payload["task"]["artifact_refresh_reply_queue"] == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE
+    assert payload["task"]["control_queue"] == f"engine.task.control.{CANONICAL_ENGINE_TYPE}"
+    assert payload["task"]["control_routing_key"] == f"task.control.{CANONICAL_ENGINE_TYPE}"
+    assert payload["task"]["artifact_refresh_reply_queue"] == f"engine.task.artifact_refresh.{CANONICAL_ENGINE_TYPE}"
     assert (
         payload["task"]["artifact_refresh_reply_routing_key"]
-        == DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY
+        == f"artifact.upload_url.refresh.reply.{CANONICAL_ENGINE_TYPE}"
     )
     assert payload["event"]["exchange"] == DEFAULT_EVENT_EXCHANGE
     assert payload["workdir"] == f"./{DEFAULT_WORKDIR}"

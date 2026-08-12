@@ -130,7 +130,31 @@ poetry run python -m app.specter_sourcecode_engine.bootstrap
 - `./.specter_cp_bridge/config.yaml`
 - `./.specter_cp_bridge/config.yml`
 
-其中仓库已经内置了 `app/specter_sourcecode_engine/config.yaml`，通常只需要按环境修改 RabbitMQ 地址和 `workdir`。
+其中仓库已经内置了 `app/specter_sourcecode_engine/config.yaml`，通常只需要按环境修改 RabbitMQ 地址和 `workdir`。源码与渗透测试可分别启动为两个常驻进程：
+
+```bash
+# 源代码扫描：只消费 source_archive 任务。
+poetry run python -m app.specter_sourcecode_engine.bootstrap
+
+# 渗透测试：只消费 network_targets 任务。
+poetry run python -m app.specter_pentest_engine.bootstrap
+```
+
+两者使用独立队列、取消/控制队列与工作目录，因此可以同时各执行一条扫描任务。
+
+用于本地联调的任务投递命令：
+
+```bash
+# 源代码压缩包任务（download-url 必须是引擎可访问的预签名地址）。
+poetry run python -m app.specter_sourcecode_engine.submit \
+  --download-url 'https://storage.example.com/source.zip?...' \
+  --model-name 'openai/gpt-5'
+
+# 渗透测试任务（二选一：--url 或 --ip）。
+poetry run python -m app.specter_pentest_engine.submit \
+  --url 'https://example.com' \
+  --model-name 'openai/gpt-5'
+```
 
 默认 canonical 队列与路由键已对齐为：
 
@@ -138,6 +162,13 @@ poetry run python -m app.specter_sourcecode_engine.bootstrap
 - `task.scan.specter_sourcecode_agent_engine`
 - `engine.task.cancel.specter_sourcecode_agent_engine`
 - `task.cancel.specter_sourcecode_agent_engine`
+
+渗透测试引擎的默认约定为：
+
+- `engine.task.specter_pentest_agent_engine`
+- `task.scan.specter_pentest_agent_engine`
+- `engine.task.cancel.specter_pentest_agent_engine`
+- `task.cancel.specter_pentest_agent_engine`
 
 健康检查命令：
 

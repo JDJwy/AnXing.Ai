@@ -267,11 +267,17 @@ class TaskHandler:
         source_root: Path | None = None,
         preserve_runtime: bool = False,
     ) -> None:
+        if task_message.engine_type != self._config.engine_type:
+            raise ValueError("任务引擎类型与当前 bridge 配置不匹配。")
         if isinstance(task_message.input_spec, SourceArchiveInputSpec):
+            if self._config.engine_type != "specter_sourcecode_agent_engine":
+                raise ValueError("当前引擎不支持源码归档任务。")
             if source_root is None:
                 raise ValueError("源码归档任务缺少解压后的源码目录。")
             request = self._build_scan_request(task_message=task_message, source_root=source_root)
         else:
+            if self._config.engine_type != "specter_pentest_agent_engine":
+                raise ValueError("当前引擎不支持网络目标任务。")
             request = self._build_network_scan_request(task_message=task_message)
         env_overrides = self._build_env_overrides(task_message=task_message)
         logger.info(
@@ -339,9 +345,9 @@ class TaskHandler:
         if not isinstance(input_spec, NetworkTargetInputSpec):
             raise ValueError("当前任务不是网络目标任务。")
         engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
-        scan_mode = str(engine_config.get("scan_mode", "web"))
-        if scan_mode != "web":
-            raise ValueError("网络目标任务仅支持 web 扫描模式。")
+        scan_mode = str(engine_config.get("scan_mode", "pentest"))
+        if scan_mode != "pentest":
+            raise ValueError("网络目标任务仅支持 pentest 扫描模式。")
         runtime_config = (
             engine_config.get("runtime", {})
             if isinstance(engine_config.get("runtime"), dict)
