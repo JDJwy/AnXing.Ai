@@ -11,16 +11,8 @@ from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
 
 DEFAULT_RABBITMQ_URL = "amqp://specter:specter@127.0.0.1:15673/engine_bus"
 DEFAULT_TASK_EXCHANGE = "engine.task.exchange"
-DEFAULT_TASK_CONTROL_QUEUE = f"engine.task.control.{CANONICAL_ENGINE_TYPE}"
-DEFAULT_TASK_CONTROL_ROUTING_KEY = f"task.control.{CANONICAL_ENGINE_TYPE}"
-DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE = (
-    f"engine.task.artifact_refresh.{CANONICAL_ENGINE_TYPE}"
-)
-DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY = (
-    f"artifact.upload_url.refresh.reply.{CANONICAL_ENGINE_TYPE}"
-)
 DEFAULT_EVENT_EXCHANGE = "engine.event.exchange"
-DEFAULT_WORKDIR = ".specter_cp_bridge"
+DEFAULT_WORKDIR = ".specter_cp_bridge/source"
 DEFAULT_POLL_INTERVAL_SEC = 1.0
 
 
@@ -42,14 +34,20 @@ class SpecterControlPlaneBridgeConfig:
     workdir: Path
     poll_interval_sec: float
     config_path: Path | None = None
+    engine_type: str = CANONICAL_ENGINE_TYPE
 
 
 def load_engine_config(
     *,
     config_path: str | Path | None = None,
+    engine_type: str = CANONICAL_ENGINE_TYPE,
+    default_config_path: str | Path | None = None,
 ) -> SpecterControlPlaneBridgeConfig:
     """从环境变量和 YAML 配置读取 bridge 配置。"""
-    resolved_config_path = _resolve_engine_config_path(config_path=config_path)
+    resolved_config_path = _resolve_engine_config_path(
+        config_path=config_path,
+        default_config_path=default_config_path,
+    )
     file_config = _load_config_file(config_path=resolved_config_path)
     workdir = Path(
         _read_config_value(
@@ -68,6 +66,7 @@ def load_engine_config(
                 dotted_key="rabbitmq.url",
             )
         ),
+        engine_type=engine_type,
         task_exchange=str(
             _read_config_value(
                 file_config,
@@ -80,7 +79,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_QUEUE",
-                fallback=f"engine.task.{CANONICAL_ENGINE_TYPE}",
+                fallback=f"engine.task.{engine_type}",
                 dotted_key="task.queue",
             )
         ),
@@ -88,7 +87,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_ROUTING_KEY",
-                fallback=f"task.scan.{CANONICAL_ENGINE_TYPE}",
+                fallback=f"task.scan.{engine_type}",
                 dotted_key="task.routing_key",
             )
         ),
@@ -96,7 +95,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CANCEL_QUEUE",
-                fallback=f"engine.task.cancel.{CANONICAL_ENGINE_TYPE}",
+                fallback=f"engine.task.cancel.{engine_type}",
                 dotted_key="task.cancel_queue",
             )
         ),
@@ -104,7 +103,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CANCEL_ROUTING_KEY",
-                fallback=f"task.cancel.{CANONICAL_ENGINE_TYPE}",
+                fallback=f"task.cancel.{engine_type}",
                 dotted_key="task.cancel_routing_key",
             )
         ),
@@ -112,7 +111,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CONTROL_QUEUE",
-                fallback=DEFAULT_TASK_CONTROL_QUEUE,
+                fallback=f"engine.task.control.{engine_type}",
                 dotted_key="task.control_queue",
             )
         ),
@@ -120,7 +119,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_CONTROL_ROUTING_KEY",
-                fallback=DEFAULT_TASK_CONTROL_ROUTING_KEY,
+                fallback=f"task.control.{engine_type}",
                 dotted_key="task.control_routing_key",
             )
         ),
@@ -128,7 +127,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_ARTIFACT_REFRESH_REPLY_QUEUE",
-                fallback=DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_QUEUE,
+                fallback=f"engine.task.artifact_refresh.{engine_type}",
                 dotted_key="task.artifact_refresh_reply_queue",
             )
         ),
@@ -136,7 +135,7 @@ def load_engine_config(
             _read_config_value(
                 file_config,
                 env_name="SPECTER_CP_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY",
-                fallback=DEFAULT_TASK_ARTIFACT_REFRESH_REPLY_ROUTING_KEY,
+                fallback=f"artifact.upload_url.refresh.reply.{engine_type}",
                 dotted_key="task.artifact_refresh_reply_routing_key",
             )
         ),
@@ -161,7 +160,11 @@ def load_engine_config(
     )
 
 
-def _resolve_engine_config_path(*, config_path: str | Path | None) -> Path | None:
+def _resolve_engine_config_path(
+    *,
+    config_path: str | Path | None,
+    default_config_path: str | Path | None,
+) -> Path | None:
     """解析 bridge YAML 配置文件路径。"""
     explicit_path = config_path or os.getenv("SPECTER_CP_CONFIG_PATH")
     if explicit_path:
@@ -169,6 +172,11 @@ def _resolve_engine_config_path(*, config_path: str | Path | None) -> Path | Non
         if not resolved_path.exists():
             raise FileNotFoundError(f"找不到 bridge 配置文件: {resolved_path}")
         return resolved_path
+
+    if default_config_path:
+        resolved_default_path = Path(default_config_path).expanduser().resolve()
+        if resolved_default_path.exists():
+            return resolved_default_path
 
     for candidate in _default_config_candidates():
         if candidate.exists():

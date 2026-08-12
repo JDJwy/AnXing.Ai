@@ -31,6 +31,15 @@ from app.specter_sourcecode_engine.tracer_bridge import TaskEventEmitter
 logger = logging.getLogger(__name__)
 
 
+def _expected_input_kind(*, engine_type: str) -> str | None:
+    """返回指定引擎允许的唯一任务输入类型。"""
+    if engine_type == "specter_pentest_agent_engine":
+        return "network_targets"
+    if engine_type == "specter_sourcecode_agent_engine":
+        return "source_archive"
+    return None
+
+
 class _CancellationRegistry:
     """维护待取消与运行中任务的线程安全状态。"""
 
@@ -536,7 +545,11 @@ class TaskConsumer:
                 continue
             try:
                 raw_message = json.loads(body.decode("utf-8"))
-                task_message = TaskScanMessage.from_raw(raw_message)
+                task_message = TaskScanMessage.from_raw(
+                    raw_message,
+                    expected_engine_type=self._config.engine_type,
+                    expected_input_kind=_expected_input_kind(engine_type=self._config.engine_type),
+                )
                 logger.info(
                     "已拉取扫描任务。execution_id=%s session_id=%s input_kind=%s delivery_tag=%s redelivered=%s",
                     task_message.execution_id,
@@ -759,7 +772,10 @@ class TaskConsumer:
     def _handle_cancel_delivery(self, *, channel, method_frame, body: bytes, listener_name: str) -> None:
         try:
             raw_message = json.loads(body.decode("utf-8"))
-            cancel_message = TaskCancelMessage.from_raw(raw_message)
+            cancel_message = TaskCancelMessage.from_raw(
+                raw_message,
+                expected_engine_type=self._config.engine_type,
+            )
             cancelled_running_task = self._cancellation_registry.mark_cancelled(
                 execution_id=cancel_message.execution_id,
             )
@@ -859,7 +875,10 @@ class TaskConsumer:
     ) -> None:
         try:
             raw_message = json.loads(body.decode("utf-8"))
-            control_message = TaskControlMessage.from_raw(raw_message)
+            control_message = TaskControlMessage.from_raw(
+                raw_message,
+                expected_engine_type=self._config.engine_type,
+            )
         except Exception:
             logger.exception(
                 "处理控制消息失败。delivery_tag=%s listener=%s",

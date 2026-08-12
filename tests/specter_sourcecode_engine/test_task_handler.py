@@ -49,6 +49,27 @@ def _build_config(tmp_path: Path) -> SpecterControlPlaneBridgeConfig:
     )
 
 
+def _build_pentest_config(tmp_path: Path) -> SpecterControlPlaneBridgeConfig:
+    return SpecterControlPlaneBridgeConfig(
+        rabbitmq_url=DEFAULT_RABBITMQ_URL,
+        task_exchange="engine.task.exchange",
+        task_queue="engine.task.specter_pentest_agent_engine",
+        task_routing_key="task.scan.specter_pentest_agent_engine",
+        task_cancel_queue="engine.task.cancel.specter_pentest_agent_engine",
+        task_cancel_routing_key="task.cancel.specter_pentest_agent_engine",
+        task_control_queue="engine.task.control.specter_pentest_agent_engine",
+        task_control_routing_key="task.control.specter_pentest_agent_engine",
+        task_artifact_refresh_reply_queue="engine.task.artifact_refresh.specter_pentest_agent_engine",
+        task_artifact_refresh_reply_routing_key=(
+            "artifact.upload_url.refresh.reply.specter_pentest_agent_engine"
+        ),
+        event_exchange="engine.event.exchange",
+        workdir=tmp_path / "pentest-bridge-workdir",
+        poll_interval_sec=0.1,
+        engine_type="specter_pentest_agent_engine",
+    )
+
+
 def _build_task_message(
     *,
     with_refresh: bool = False,
@@ -60,6 +81,7 @@ def _build_task_message(
     input_sha256: str = "",
     network_targets: list[dict[str, str]] | None = None,
     scan_mode: str = "standard",
+    engine_type: str = CANONICAL_ENGINE_TYPE,
 ) -> TaskScanMessage:
     report_artifact: dict[str, object] = {
         "artifact_type": "report",
@@ -136,13 +158,12 @@ def _build_task_message(
     if network_targets is not None:
         input_payload = {"kind": "network_targets", "targets": network_targets}
 
-    return TaskScanMessage.from_raw(
-        {
+    raw_message = {
             "message_id": "msg-1",
             "task_id": "task-1",
             "session_id": "session-1",
             "execution_id": "exec-1",
-            "engine_type": CANONICAL_ENGINE_TYPE,
+            "engine_type": engine_type,
             "input": input_payload,
             "callback": {
                 "exchange": "engine.event.exchange",
@@ -158,6 +179,9 @@ def _build_task_message(
                 "event_policy": {"heartbeat_interval_sec": 0},
             },
         }
+    return TaskScanMessage.from_raw(
+        raw_message,
+        expected_engine_type=engine_type,
     )
 
 
@@ -232,20 +256,21 @@ def test_build_scan_request_falls_back_when_llm_skills_invalid(tmp_path) -> None
 
 
 def test_build_network_scan_request_has_no_local_sources(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
+    handler = TaskHandler(config=_build_pentest_config(tmp_path))
     task_message = _build_task_message(
         network_targets=[
             {"type": "web_application", "target_url": "https://a.example.com"},
             {"type": "ip_address", "target_ip": "192.168.1.10"},
         ],
-        scan_mode="web",
+        scan_mode="pentest",
+        engine_type="specter_pentest_agent_engine",
     )
 
     request = handler._build_network_scan_request(task_message=task_message)
 
-    assert request.scan_mode == "web"
+    assert request.scan_mode == "pentest"
     assert request.local_sources == []
-    assert request.root_skills == ["root_agent", "web"]
+    assert request.root_skills == ["root_agent", "pentest"]
     assert request.targets_info == [
         {
             "type": "web_application",
@@ -260,25 +285,27 @@ def test_build_network_scan_request_has_no_local_sources(tmp_path) -> None:
     ]
 
 
-def test_build_network_scan_request_rejects_non_web_mode(tmp_path) -> None:
-    handler = TaskHandler(config=_build_config(tmp_path))
+def test_build_network_scan_request_rejects_non_pentest_mode(tmp_path) -> None:
+    handler = TaskHandler(config=_build_pentest_config(tmp_path))
     task_message = _build_task_message(
         network_targets=[{"type": "ip_address", "target_ip": "192.168.1.10"}],
-        scan_mode="c_project",
+        scan_mode="web",
+        engine_type="specter_pentest_agent_engine",
     )
 
-    with pytest.raises(ValueError, match="仅支持 web"):
+    with pytest.raises(ValueError, match="仅支持 pentest"):
         handler._build_network_scan_request(task_message=task_message)
 
 
 @pytest.mark.asyncio
 async def test_handle_network_task_skips_archive_download_and_extraction(monkeypatch, tmp_path) -> None:
-    config = _build_config(tmp_path)
+    config = _build_pentest_config(tmp_path)
     config.workdir.mkdir(parents=True, exist_ok=True)
     handler = TaskHandler(config=config)
     task_message = _build_task_message(
         network_targets=[{"type": "web_application", "target_url": "a.example.com"}],
-        scan_mode="web",
+        scan_mode="pentest",
+        engine_type="specter_pentest_agent_engine",
     )
     emitter = RecordingEmitter()
     captured: dict[str, ScanExecutionRequest] = {}

@@ -35,12 +35,16 @@ def _require_positive_int(
     return value
 
 
-def _parse_engine_type(raw: dict[str, Any]) -> str:
+def _parse_engine_type(
+    raw: dict[str, Any],
+    *,
+    expected_engine_type: str = CANONICAL_ENGINE_TYPE,
+) -> str:
     engine_type = _require_non_empty_str(raw, "engine_type")
-    if engine_type != CANONICAL_ENGINE_TYPE:
+    if engine_type != expected_engine_type:
         raise ValueError(
             "任务消息字段 engine_type 不匹配当前引擎。"
-            f" expected={CANONICAL_ENGINE_TYPE} actual={engine_type}"
+            f" expected={expected_engine_type} actual={engine_type}"
         )
     return engine_type
 
@@ -337,7 +341,13 @@ class TaskScanMessage:
         return "source_archive"
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "TaskScanMessage":
+    def from_raw(
+        cls,
+        raw: dict[str, Any],
+        *,
+        expected_engine_type: str = CANONICAL_ENGINE_TYPE,
+        expected_input_kind: str | None = None,
+    ) -> "TaskScanMessage":
         engine_config = raw.get("engine_config", raw.get("config", {}))
         if not isinstance(engine_config, dict):
             raise ValueError("任务消息字段 engine_config 必须为对象。")
@@ -371,12 +381,21 @@ class TaskScanMessage:
         else:
             raise ValueError("任务消息字段 input.kind 无效。")
 
+        actual_input_kind = (
+            "network_targets" if isinstance(input_spec, NetworkTargetInputSpec) else "source_archive"
+        )
+        if expected_input_kind is not None and actual_input_kind != expected_input_kind:
+            raise ValueError(
+                "任务消息字段 input.kind 不匹配当前引擎。"
+                f" expected={expected_input_kind} actual={actual_input_kind}"
+            )
+
         return cls(
             message_id=_require_non_empty_str(raw, "message_id"),
             task_id=_require_non_empty_str(raw, "task_id"),
             session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
-            engine_type=_parse_engine_type(raw),
+            engine_type=_parse_engine_type(raw, expected_engine_type=expected_engine_type),
             input_spec=input_spec,
             engine_config=engine_config,
             callback=EventCallbackConfig.from_raw(raw.get("callback", {})),
@@ -396,7 +415,12 @@ class TaskCancelMessage:
     command: str = "cancel"
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "TaskCancelMessage":
+    def from_raw(
+        cls,
+        raw: dict[str, Any],
+        *,
+        expected_engine_type: str = CANONICAL_ENGINE_TYPE,
+    ) -> "TaskCancelMessage":
         command = str(raw.get("command", "")).strip().lower()
         if command != "cancel":
             raise ValueError("取消消息字段 command 必须为 cancel。")
@@ -408,7 +432,7 @@ class TaskCancelMessage:
             task_id=_require_non_empty_str(raw, "task_id"),
             session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
-            engine_type=_parse_engine_type(raw),
+            engine_type=_parse_engine_type(raw, expected_engine_type=expected_engine_type),
             command=command,
         )
 
@@ -428,7 +452,12 @@ class TaskControlMessage:
     content: str | None = None
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> "TaskControlMessage":
+    def from_raw(
+        cls,
+        raw: dict[str, Any],
+        *,
+        expected_engine_type: str = CANONICAL_ENGINE_TYPE,
+    ) -> "TaskControlMessage":
         command = str(raw.get("command", "")).strip().lower()
         if command not in {"user_message", "end_interaction"}:
             raise ValueError("控制消息字段 command 必须为 user_message 或 end_interaction。")
@@ -449,7 +478,7 @@ class TaskControlMessage:
             task_id=_require_non_empty_str(raw, "task_id"),
             session_id=_require_non_empty_str(raw, "session_id"),
             execution_id=execution_id,
-            engine_type=_parse_engine_type(raw),
+            engine_type=_parse_engine_type(raw, expected_engine_type=expected_engine_type),
             created_at=_require_non_empty_str(raw, "created_at"),
             target_agent_id=target_agent_id,
             content=content or None,
