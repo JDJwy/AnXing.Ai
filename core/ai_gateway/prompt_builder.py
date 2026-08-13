@@ -129,8 +129,19 @@ def render_system_prompt(
             scan_mode,
         )
 
-        # 传递模式名称以支持模式优先技能查找
-        skill_content = load_skills(skills_to_load, mode_name=scan_mode)
+        inline_skill_contents = getattr(llm_config, "inline_skill_contents", {})
+        if not isinstance(inline_skill_contents, dict):
+            inline_skill_contents = {}
+        injected_skill_content = {
+            name: content
+            for name, content in inline_skill_contents.items()
+            if name in skills_to_load and isinstance(content, str) and content.strip()
+        }
+        builtin_skill_names = [name for name in skills_to_load if name not in injected_skill_content]
+
+        # 任务级技能快照优先，未命中的名称继续按模式读取引擎内置技能。
+        skill_content = dict(injected_skill_content)
+        skill_content.update(load_skills(builtin_skill_names, mode_name=scan_mode))
         loaded_skill_names = list(skill_content.keys())
         loaded_set = set(loaded_skill_names)
         missing = []

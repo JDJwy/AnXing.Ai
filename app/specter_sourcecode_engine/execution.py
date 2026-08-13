@@ -49,7 +49,15 @@ def execute_scan_request(
     )
 
     root_skills = _normalize_skill_list(request.root_skills)
-    llm_config = LLMConfig(scan_mode=scan_mode, skills=root_skills)
+    injected_skill_contents = {
+        skill.alias: skill.content for skill in request.injected_skills
+    }
+    root_skills = _normalize_skill_list([*root_skills, *injected_skill_contents])
+    llm_config = LLMConfig(
+        scan_mode=scan_mode,
+        skills=root_skills,
+        inline_skill_contents=injected_skill_contents,
+    )
     agent_config = {
         "llm_config": llm_config,
         "max_iterations": max_iterations,
@@ -65,6 +73,21 @@ def execute_scan_request(
 
     logger.info("事件=scan_mode 说明=扫描模式 字段=mode=%s", scan_mode)
     logger.info("事件=root_skills 说明=Root技能加载策略 字段=skills=%s", root_skills)
+    if request.injected_skills:
+        for skill in request.injected_skills:
+            logger.info(
+                "事件=skill_bundle_injected 说明=已向RootAgent初始提示词注入控制平面技能 "
+                "字段=id=%s,alias=%s,name=%s,engine_type=%s,version=%s,sha256=%s,content=\\n%s",
+                skill.id,
+                skill.alias,
+                skill.name,
+                skill.engine_type,
+                skill.version,
+                skill.sha256 or "未提供",
+                skill.content,
+            )
+    else:
+        logger.info("事件=skill_bundle_injected 说明=本次任务未收到控制平面技能快照")
     if request.instruction:
         logger.info("事件=instructions 说明=收到桥接自定义指令")
 

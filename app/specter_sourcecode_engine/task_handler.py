@@ -30,10 +30,12 @@ from app.specter_sourcecode_engine.interaction import (
 from app.specter_sourcecode_engine.models import (
     ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1,
     ArtifactUploadTarget,
+    InjectedSkill,
     NetworkTargetInputSpec,
     ScanExecutionRequest,
     SourceArchiveInputSpec,
     TaskScanMessage,
+    parse_injected_skills,
 )
 from app.specter_sourcecode_engine.tracer_bridge import ControlPlaneTracer, TaskEventEmitter
 from core.ai_gateway.utils import normalize_model_name_for_runtime
@@ -324,6 +326,10 @@ class TaskHandler:
             }
         ]
         root_skills = _resolve_root_skills(engine_config=engine_config, targets_info=targets_info)
+        injected_skills = _resolve_injected_skills(
+            engine_config=engine_config,
+            engine_type=self._config.engine_type,
+        )
         local_source: dict[str, str] = {
             "source_path": str(source_root),
             "workspace_subdir": "source",
@@ -336,6 +342,7 @@ class TaskHandler:
             instruction=str(engine_config.get("instruction", "")),
             local_sources=local_sources,
             root_skills=root_skills,
+            injected_skills=injected_skills,
             max_iterations=int(runtime_config.get("max_iterations", 200)),
             non_interactive=True,
         )
@@ -366,6 +373,10 @@ class TaskHandler:
                 {"type": target_type, "details": details, "original": target_value}
             )
         root_skills = _resolve_root_skills(engine_config=engine_config, targets_info=targets_info)
+        injected_skills = _resolve_injected_skills(
+            engine_config=engine_config,
+            engine_type=self._config.engine_type,
+        )
         return ScanExecutionRequest(
             run_name=task_message.execution_id,
             targets_info=targets_info,
@@ -373,6 +384,7 @@ class TaskHandler:
             instruction=str(engine_config.get("instruction", "")),
             local_sources=[],
             root_skills=root_skills,
+            injected_skills=injected_skills,
             max_iterations=int(runtime_config.get("max_iterations", 200)),
             non_interactive=True,
         )
@@ -1155,6 +1167,15 @@ def _resolve_root_skills(
         return configured_skills
     scan_mode = engine_config.get("scan_mode", "c_project")
     return derive_root_skills(targets_info, mode_name=scan_mode)
+
+
+def _resolve_injected_skills(*, engine_config: dict[str, Any], engine_type: str) -> list[InjectedSkill]:
+    """读取控制平面下发的任务级技能快照。"""
+
+    return parse_injected_skills(
+        engine_config.get("skill_bundle"),
+        expected_engine_type="pentest" if engine_type == "specter_pentest_agent_engine" else "source",
+    )
 
 
 @contextlib.contextmanager

@@ -76,6 +76,7 @@ def _build_task_message(
     report_upload_url: str = "https://example.com/upload/report",
     finding_upload_url: str = "https://example.com/upload/csv",
     llm_skills: Any | None = None,
+    skill_bundle: list[dict[str, object]] | None = None,
     input_bucket: str = "",
     input_object_key: str = "",
     input_sha256: str = "",
@@ -176,9 +177,11 @@ def _build_task_message(
                 "runtime": {"max_iterations": 42},
                 "llm": llm_config,
                 "perplexity": {"api_key": "perplexity-secret"},
-                "event_policy": {"heartbeat_interval_sec": 0},
-            },
-        }
+            "event_policy": {"heartbeat_interval_sec": 0},
+        },
+    }
+    if skill_bundle is not None:
+        raw_message["engine_config"]["skill_bundle"] = skill_bundle
     return TaskScanMessage.from_raw(
         raw_message,
         expected_engine_type=engine_type,
@@ -244,6 +247,28 @@ def test_build_scan_request_uses_explicit_llm_skills(tmp_path) -> None:
     assert request.root_skills == ["deep"]
 
 
+def test_build_scan_request_accepts_source_skill_bundle(tmp_path) -> None:
+    handler = TaskHandler(config=_build_config(tmp_path))
+    task_message = _build_task_message(
+        skill_bundle=[
+            {
+                "id": "SK-SOURCE-001",
+                "alias": "cp_source_auth",
+                "name": "认证授权审计",
+                "engine_type": "source",
+                "content": "检查每个端点的鉴权与越权风险。",
+            }
+        ]
+    )
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+
+    request = handler._build_scan_request(task_message=task_message, source_root=source_root)
+
+    assert [skill.alias for skill in request.injected_skills] == ["cp_source_auth"]
+    assert request.injected_skills[0].content == "检查每个端点的鉴权与越权风险。"
+
+
 def test_build_scan_request_falls_back_when_llm_skills_invalid(tmp_path) -> None:
     handler = TaskHandler(config=_build_config(tmp_path))
     task_message = _build_task_message(llm_skills="deep")
@@ -283,6 +308,28 @@ def test_build_network_scan_request_has_no_local_sources(tmp_path) -> None:
             "original": "192.168.1.10",
         },
     ]
+
+
+def test_build_network_scan_request_accepts_pentest_skill_bundle(tmp_path) -> None:
+    handler = TaskHandler(config=_build_pentest_config(tmp_path))
+    task_message = _build_task_message(
+        network_targets=[{"type": "web_application", "target_url": "https://a.example.com"}],
+        scan_mode="pentest",
+        engine_type="specter_pentest_agent_engine",
+        skill_bundle=[
+            {
+                "id": "SK-PENTEST-001",
+                "alias": "cp_pentest_auth",
+                "name": "Web 认证测试",
+                "engine_type": "pentest",
+                "content": "验证会话固定和访问控制绕过。",
+            }
+        ],
+    )
+
+    request = handler._build_network_scan_request(task_message=task_message)
+
+    assert [skill.alias for skill in request.injected_skills] == ["cp_pentest_auth"]
 
 
 def test_build_network_scan_request_rejects_non_pentest_mode(tmp_path) -> None:

@@ -12,6 +12,7 @@ class LLMConfig:
         model_name: str | None = None,
         enable_prompt_caching: bool = True,
         skills: list[str] | None = None,
+        inline_skill_contents: dict[str, str] | None = None,
         timeout: int | None = None,
         scan_mode: str = "c_project",
     ):
@@ -22,6 +23,7 @@ class LLMConfig:
 
         self.enable_prompt_caching = enable_prompt_caching
         self.skills = skills or []
+        self.inline_skill_contents = dict(inline_skill_contents or {})
 
         self.timeout = timeout or int(Config.get("llm_timeout") or "300")
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from app.specter_sourcecode_engine.models import (
@@ -10,7 +12,45 @@ from app.specter_sourcecode_engine.models import (
     TaskCancelMessage,
     TaskControlMessage,
     TaskScanMessage,
+    parse_injected_skills,
 )
+
+
+def test_parse_injected_skills_accepts_verified_source_skill() -> None:
+    content = "# SQL 注入专项审计\n\n仅检查参数化查询。"
+    skills = parse_injected_skills(
+        [
+            {
+                "id": "SK-SQL-001",
+                "alias": "cp_sql_audit",
+                "name": "SQL 注入专项审计",
+                "engine_type": "source",
+                "content": content,
+                "version": 2,
+                "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            }
+        ],
+        expected_engine_type="source",
+    )
+
+    assert skills[0].alias == "cp_sql_audit"
+    assert skills[0].content == content
+
+
+def test_parse_injected_skills_rejects_wrong_engine_type() -> None:
+    with pytest.raises(ValueError, match="不适用于当前引擎"):
+        parse_injected_skills(
+            [
+                {
+                    "id": "SK-PENTEST-001",
+                    "alias": "cp_web_auth",
+                    "name": "Web 认证审计",
+                    "engine_type": "pentest",
+                    "content": "认证检查步骤",
+                }
+            ],
+            expected_engine_type="source",
+        )
 
 
 def test_task_scan_message_from_raw() -> None:

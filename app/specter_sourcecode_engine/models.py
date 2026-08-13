@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
 import ipaddress
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -9,6 +11,86 @@ from app.specter_sourcecode_engine.constants import CANONICAL_ENGINE_TYPE
 
 ARTIFACT_UPLOAD_REFRESH_PROTOCOL_HTTP_POST_LEGACY = "http_post_legacy"
 ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1 = "mq_request_reply.v1"
+
+_SKILL_BUNDLE_MAX_ITEMS = 5
+_SKILL_BUNDLE_MAX_CONTENT_CHARS = 64_000
+_SKILL_ALIAS_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,63}$")
+
+
+@dataclass(frozen=True)
+class InjectedSkill:
+    """控制平面随任务下发、仅对本次执行有效的技能快照。"""
+
+    id: str
+    alias: str
+    name: str
+    engine_type: str
+    content: str
+    version: int | None = None
+    sha256: str | None = None
+
+    @classmethod
+    def from_raw(cls, raw: object, *, expected_engine_type: str) -> "InjectedSkill":
+        if not isinstance(raw, dict):
+            raise ValueError("engine_config.skill_bundle 中的技能必须为对象。")
+        skill_id = _require_non_empty_str(raw, "id", display_name="skill_bundle[].id")
+        alias = _require_non_empty_str(raw, "alias", display_name="skill_bundle[].alias")
+        if not _SKILL_ALIAS_PATTERN.fullmatch(alias):
+            raise ValueError(
+                "skill_bundle[].alias 必须是 3-64 位小写字母、数字或下划线，且以字母开头。"
+            )
+        name = _require_non_empty_str(raw, "name", display_name="skill_bundle[].name")
+        engine_type = _require_non_empty_str(
+            raw,
+            "engine_type",
+            display_name="skill_bundle[].engine_type",
+        )
+        if engine_type != expected_engine_type:
+            raise ValueError(
+                "任务技能不适用于当前引擎。"
+                f" expected={expected_engine_type} actual={engine_type}"
+            )
+        content = _require_non_empty_str(raw, "content", display_name="skill_bundle[].content")
+        if len(content) > _SKILL_BUNDLE_MAX_CONTENT_CHARS:
+            raise ValueError("skill_bundle[].content 超过单个技能正文最大长度。")
+        version = raw.get("version")
+        if version is not None and (
+            isinstance(version, bool) or not isinstance(version, int) or version < 1
+        ):
+            raise ValueError("skill_bundle[].version 必须是正整数。")
+        sha256 = raw.get("sha256")
+        if sha256 is not None:
+            if not isinstance(sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
+                raise ValueError("skill_bundle[].sha256 必须是 SHA-256 十六进制字符串。")
+            if sha256.lower() != hashlib.sha256(content.encode("utf-8")).hexdigest():
+                raise ValueError("skill_bundle[].sha256 与技能正文不匹配。")
+        return cls(
+            skill_id,
+            alias,
+            name,
+            engine_type,
+            content,
+            version,
+            sha256.lower() if isinstance(sha256, str) else None,
+        )
+
+
+def parse_injected_skills(raw: object, *, expected_engine_type: str) -> list[InjectedSkill]:
+    """解析并校验任务级技能快照。"""
+
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("任务消息字段 engine_config.skill_bundle 必须为数组。")
+    if len(raw) > _SKILL_BUNDLE_MAX_ITEMS:
+        raise ValueError(f"engine_config.skill_bundle 最多允许 {_SKILL_BUNDLE_MAX_ITEMS} 个技能。")
+    skills = [
+        InjectedSkill.from_raw(item, expected_engine_type=expected_engine_type)
+        for item in raw
+    ]
+    if len({item.alias for item in skills}) != len(skills):
+        raise ValueError("engine_config.skill_bundle 中存在重复的技能 alias。")
+    return skills
 
 
 def _require_non_empty_str(
@@ -59,6 +141,7 @@ class ScanExecutionRequest:
     instruction: str = ""
     local_sources: list[dict[str, str]] = field(default_factory=list)
     root_skills: list[str] = field(default_factory=list)
+    injected_skills: list[InjectedSkill] = field(default_factory=list)
     max_iterations: int = 200
     non_interactive: bool = True
 
