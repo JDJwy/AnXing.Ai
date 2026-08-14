@@ -33,7 +33,6 @@ packages = [
   { include = "app", format = ["sdist", "wheel"] },
   { include = "core", format = ["sdist", "wheel"] },
   { include = "cli", format = ["sdist", "wheel"] },
-  { include = "api", format = ["sdist", "wheel"] }
 ]
 include = [
   "LICENSE",
