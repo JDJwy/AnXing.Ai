@@ -76,7 +76,7 @@ LLM 相关：
 沙箱与运行时：
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SPECTER_IMAGE` | `specter-sandbox-ubuntu:latest` | 沙箱镜像名 |
+| `SPECTER_IMAGE` | `specter-sandbox:local` | 沙箱镜像名 |
 | `SPECTER_RUNTIME_BACKEND` | `docker` | 沙箱后端（当前仅支持 `docker`） |
 | `SPECTER_SANDBOX_EXECUTION_TIMEOUT` | `120` | 沙箱内工具执行超时（秒） |
 | `SPECTER_SANDBOX_CONNECT_TIMEOUT` | `10` | 沙箱连接超时（秒） |
@@ -113,7 +113,7 @@ python3 main.py \
   --instruction "Focus on authentication vulnerabilities"
 ```
 
-说明：首次运行会构建 Docker 镜像 `specter-sandbox-ubuntu:latest`，包含大量安全工具，耗时较长属正常现象。
+说明：首次运行会构建 Docker 镜像 `specter-sandbox:local`，包含大量安全工具，耗时较长属正常现象。
 
 ## Control-Plane Bridge
 如果需要把当前引擎接入 Specter control-plane，请使用应用层 bridge 入口，不要复用 CLI/TUI：

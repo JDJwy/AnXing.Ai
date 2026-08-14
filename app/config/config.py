@@ -55,7 +55,7 @@ class Config:
     thinking_max_chars = "300"
 
     # Runtime Configuration
-    specter_image = "specter-sandbox-ubuntu:latest"
+    specter_image = "specter-sandbox:local"
     specter_runtime_backend = "docker"
     specter_sandbox_execution_timeout = "120"
     specter_sandbox_connect_timeout = "10"
