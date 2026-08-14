@@ -37,6 +37,7 @@ __pycache__/
 poetry.toml
 .python-version
 coverage.xml
+.coverage
 memory/
 reports/
 runtime_data/
