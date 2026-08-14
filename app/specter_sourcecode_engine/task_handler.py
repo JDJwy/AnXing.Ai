@@ -1174,7 +1174,7 @@ def _resolve_injected_skills(*, engine_config: dict[str, Any], engine_type: str)
 
     return parse_injected_skills(
         engine_config.get("skill_bundle"),
-        expected_engine_type="pentest" if engine_type == "specter_pentest_agent_engine" else "source",
+        expected_engine_type=engine_type,
     )
 
 
