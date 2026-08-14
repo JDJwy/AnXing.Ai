@@ -14,7 +14,6 @@ ARTIFACT_UPLOAD_REFRESH_PROTOCOL_MQ_REQUEST_REPLY_V1 = "mq_request_reply.v1"
 
 _SKILL_BUNDLE_MAX_ITEMS = 5
 _SKILL_BUNDLE_MAX_CONTENT_CHARS = 64_000
-_SKILL_ALIAS_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,63}$")
 
 
 @dataclass(frozen=True)
@@ -22,7 +21,6 @@ class InjectedSkill:
     """控制平面随任务下发、仅对本次执行有效的技能快照。"""
 
     id: str
-    alias: str
     name: str
     engine_type: str
     content: str
@@ -34,11 +32,6 @@ class InjectedSkill:
         if not isinstance(raw, dict):
             raise ValueError("engine_config.skill_bundle 中的技能必须为对象。")
         skill_id = _require_non_empty_str(raw, "id", display_name="skill_bundle[].id")
-        alias = _require_non_empty_str(raw, "alias", display_name="skill_bundle[].alias")
-        if not _SKILL_ALIAS_PATTERN.fullmatch(alias):
-            raise ValueError(
-                "skill_bundle[].alias 必须是 3-64 位小写字母、数字或下划线，且以字母开头。"
-            )
         name = _require_non_empty_str(raw, "name", display_name="skill_bundle[].name")
         engine_type = _require_non_empty_str(
             raw,
@@ -66,7 +59,6 @@ class InjectedSkill:
                 raise ValueError("skill_bundle[].sha256 与技能正文不匹配。")
         return cls(
             skill_id,
-            alias,
             name,
             engine_type,
             content,
@@ -88,8 +80,8 @@ def parse_injected_skills(raw: object, *, expected_engine_type: str) -> list[Inj
         InjectedSkill.from_raw(item, expected_engine_type=expected_engine_type)
         for item in raw
     ]
-    if len({item.alias for item in skills}) != len(skills):
-        raise ValueError("engine_config.skill_bundle 中存在重复的技能 alias。")
+    if len({item.id for item in skills}) != len(skills):
+        raise ValueError("engine_config.skill_bundle 中存在重复的技能 id。")
     return skills
 
 

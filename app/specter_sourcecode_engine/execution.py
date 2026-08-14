@@ -50,7 +50,7 @@ def execute_scan_request(
 
     root_skills = _normalize_skill_list(request.root_skills)
     injected_skill_contents = {
-        skill.alias: skill.content for skill in request.injected_skills
+        skill.id: skill.content for skill in request.injected_skills
     }
     root_skills = _normalize_skill_list([*root_skills, *injected_skill_contents])
     llm_config = LLMConfig(
@@ -77,9 +77,8 @@ def execute_scan_request(
         for skill in request.injected_skills:
             logger.info(
                 "事件=skill_bundle_injected 说明=已向RootAgent初始提示词注入控制平面技能 "
-                "字段=id=%s,alias=%s,name=%s,engine_type=%s,version=%s,sha256=%s,content=\\n%s",
+                "字段=id=%s,name=%s,engine_type=%s,version=%s,sha256=%s,content=\\n%s",
                 skill.id,
-                skill.alias,
                 skill.name,
                 skill.engine_type,
                 skill.version,
