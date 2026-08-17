@@ -220,7 +220,6 @@ RUN echo "# Sandbox Environment" > README.md
 COPY app/ /app/app/
 COPY core/ /app/core/
 COPY cli/ /app/cli/
-COPY __init__.py /app/__init__.py
 
 RUN echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:$PATH"' >> /home/pentester/.bashrc && \
     echo 'export PATH="/home/pentester/go/bin:/home/pentester/.local/bin:/home/pentester/.npm-global/bin:$PATH"' >> /home/pentester/.profile
