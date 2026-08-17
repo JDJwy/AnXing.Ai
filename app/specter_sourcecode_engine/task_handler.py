@@ -352,9 +352,9 @@ class TaskHandler:
         if not isinstance(input_spec, NetworkTargetInputSpec):
             raise ValueError("当前任务不是网络目标任务。")
         engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
-        scan_mode = str(engine_config.get("scan_mode", "pentest"))
-        if scan_mode != "pentest":
-            raise ValueError("网络目标任务仅支持 pentest 扫描模式。")
+        scan_mode = str(engine_config.get("scan_mode", "")).strip()
+        if scan_mode not in {"web", "pentest"}:
+            scan_mode = "web"
         runtime_config = (
             engine_config.get("runtime", {})
             if isinstance(engine_config.get("runtime"), dict)
@@ -372,7 +372,10 @@ class TaskHandler:
             targets_info.append(
                 {"type": target_type, "details": details, "original": target_value}
             )
-        root_skills = _resolve_root_skills(engine_config=engine_config, targets_info=targets_info)
+        root_skills = _resolve_root_skills(
+            engine_config={**engine_config, "scan_mode": scan_mode},
+            targets_info=targets_info,
+        )
         injected_skills = _resolve_injected_skills(
             engine_config=engine_config,
             engine_type=self._config.engine_type,

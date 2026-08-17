@@ -89,14 +89,14 @@ def _build_payload(*, args, engine_type: str, task_id: str, session_id: str, exe
             "kind": "network_targets",
             "targets": [{"type": "web_application", "target_url": args.url}],
         }
-        scan_mode = "pentest"
+        scan_mode = "web"
         task_type = "penetration_scan"
     else:
         input_payload = {
             "kind": "network_targets",
             "targets": [{"type": "ip_address", "target_ip": args.ip}],
         }
-        scan_mode = "pentest"
+        scan_mode = "web"
         task_type = "penetration_scan"
     return {
         "message_id": f"msg_{uuid4().hex}",
