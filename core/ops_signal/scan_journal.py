@@ -15,6 +15,26 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_REPORT_FIELD_LABELS = {
+    "platforms": "平台",
+    "versions": "版本",
+    "build_conditions": "构建条件",
+    "runtime_conditions": "运行时条件",
+    "actor": "威胁主体",
+    "input_source": "输入来源",
+    "required_privileges": "所需权限",
+    "attacker_control": "攻击者控制程度",
+    "prerequisites": "前置条件",
+    "exploitability_constraints": "利用限制",
+    "status": "状态",
+    "confidence": "置信度",
+    "methods": "验证方法",
+    "evidence": "验证证据",
+    "limitations": "验证限制",
+    "steps": "验证步骤",
+    "result": "验证结果",
+}
+
 _global_tracer: Optional["Tracer"] = None
 
 
@@ -25,6 +45,35 @@ def get_global_tracer() -> Optional["Tracer"]:
 def set_global_tracer(tracer: "Tracer") -> None:
     global _global_tracer  # noqa: PLW0603
     _global_tracer = tracer
+
+
+def _write_structured_report_section(
+    output: Any,
+    *,
+    title: str,
+    value: dict[str, Any] | list[str] | str | None,
+) -> None:
+    if not value:
+        return
+    output.write(f"## {title}\n\n")
+    if isinstance(value, dict):
+        for key, field_value in value.items():
+            if not field_value:
+                continue
+            label = _REPORT_FIELD_LABELS.get(key, key.replace("_", " ").title())
+            if isinstance(field_value, list):
+                output.write(f"**{label}:**\n")
+                for item in field_value:
+                    output.write(f"- {item}\n")
+                output.write("\n")
+            else:
+                output.write(f"**{label}:** {field_value}\n\n")
+    elif isinstance(value, list):
+        for item in value:
+            output.write(f"- {item}\n")
+        output.write("\n")
+    else:
+        output.write(f"{value}\n\n")
 
 
 class Tracer:
@@ -94,6 +143,14 @@ class Tracer:
         cve: str | None = None,
         cwe: str | None = None,
         code_locations: list[dict[str, Any]] | None = None,
+        finding_key: str | None = None,
+        affected_environment: dict[str, Any] | None = None,
+        threat_model: dict[str, Any] | None = None,
+        trigger_conditions: list[str] | None = None,
+        validation: dict[str, Any] | None = None,
+        remediation_priority: str | None = None,
+        priority_rationale: str | None = None,
+        fix_verification: dict[str, Any] | None = None,
     ) -> str:
         report_id = f"vuln-{len(self.vulnerability_reports) + 1:04d}"
 
@@ -132,6 +189,20 @@ class Tracer:
             report["cwe"] = cwe.strip()
         if code_locations:
             report["code_locations"] = code_locations
+        for field_name, field_value in (
+            ("finding_key", finding_key),
+            ("affected_environment", affected_environment),
+            ("threat_model", threat_model),
+            ("trigger_conditions", trigger_conditions),
+            ("validation", validation),
+            ("remediation_priority", remediation_priority),
+            ("priority_rationale", priority_rationale),
+            ("fix_verification", fix_verification),
+        ):
+            if field_value:
+                report[field_name] = (
+                    field_value.strip() if isinstance(field_value, str) else field_value
+                )
 
         self.vulnerability_reports.append(report)
         logger.info(f"Added vulnerability report: {report_id} - {title}")
@@ -321,6 +392,10 @@ class Tracer:
                         f.write(f"**ID:** {report.get('id', 'unknown')}\n")
                         f.write(f"**Severity:** {report.get('severity', 'unknown').upper()}\n")
                         f.write(f"**Found:** {report.get('timestamp', 'unknown')}\n")
+                        if report.get("finding_key"):
+                            f.write(f"**发现编号:** {report['finding_key']}\n")
+                        if report.get("remediation_priority"):
+                            f.write(f"**修复优先级:** {report['remediation_priority']}\n")
 
                         metadata_fields: list[tuple[str, Any]] = [
                             ("Target", report.get("target")),
@@ -341,6 +416,22 @@ class Tracer:
                         desc = report.get("description") or "No description provided."
                         f.write(f"{desc}\n\n")
 
+                        _write_structured_report_section(
+                            f,
+                            title="受影响环境",
+                            value=report.get("affected_environment"),
+                        )
+                        _write_structured_report_section(
+                            f,
+                            title="威胁模型",
+                            value=report.get("threat_model"),
+                        )
+                        _write_structured_report_section(
+                            f,
+                            title="触发条件",
+                            value=report.get("trigger_conditions"),
+                        )
+
                         if report.get("impact"):
                             f.write("## Impact\n\n")
                             f.write(f"{report['impact']}\n\n")
@@ -348,6 +439,12 @@ class Tracer:
                         if report.get("technical_analysis"):
                             f.write("## Technical Analysis\n\n")
                             f.write(f"{report['technical_analysis']}\n\n")
+
+                        _write_structured_report_section(
+                            f,
+                            title="验证结论",
+                            value=report.get("validation"),
+                        )
 
                         if report.get("poc_description") or report.get("poc_script_code"):
                             f.write("## Proof of Concept\n\n")
@@ -389,6 +486,17 @@ class Tracer:
                         if report.get("remediation_steps"):
                             f.write("## Remediation\n\n")
                             f.write(f"{report['remediation_steps']}\n\n")
+
+                        _write_structured_report_section(
+                            f,
+                            title="修复优先级说明",
+                            value=report.get("priority_rationale"),
+                        )
+                        _write_structured_report_section(
+                            f,
+                            title="修复验证",
+                            value=report.get("fix_verification"),
+                        )
 
                     self._saved_vuln_ids.add(report["id"])
 

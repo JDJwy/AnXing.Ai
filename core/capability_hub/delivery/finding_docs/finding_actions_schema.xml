@@ -32,6 +32,14 @@
   8) 技术分析字段中的证据（可选的请求/响应摘录等）
 - 仅在概念验证和修复部分内允许编号步骤。其他地方使用适合客户报告的清晰简洁段落。
 - 语言必须精确明确；避免模棱两可。
+
+可选增强信息：
+- 已有稳定外部编号时填写 finding_key。
+- 漏洞依赖特定平台、版本或运行条件时填写 affected_environment。
+- 能够准确说明攻击者能力和现实限制时填写 threat_model 和 trigger_conditions。
+- 已完成静态、动态或交叉验证时填写 validation，并明确验证限制。
+- 修复顺序与 CVSS 严重性不完全一致时填写 remediation_priority 和 priority_rationale。
+- 已规划或执行修复复测时填写 fix_verification，禁止把未执行的验证描述为已通过。
 </description>
     <parameters>
       <parameter name="title" type="string" required="true">
@@ -110,6 +118,30 @@
 - 密码/配置：CWE-798 硬编码凭证, CWE-327 使用有缺陷或危险的加密算法, CWE-311 敏感数据缺少加密, CWE-916 密码哈希计算量不足
 
 不要使用宽泛/父类 CWE，如 CWE-74、CWE-20、CWE-200、CWE-284 或 CWE-693。</description>
+      </parameter>
+      <parameter name="finding_key" type="string" required="false">
+        <description>外部审计、缺陷跟踪或业务系统中的稳定发现编号，例如 "FIND-951"。该编号不会替代系统自动生成的漏洞报告 ID。</description>
+      </parameter>
+      <parameter name="affected_environment" type="object" required="false">
+        <description>漏洞适用环境的 JSON 对象。可包含 platforms、versions、build_conditions、runtime_conditions；这些字段均为字符串数组。仅填写能够由证据确认的环境约束。</description>
+      </parameter>
+      <parameter name="threat_model" type="object" required="false">
+        <description>现实威胁模型的 JSON 对象。可包含 actor、input_source、attacker_control、exploitability_constraints 字符串，以及 required_privileges、prerequisites 字符串数组。说明攻击者能力、可控输入、所需权限、前置条件和利用限制。</description>
+      </parameter>
+      <parameter name="trigger_conditions" type="array" required="false">
+        <description>触发漏洞必须满足的条件列表。每项应为简洁、可验证的字符串，不要与概念验证步骤重复。</description>
+      </parameter>
+      <parameter name="validation" type="object" required="false">
+        <description>验证结论的 JSON 对象。可包含 status（confirmed、likely、unconfirmed、rejected）、confidence（high、medium、low）、methods 字符串数组、evidence 和 limitations 字符串。不得写入内部智能体、模型或编排信息。</description>
+      </parameter>
+      <parameter name="remediation_priority" type="string" required="false">
+        <description>独立于 CVSS 严重性的修复优先级。枚举值：P0、P1、P2、P3、P4。</description>
+      </parameter>
+      <parameter name="priority_rationale" type="string" required="false">
+        <description>修复优先级的依据，包括现实可利用性、资产暴露、业务关键性和影响范围。</description>
+      </parameter>
+      <parameter name="fix_verification" type="object" required="false">
+        <description>修复验证的 JSON 对象。可包含 status（not_run、proposed、passed、failed、partial）、steps 字符串数组和 result 字符串。明确区分建议的验证步骤与已经执行的验证结果。</description>
       </parameter>
       <parameter name="code_locations" type="array" required="false">
         <description>漏洞存在的代码位置的 JSON 数组。白盒测试时必填。每个位置是一个 JSON 对象，包含以下字段：

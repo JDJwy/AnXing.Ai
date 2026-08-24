@@ -32,6 +32,35 @@ _HTTP_METHOD_WHITELIST = frozenset(
 )
 _VULNERABILITY_METHOD_MAX_LENGTH = 16
 _VULNERABILITY_METHOD_OTHER = "OTHER"
+_REMEDIATION_PRIORITIES = frozenset({"P0", "P1", "P2", "P3", "P4"})
+_REPORT_OBJECT_FIELDS: dict[str, dict[str, set[str]]] = {
+    "affected_environment": {
+        "strings": set(),
+        "lists": {"platforms", "versions", "build_conditions", "runtime_conditions"},
+    },
+    "threat_model": {
+        "strings": {
+            "actor",
+            "input_source",
+            "attacker_control",
+            "exploitability_constraints",
+        },
+        "lists": {"required_privileges", "prerequisites"},
+    },
+    "validation": {
+        "strings": {"status", "confidence", "evidence", "limitations"},
+        "lists": {"methods"},
+    },
+    "fix_verification": {
+        "strings": {"status", "result"},
+        "lists": {"steps"},
+    },
+}
+_REPORT_OBJECT_ENUMS: dict[tuple[str, str], set[str]] = {
+    ("validation", "status"): {"confirmed", "likely", "unconfirmed", "rejected"},
+    ("validation", "confidence"): {"high", "medium", "low"},
+    ("fix_verification", "status"): {"not_run", "proposed", "passed", "failed", "partial"},
+}
 
 
 def parse_cvss_xml(xml_str: str) -> dict[str, str] | None:
@@ -109,6 +138,19 @@ def _validate_code_locations(locations: list[dict[str, Any]]) -> list[str]:
     return errors
 
 
+def _normalize_code_locations(code_locations: Any) -> list[dict[str, Any]] | None:
+    # 同时兼容原生 JSON 数组和旧版 XML 字符串。
+    if isinstance(code_locations, list):
+        if code_locations and isinstance(code_locations[0], dict):
+            return code_locations
+        if code_locations and isinstance(code_locations[0], str):
+            return parse_code_locations_xml(code_locations[0])
+        return None
+    if isinstance(code_locations, str):
+        return parse_code_locations_xml(code_locations)
+    return None
+
+
 def _extract_cve(cve: str) -> str:
     match = re.search(r"CVE-\d{4}-\d{4,}", cve)
     return match.group(0) if match else cve.strip()
@@ -162,7 +204,9 @@ def calculate_cvss_and_severity(
     except Exception:
         import logging
 
-        logging.warning("事件=cvss_calculation_failed 说明=CVSS计算失败，使用默认值5.0(Medium)。这表示报告参数可能有问题。")
+        logging.warning(
+            "事件=cvss_calculation_failed 说明=CVSS计算失败，使用默认值5.0(Medium)。这表示报告参数可能有问题。"
+        )
         return 5.0, "medium", ""
     else:
         return base_score, severity, vector
@@ -243,6 +287,113 @@ def _normalize_vulnerability_endpoint(
     return f"protocol={protocol_detail[:max_detail_length]}"
 
 
+def _normalize_string_list(*, field_name: str, value: Any) -> tuple[list[str] | None, str | None]:
+    if value is None:
+        return None, None
+    if not isinstance(value, list):
+        return None, f"{field_name} must be an array of strings"
+    normalized = [str(item).strip() for item in value if str(item).strip()]
+    if any(not isinstance(item, str) for item in value):
+        return None, f"{field_name} must contain only strings"
+    return normalized or None, None
+
+
+def _normalize_report_object(
+    *, field_name: str, value: Any
+) -> tuple[dict[str, Any] | None, list[str]]:
+    if value is None:
+        return None, []
+    if not isinstance(value, dict):
+        return None, [f"{field_name} must be an object"]
+
+    schema = _REPORT_OBJECT_FIELDS[field_name]
+    allowed_fields = schema["strings"] | schema["lists"]
+    unknown_fields = sorted(str(key) for key in value if key not in allowed_fields)
+    errors = [f"{field_name} contains unsupported field: {key}" for key in unknown_fields]
+    normalized: dict[str, Any] = {}
+
+    for key in schema["strings"]:
+        raw_value = value.get(key)
+        if raw_value is None:
+            continue
+        if not isinstance(raw_value, str):
+            errors.append(f"{field_name}.{key} must be a string")
+            continue
+        text = raw_value.strip()
+        if not text:
+            continue
+        allowed_values = _REPORT_OBJECT_ENUMS.get((field_name, key))
+        if allowed_values is not None:
+            text = text.lower()
+            if text not in allowed_values:
+                errors.append(f"{field_name}.{key} must be one of: {sorted(allowed_values)}")
+                continue
+        normalized[key] = text
+
+    for key in schema["lists"]:
+        normalized_list, list_error = _normalize_string_list(
+            field_name=f"{field_name}.{key}",
+            value=value.get(key),
+        )
+        if list_error:
+            errors.append(list_error)
+        elif normalized_list:
+            normalized[key] = normalized_list
+
+    return normalized or None, errors
+
+
+def _normalize_report_enrichment(
+    *,
+    finding_key: str | None,
+    affected_environment: dict[str, Any] | None,
+    threat_model: dict[str, Any] | None,
+    trigger_conditions: list[str] | None,
+    validation: dict[str, Any] | None,
+    remediation_priority: str | None,
+    priority_rationale: str | None,
+    fix_verification: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[str]]:
+    normalized: dict[str, Any] = {}
+    errors: list[str] = []
+    for field_name, raw_value in (
+        ("affected_environment", affected_environment),
+        ("threat_model", threat_model),
+        ("validation", validation),
+        ("fix_verification", fix_verification),
+    ):
+        normalized_object, object_errors = _normalize_report_object(
+            field_name=field_name,
+            value=raw_value,
+        )
+        errors.extend(object_errors)
+        if normalized_object:
+            normalized[field_name] = normalized_object
+
+    normalized_triggers, trigger_error = _normalize_string_list(
+        field_name="trigger_conditions",
+        value=trigger_conditions,
+    )
+    if trigger_error:
+        errors.append(trigger_error)
+    elif normalized_triggers:
+        normalized["trigger_conditions"] = normalized_triggers
+
+    if finding_key and finding_key.strip():
+        normalized["finding_key"] = finding_key.strip()
+    if priority_rationale and priority_rationale.strip():
+        normalized["priority_rationale"] = priority_rationale.strip()
+
+    if remediation_priority and remediation_priority.strip():
+        normalized_priority = remediation_priority.strip().upper()
+        if normalized_priority not in _REMEDIATION_PRIORITIES:
+            errors.append(f"remediation_priority must be one of: {sorted(_REMEDIATION_PRIORITIES)}")
+        else:
+            normalized["remediation_priority"] = normalized_priority
+
+    return normalized, errors
+
+
 @register_tool(sandbox_execution=False)
 def create_vulnerability_report(  # noqa: PLR0912
     title: str,
@@ -266,6 +417,14 @@ def create_vulnerability_report(  # noqa: PLR0912
     cve: str | None = None,
     cwe: str | None = None,
     code_locations: Any = None,
+    finding_key: str | None = None,
+    affected_environment: dict[str, Any] | None = None,
+    threat_model: dict[str, Any] | None = None,
+    trigger_conditions: list[str] | None = None,
+    validation: dict[str, Any] | None = None,
+    remediation_priority: str | None = None,
+    priority_rationale: str | None = None,
+    fix_verification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     validation_errors = _validate_required_fields(
         title=title,
@@ -291,21 +450,7 @@ def create_vulnerability_report(  # noqa: PLR0912
     }
     validation_errors.extend(_validate_cvss_parameters(**parsed_cvss))
 
-    # code_locations: 兼容 list（新 JSON 格式）和 str（旧 XML 格式）
-    # 注意：arg_transformer 可能将 XML 字符串错误地转为单元素 list，
-    # 所以需要检查 list 元素是否为 dict（正确 JSON）还是 str（被误转的 XML）
-    if isinstance(code_locations, list):
-        if code_locations and isinstance(code_locations[0], dict):
-            parsed_locations = code_locations
-        elif code_locations and isinstance(code_locations[0], str):
-            # arg_transformer 误将 XML 字符串转为单元素 list，需要恢复
-            parsed_locations = parse_code_locations_xml(code_locations[0])
-        else:
-            parsed_locations = code_locations if code_locations else None
-    elif isinstance(code_locations, str):
-        parsed_locations = parse_code_locations_xml(code_locations)
-    else:
-        parsed_locations = None
+    parsed_locations = _normalize_code_locations(code_locations)
 
     if parsed_locations:
         validation_errors.extend(_validate_code_locations(parsed_locations))
@@ -319,6 +464,18 @@ def create_vulnerability_report(  # noqa: PLR0912
         cwe_err = _validate_cwe(cwe)
         if cwe_err:
             validation_errors.append(cwe_err)
+
+    normalized_enrichment, enrichment_errors = _normalize_report_enrichment(
+        finding_key=finding_key,
+        affected_environment=affected_environment,
+        threat_model=threat_model,
+        trigger_conditions=trigger_conditions,
+        validation=validation,
+        remediation_priority=remediation_priority,
+        priority_rationale=priority_rationale,
+        fix_verification=fix_verification,
+    )
+    validation_errors.extend(enrichment_errors)
 
     if validation_errors:
         return {"success": False, "message": "Validation failed", "errors": validation_errors}
@@ -393,6 +550,7 @@ def create_vulnerability_report(  # noqa: PLR0912
                 cve=cve,
                 cwe=cwe,
                 code_locations=parsed_locations,
+                **normalized_enrichment,
             )
 
             return {

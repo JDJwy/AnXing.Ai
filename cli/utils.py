@@ -53,6 +53,24 @@ def get_cvss_color(cvss_score: float) -> str:
     return "#6b7280"
 
 
+def _append_structured_report_field(
+    text: Text,
+    *,
+    label: str,
+    value: dict[str, Any] | list[str] | str | None,
+    field_style: str,
+) -> None:
+    if not value:
+        return
+    text.append("\n\n")
+    text.append(label, style=field_style)
+    text.append("\n")
+    if isinstance(value, str):
+        text.append(value)
+    else:
+        text.append(json.dumps(value, ensure_ascii=False, indent=2), style="dim")
+
+
 def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR0912, PLR0915
     """Format a vulnerability report for CLI display with all rich fields."""
     field_style = "bold #4ade80"
@@ -72,6 +90,18 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("Severity: ", style=field_style)
         severity_color = get_severity_color(severity.lower())
         text.append(severity.upper(), style=f"bold {severity_color}")
+
+    finding_key = report.get("finding_key")
+    if finding_key:
+        text.append("\n\n")
+        text.append("发现编号: ", style=field_style)
+        text.append(finding_key)
+
+    remediation_priority = report.get("remediation_priority")
+    if remediation_priority:
+        text.append("\n\n")
+        text.append("修复优先级: ", style=field_style)
+        text.append(remediation_priority)
 
     cvss = report.get("cvss")
     if cvss is not None:
@@ -135,6 +165,25 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("\n")
         text.append(description)
 
+    _append_structured_report_field(
+        text,
+        label="受影响环境",
+        value=report.get("affected_environment"),
+        field_style=field_style,
+    )
+    _append_structured_report_field(
+        text,
+        label="威胁模型",
+        value=report.get("threat_model"),
+        field_style=field_style,
+    )
+    _append_structured_report_field(
+        text,
+        label="触发条件",
+        value=report.get("trigger_conditions"),
+        field_style=field_style,
+    )
+
     impact = report.get("impact")
     if impact:
         text.append("\n\n")
@@ -148,6 +197,13 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("Technical Analysis", style=field_style)
         text.append("\n")
         text.append(technical_analysis)
+
+    _append_structured_report_field(
+        text,
+        label="验证结论",
+        value=report.get("validation"),
+        field_style=field_style,
+    )
 
     poc_description = report.get("poc_description")
     if poc_description:
@@ -198,6 +254,19 @@ def format_vulnerability_report(report: dict[str, Any]) -> Text:  # noqa: PLR091
         text.append("Remediation", style=field_style)
         text.append("\n")
         text.append(remediation_steps)
+
+    _append_structured_report_field(
+        text,
+        label="修复优先级说明",
+        value=report.get("priority_rationale"),
+        field_style=field_style,
+    )
+    _append_structured_report_field(
+        text,
+        label="修复验证",
+        value=report.get("fix_verification"),
+        field_style=field_style,
+    )
 
     return text
 
