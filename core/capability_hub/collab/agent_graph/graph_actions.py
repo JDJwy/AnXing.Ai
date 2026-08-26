@@ -1,3 +1,4 @@
+import contextvars
 import threading
 from datetime import datetime, timezone
 
@@ -319,9 +320,10 @@ def create_agent(
 
         _agent_instances[state.agent_id] = agent
 
+        parent_logging_context = contextvars.copy_context()
         thread = threading.Thread(
-            target=_run_agent_in_thread,
-            args=(agent, state, inherited_messages),
+            target=_run_agent_in_copied_context,
+            args=(parent_logging_context, agent, state, inherited_messages),
             daemon=True,
             name=f"Agent-{name}-{state.agent_id}",
         )
@@ -343,6 +345,16 @@ def create_agent(
                 "parent_id": parent_id,
             },
         }
+
+
+def _run_agent_in_copied_context(
+    logging_context: contextvars.Context,
+    agent: Any,
+    state: Any,
+    inherited_messages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """在线程中恢复创建者的任务上下文，再绑定子 Agent 自身上下文。"""
+    return logging_context.run(_run_agent_in_thread, agent, state, inherited_messages)
 
 
 @register_tool(sandbox_execution=False)

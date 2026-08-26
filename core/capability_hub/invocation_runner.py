@@ -1,5 +1,7 @@
 import inspect
+import json
 import os
+import time
 from typing import Any
 
 import httpx
@@ -395,12 +397,21 @@ async def _execute_single_tool(
     args = tool_inv.get("args", {})
     execution_id = None
     should_agent_finish = False
+    execution_started_at = time.monotonic()
 
     if tracer:
         execution_id = tracer.log_tool_execution_start(agent_id, tool_name, args)
-    logger.info("事件=tool_execute 说明=执行工具调用 字段=tool=%s,args=%s", tool_name,
-                 {k: (str(v)[:200] if isinstance(v, str) and len(v) > 200 else v)
-                  for k, v in args.items()})
+    logger.info(
+        "",
+        extra={
+            "tool_call_id": execution_id if execution_id is not None else "-",
+            "log_block_title": "工具执行开始",
+            "log_block_sections": [
+                ("调用信息", f"工具: {tool_name}\nAgent: {agent_id}"),
+                ("完整参数", _format_log_payload(args)),
+            ],
+        },
+    )
 
     try:
         result = await execute_tool_invocation(tool_inv, agent_state)
@@ -418,19 +429,35 @@ async def _execute_single_tool(
                 should_agent_finish = result.get("agent_completed", False)
 
         _update_tracer_with_result(tracer, execution_id, is_error, result, error_payload)
-        if is_error:
-            logger.info("事件=tool_result 说明=工具调用结果 字段=tool=%s status=failed", tool_name)
-        else:
-            logger.info("事件=tool_result 说明=工具调用结果 字段=tool=%s status=success", tool_name)
+        logger.info(
+            "",
+            extra={
+                "tool_call_id": execution_id if execution_id is not None else "-",
+                "log_block_title": "工具执行结果",
+                "log_block_sections": [
+                    ("调用信息", f"工具: {tool_name}\n状态: {'失败' if is_error else '成功'}"),
+                    ("耗时", f"{int((time.monotonic() - execution_started_at) * 1000)}ms"),
+                    ("原始输出", _format_log_payload(result)),
+                ],
+            },
+        )
 
     except (ConnectionError, RuntimeError, ValueError, TypeError, OSError) as e:
         error_msg = str(e)
         if tracer and execution_id:
             tracer.update_tool_execution(execution_id, "error", error_msg)
-        logger.info(
-            "事件=tool_result 说明=工具调用结果 字段=tool=%s status=failed reason=%s",
-            tool_name,
-            error_msg[:500],
+        logger.exception(
+            "",
+            extra={
+                "tool_call_id": execution_id if execution_id is not None else "-",
+                "log_block_title": "工具执行异常",
+                "log_block_sections": [
+                    ("调用信息", f"工具: {tool_name}\n状态: 失败"),
+                    ("耗时", f"{int((time.monotonic() - execution_started_at) * 1000)}ms"),
+                    ("完整参数", _format_log_payload(args)),
+                    ("错误", error_msg),
+                ],
+            },
         )
         # 检测是否为参数校验失败，如果是，构造重试消息而不触发异常
         if _detect_param_error(error_msg):
@@ -466,6 +493,14 @@ async def _execute_single_tool(
             return retry_message, [], should_agent_finish, True
 
     return observation_text, images, should_agent_finish, False
+
+
+def _format_log_payload(value: Any) -> str:
+    """以完整、稳定的 JSON 形式展示工具输入输出，方便终端排障。"""
+    try:
+        return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _get_tracer_and_agent_id(agent_state: Any | None) -> tuple[Any | None, str]:

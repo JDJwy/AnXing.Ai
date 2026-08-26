@@ -59,6 +59,13 @@ class TaskEventEmitter:
     ) -> None:
         self._task_message = task_message
         self._publisher = publisher
+        set_task_log_context = getattr(publisher, "set_task_log_context", None)
+        if callable(set_task_log_context):
+            set_task_log_context(
+                engine_type=task_message.engine_type,
+                execution_id=task_message.execution_id,
+                session_id=task_message.session_id,
+            )
         self._lock = threading.Lock()
         self._seq = 0
         self._monotonic_clock = monotonic_clock or time.monotonic

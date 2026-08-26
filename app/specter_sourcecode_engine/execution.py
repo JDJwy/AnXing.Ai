@@ -77,18 +77,25 @@ def execute_scan_request(
         for skill in request.injected_skills:
             logger.info(
                 "事件=skill_bundle_injected 说明=已向RootAgent初始提示词注入控制平面技能 "
-                "字段=id=%s,name=%s,engine_type=%s,version=%s,sha256=%s,content=\\n%s",
+                "字段=id=%s,name=%s,engine_type=%s,version=%s,sha256=%s（技能正文不在终端打印）",
                 skill.id,
                 skill.name,
                 skill.engine_type,
                 skill.version,
                 skill.sha256 or "未提供",
-                skill.content,
             )
     else:
         logger.info("事件=skill_bundle_injected 说明=本次任务未收到控制平面技能快照")
     if request.instruction:
-        logger.info("事件=instructions 说明=收到桥接自定义指令")
+        logger.info(
+            "",
+            extra={
+                "log_block_title": "前端注入提示词",
+                "log_block_sections": [
+                    ("完整内容", request.instruction),
+                ],
+            },
+        )
 
     scan_succeeded = False
     try:

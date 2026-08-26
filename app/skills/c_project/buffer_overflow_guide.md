@@ -17,6 +17,8 @@ description: C 语言缓冲区溢出漏洞检测与验证指南（栈溢出/堆�
 search_files(path="/workspace", regex="(gets|strcpy|strcat|sprintf|vsprintf|scanf|sscanf)\s*\(", file_pattern="*.c")
 ```
 
+搜索时只覆盖源码目录；排除 `build/`、`CMakeFiles/`、`autom4te.cache/`、对象文件和生成代码。危险函数命中仅用于建立候选清单，不能单独作为漏洞证据。
+
 ### 1.2 栈缓冲区大小追踪
 
 对每个不安全函数调用，确认目标缓冲区的容量：
@@ -31,6 +33,19 @@ search_files(path="/workspace", regex="(gets|strcpy|strcat|sprintf|vsprintf|scan
 - `strncpy` 是否正确处理了 null-termination？（`strncpy` 不保证 null-terminate）
 - `snprintf` 的 size 参数是否正确？
 - `memcpy`/`memmove` 的 size 是否受用户控制？
+
+### 1.4 强制验证顺序
+
+对每个候选按固定顺序验证，不得跳过中间环节：
+
+1. **输入可控性**：数据是否来自网络、文件、命令行、配置、环境变量或 IPC；
+2. **容量事实**：目标是栈、堆还是全局缓冲区，容量是多少；
+3. **长度事实**：源数据和长度参数的最大值、单位和符号类型；
+4. **防护可达性**：上游长度检查、协议限制、截断逻辑和错误分支是否覆盖该调用路径；
+5. **越界结论**：证明最坏写入长度大于目标容量，或将其标记为未证实；
+6. **复现或反证**：优先使用 ASAN/受控输入；不能运行时，记录完整静态调用链和未验证边界。
+
+报告中必须同时给出调用位置、输入路径、目标容量、最大写入长度和已检查的防护；缺少其中任意一项时，只能报告为候选项。
 
 ### 1.4 栈保护检查
 

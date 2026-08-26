@@ -13,6 +13,15 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _command_log_context(command: "_PublisherCommand") -> dict[str, str]:
+    """将提交线程保存的任务身份显式带入发布线程日志。"""
+    return {
+        "engine_type": command.engine_type,
+        "execution_id": command.execution_id,
+        "session_id": command.session_id,
+    }
+
+
 @dataclasses.dataclass(slots=True)
 class _PublisherCommand:
     """发布线程处理的命令对象。"""
@@ -24,6 +33,9 @@ class _PublisherCommand:
     body: bytes | None = None
     properties: Any | None = None
     event_id: str = ""
+    engine_type: str = "-"
+    execution_id: str = "-"
+    session_id: str = "-"
     done: threading.Event = dataclasses.field(default_factory=threading.Event)
     error: Exception | None = None
 
@@ -52,6 +64,11 @@ class RabbitMQEventPublisher:
         self._worker_ident: int | None = None
         self._worker_name = f"RabbitMQPublisher-{self._publisher_id}"
         self._closed = False
+        self._task_log_context = {
+            "engine_type": "-",
+            "execution_id": "-",
+            "session_id": "-",
+        }
         logger.info(
             "RabbitMQ 事件发布器已创建。publisher_id=%s pid=%s thread=%s",
             self._publisher_id,
@@ -62,6 +79,21 @@ class RabbitMQEventPublisher:
     def declare_exchange(self, *, exchange: str) -> None:
         self._submit_command(_PublisherCommand(kind="declare_exchange", exchange=exchange))
 
+    def set_task_log_context(
+        self,
+        *,
+        engine_type: str,
+        execution_id: str,
+        session_id: str,
+    ) -> None:
+        """在创建发布命令前保存任务身份，供发布线程记录异常日志。"""
+        with self._state_lock:
+            self._task_log_context = {
+                "engine_type": engine_type or "-",
+                "execution_id": execution_id or "-",
+                "session_id": session_id or "-",
+            }
+
     def publish(self, *, exchange: str, routing_key: str, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         properties = self._pika.BasicProperties(
@@ -69,6 +101,8 @@ class RabbitMQEventPublisher:
             delivery_mode=2,
             message_id=payload.get("event_id", ""),
         )
+        with self._state_lock:
+            task_log_context = dict(self._task_log_context)
         self._submit_command(
             _PublisherCommand(
                 kind="publish",
@@ -78,6 +112,7 @@ class RabbitMQEventPublisher:
                 body=body,
                 properties=properties,
                 event_id=payload.get("event_id", ""),
+                **task_log_context,
             )
         )
 
@@ -93,7 +128,7 @@ class RabbitMQEventPublisher:
             self._closed = True
 
         if already_closed and (worker is None or not worker.is_alive()):
-            logger.info(
+            logger.debug(
                 "RabbitMQ 事件发布器连接无需关闭。publisher_id=%s generation=%s state=%s",
                 self._publisher_id,
                 self._connection_generation,
@@ -152,7 +187,7 @@ class RabbitMQEventPublisher:
             )
             self._worker_thread = worker
             worker.start()
-            logger.info(
+            logger.debug(
                 "RabbitMQ 事件发布器工作线程已启动。publisher_id=%s worker=%s",
                 self._publisher_id,
                 worker.name,
@@ -188,7 +223,7 @@ class RabbitMQEventPublisher:
             with self._state_lock:
                 self._worker_ident = None
                 self._worker_thread = None
-            logger.info(
+            logger.debug(
                 "RabbitMQ 事件发布器工作线程已退出。publisher_id=%s worker=%s",
                 self._publisher_id,
                 threading.current_thread().name,
@@ -197,7 +232,7 @@ class RabbitMQEventPublisher:
     def _declare_exchange_internal(self, *, exchange: str) -> None:
         channel = self._get_channel()
         try:
-            logger.info(
+            logger.debug(
                 "准备声明事件交换机。publisher_id=%s exchange=%s state=%s",
                 self._publisher_id,
                 exchange,
@@ -233,7 +268,7 @@ class RabbitMQEventPublisher:
         assert command.routing_key is not None
         assert command.body is not None
         try:
-            logger.info(
+            logger.debug(
                 "准备发布事件。publisher_id=%s event_id=%s exchange=%s routing_key=%s body_bytes=%s state=%s",
                 self._publisher_id,
                 command.event_id,
@@ -248,7 +283,7 @@ class RabbitMQEventPublisher:
                 body=command.body,
                 properties=command.properties,
             )
-            logger.info(
+            logger.debug(
                 "事件发布完成。publisher_id=%s event_id=%s exchange=%s routing_key=%s state=%s",
                 self._publisher_id,
                 command.event_id,
@@ -264,16 +299,18 @@ class RabbitMQEventPublisher:
                 command.exchange,
                 command.routing_key,
                 self._describe_state(),
+                extra=_command_log_context(command),
             )
             self._close_connection_internal()
             channel = self._get_channel()
-            logger.info(
+            logger.warning(
                 "事件发布开始重试。publisher_id=%s event_id=%s exchange=%s routing_key=%s state=%s",
                 self._publisher_id,
                 command.event_id,
                 command.exchange,
                 command.routing_key,
                 self._describe_state(),
+                extra=_command_log_context(command),
             )
             channel.basic_publish(
                 exchange=command.exchange,
@@ -288,6 +325,7 @@ class RabbitMQEventPublisher:
                 command.exchange,
                 command.routing_key,
                 self._describe_state(),
+                extra=_command_log_context(command),
             )
 
     def _get_channel(self):

@@ -75,6 +75,20 @@ description: 面向 C 语言项目的源代码安全审计深度模式，专注�
 - **关键文件定位**：找到认证模块（auth/login/acl）、配置解析（conf/config/option）、网络监听（listen/socket/server）、内存管理（alloc/free/pool）等关键文件
 - **数据结构**：识别全局配置结构体、用户上下文结构体、会话结构体
 
+### 架构映射范围控制
+
+默认只分析可维护的源码、头文件、构建定义和配置样例。目录枚举或全文搜索时，排除以下编译、缓存和生成产物：
+
+- `.git/`、`.svn/`、`.hg/`
+- `build/`、`build-*/`、`cmake-build-*/`、`CMakeFiles/`
+- `autom4te.cache/`、`config.status`、`config.log`
+- `*.o`、`*.a`、`*.so`、`*.lo`、`*.la`、`*.gcda`、`*.gcno`
+- 覆盖率报告、测试临时目录和依赖下载缓存
+
+`Makefile.am`、`Makefile.in`、`CMakeLists.txt`、`configure.ac` 等构建定义属于审计范围，不能因为名称包含构建关键字而跳过。
+
+先输出一份经过筛选的顶层目录与源码清单，再按入口点、网络处理、配置解析和内存管理模块深入阅读；不要把编译产物的数量当作项目架构复杂度。
+
 命令示例：
 ```
 list_files(path="/workspace", recursive=true)
@@ -135,6 +149,17 @@ search_files(path="/workspace", regex="(strcpy|strcat|sprintf|vsprintf|gets|scan
 - 是否在调用前进行了长度检查？
 - strncpy/n 族函数是否正确地使用了（可能不 null-terminate）？
 - memcpy/memmove 的长度参数是否受控？
+
+**危险函数命中仅是候选，不是漏洞结论。** 每个候选必须完成以下证据链后才能报告：
+
+1. 定位目标缓冲区及其准确容量；
+2. 从调用点向上追踪源数据，确认是否可由外部输入控制；
+3. 沿调用链核对长度检查、协议上限、配置上限和类型约束是否可绕过；
+4. 比较最坏情况下的写入长度与目标容量，并检查整数截断/符号转换；
+5. 必要时通过 ASAN、可复现输入或完整静态调用链验证；
+6. 记录文件、函数、行号、输入路径、容量对比和反证检查结果。
+
+任一项证据缺失时，保留为待验证候选，不得作为已确认漏洞提交。
 
 ### 3.2 释放后使用 (Use-After-Free)
 

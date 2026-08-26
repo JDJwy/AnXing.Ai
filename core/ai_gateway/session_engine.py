@@ -5,6 +5,7 @@ import time
 import weakref
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 import litellm
 from litellm import completion_cost, supports_function_calling, supports_reasoning
@@ -34,6 +35,29 @@ litellm.drop_params = True
 litellm.modify_params = True
 
 _LLM_INSTANCES: "weakref.WeakSet[LLM]" = weakref.WeakSet()
+
+
+def _is_internal_agent_identity_message(message: dict[str, Any]) -> bool:
+    """过滤仅供模型识别自身身份的内部消息，避免泄漏到终端。"""
+    return "<agent_identity>" in _extract_message_text(message)
+
+
+def _extract_reasoning_content(message: Any) -> str:
+    """读取模型显式返回的推理字段，不推断或构造隐藏推理。"""
+    for field_name in ("reasoning_content", "reasoning", "thinking"):
+        value = getattr(message, field_name, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _format_response_usage(response: Any) -> str:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return "Token: 服务未返回"
+    input_tokens = getattr(usage, "prompt_tokens", getattr(usage, "input_tokens", 0)) or 0
+    output_tokens = getattr(usage, "completion_tokens", getattr(usage, "output_tokens", 0)) or 0
+    return f"Token: 输入 {input_tokens} | 输出 {output_tokens}"
 
 
 def get_llm_instances() -> list["LLM"]:
@@ -85,6 +109,7 @@ class LLM:
         self._request_seq = 0
         self._current_iteration: int | None = None
         self._log_delta_messages: list[dict[str, Any]] | None = None
+        self._current_log_request_id = "-"
 
         reasoning = Config.get("specter_reasoning_effort")
         if reasoning:
@@ -131,6 +156,7 @@ class LLM:
         return added
 
     def generate(self, conversation_history: list[dict[str, Any]]) -> LLMResponse:
+        self._current_log_request_id = f"llm_{uuid4().hex}"
         messages = self._prepare_messages(conversation_history)
         max_retries = int(Config.get("specter_llm_max_retries") or "5")
         quota_max_retries = int(Config.get("specter_llm_quota_retries") or "2")
@@ -141,38 +167,41 @@ class LLM:
         for attempt in range(max_retries + 1):
             request_start = time.time()
             logger.info(
-                "事件=llm_call_start 说明=开始调用大模型 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,messages=%d,timeout=%s",
-                log_model,
-                self.agent_id or "unknown",
-                self._current_iteration if self._current_iteration is not None else -1,
-                attempt + 1,
-                max_retries + 1,
-                len(messages),
-                self.config.timeout,
+                "",
+                extra={
+                    "llm_request_id": self._current_log_request_id,
+                    "log_block_title": "LLM 请求开始",
+                    "log_block_sections": [
+                        (
+                            "调用信息",
+                            "\n".join(
+                                [
+                                    f"模型: {log_model}",
+                                    f"Agent: {self.agent_id or 'unknown'}",
+                                    f"迭代: {self._current_iteration if self._current_iteration is not None else '-'}",
+                                    f"尝试: {attempt + 1}/{max_retries + 1}",
+                                    f"消息数: {len(messages)} | 超时: {self.config.timeout}s",
+                                ]
+                            ),
+                        ),
+                    ],
+                },
             )
             try:
                 self._total_stats.requests += 1
                 response = call_llm_completion(self._build_completion_args(messages))
                 self._update_usage_stats(response)
                 elapsed_ms = int((time.time() - request_start) * 1000)
-                logger.info(
-                    "事件=llm_call_end 说明=大模型调用完成 字段=model=%s,agent_id=%s,iteration=%s,attempt=%d/%d,elapsed_ms=%d",
-                    log_model,
-                    self.agent_id or "unknown",
-                    self._current_iteration if self._current_iteration is not None else -1,
-                    attempt + 1,
-                    max_retries + 1,
-                    elapsed_ms,
-                )
-
                 content = ""
                 native_tool_calls: list[dict[str, Any]] | None = None
                 native_refusal = ""
+                reasoning_content = ""
                 if response and getattr(response, "choices", None):
                     message = response.choices[0].message
                     content = (getattr(message, "content", None) or "").strip()
                     native_tool_calls = parse_native_tool_invocations(message)
                     native_refusal = extract_native_refusal_text(message)
+                    reasoning_content = _extract_reasoning_content(message)
 
                 # 只使用原生 JSON tool_calls
                 if native_tool_calls:
@@ -197,17 +226,42 @@ class LLM:
                     "_specter_completion_mode",
                     getattr(response, "mode", "non_stream"),
                 )
+                response_sections = [
+                    (
+                        "调用结果",
+                        "\n".join(
+                            [
+                                f"模型: {log_model}",
+                                f"耗时: {elapsed_ms}ms",
+                                f"响应模式: {response_mode}",
+                                f"原生工具调用: {len(native_tool_calls or [])} | 已解析工具调用: {len(parsed_tool_calls or [])}",
+                                _format_response_usage(response),
+                            ]
+                        ),
+                    ),
+                ]
+                if normalized_content:
+                    response_sections.append(("模型输出", normalized_content))
+                if reasoning_content:
+                    response_sections.append(("模型返回的推理内容", reasoning_content))
+                if parsed_tool_calls:
+                    response_sections.append(
+                        ("工具调用", json.dumps(parsed_tool_calls, ensure_ascii=False, indent=2, default=str))
+                    )
                 logger.info(
-                    "事件=llm_response_parse 说明=模型响应解析完成 字段=mode=%s,has_content=%s,native_tool_calls=%s,parsed_tool_calls=%s",
-                    response_mode,
-                    bool(normalized_content),
-                    len(native_tool_calls or []),
-                    len(parsed_tool_calls or []),
+                    "",
+                    extra={
+                        "llm_request_id": self._current_log_request_id,
+                        "log_block_title": "LLM 响应完成",
+                        "log_block_sections": response_sections,
+                    },
                 )
                 return LLMResponse(
                     content=normalized_content,
                     tool_invocations=parsed_tool_calls,
-                    thinking_blocks=None,
+                    thinking_blocks=[{"type": "reasoning", "text": reasoning_content}]
+                    if reasoning_content
+                    else None,
                 )
             except Exception as e:  # noqa: BLE001
                 elapsed_ms = int((time.time() - request_start) * 1000)
@@ -224,6 +278,7 @@ class LLM:
                     elapsed_ms,
                     describe_exception_briefly(e),
                     retry_type,
+                    extra={"llm_request_id": self._current_log_request_id},
                 )
                 if attempt >= effective_max or not self._should_retry(e, is_quota):
                     self._raise_error(e)
@@ -262,47 +317,28 @@ class LLM:
     def _log_request_message_summary(self, messages: list[dict[str, Any]]) -> None:
         log_model, _ = resolve_specter_model(self.config.model_name)
         model_name = log_model or self.config.model_name or ""
-        if not messages:
-            lines = [
-                "事件=conversation_request 说明=本次请求消息摘要",
-                "    total_chars: 0",
-                "    total_tokens: 0",
-            ]
-            logger.info("\n".join(lines))
-            return
-
         if self._current_iteration is not None:
             round_id = self._current_iteration
         else:
             self._request_seq += 1
             round_id = self._request_seq
-        label = f"第{round_id - 1}"
         log_messages = self._log_delta_messages if self._log_delta_messages is not None else messages
-        detail_lines = [f"================== {label}轮迭代 =================="]
+        conversation_lines: list[str] = []
         for msg in log_messages:
             role = msg.get("role", "unknown")
-            if role == "system" and round_id > 1:
-                continue
-            if role == "system":
-                detail_lines.append("[system]")
-                detail_lines.append("  ----------------系统提示词---------------")
-                detail_lines.append("----------------------------------------")
+            if role == "system" or _is_internal_agent_identity_message(msg):
                 continue
             text = _extract_message_text(msg)
             if text:
                 text = format_tool_results_for_log(text)
-            detail_lines.append(f"[{role}]")
+            conversation_lines.append(f"[{role}]")
             if text:
                 for line in text.splitlines():
-                    detail_lines.append(f"  {line}")
+                    conversation_lines.append(f"  {line}")
             else:
-                detail_lines.append("  [empty]")
-            detail_lines.append("----------------------------------------")
-        detail_lines.append("==================")
+                conversation_lines.append("  [empty]")
         self._log_delta_messages = None
-        logger.debug("\n".join(detail_lines))
 
-        lines = ["事件=conversation_request 说明=本次请求消息摘要"]
         total_chars = 0
         total_tokens = 0
         for msg in messages:
@@ -311,9 +347,22 @@ class LLM:
             tokens = _get_message_tokens(msg, model_name)
             total_chars += chars
             total_tokens += tokens
-        lines.append(f"    total_chars: {total_chars}")
-        lines.append(f"    total_tokens: {total_tokens}")
-        logger.info("\n".join(lines))
+        sections: list[tuple[str, str]] = [
+            (
+                "上下文统计",
+                f"迭代: {round_id}\n总字符数: {total_chars}\n总 Token: {total_tokens}",
+            )
+        ]
+        if conversation_lines:
+            sections.append(("本轮会话增量（已排除内部系统提示词）", "\n".join(conversation_lines)))
+        logger.info(
+            "",
+            extra={
+                "llm_request_id": self._current_log_request_id,
+                "log_block_title": "LLM 请求上下文",
+                "log_block_sections": sections,
+            },
+        )
 
     def _build_completion_args(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         if not self._supports_vision():

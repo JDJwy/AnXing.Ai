@@ -18,6 +18,10 @@ from app.specter_sourcecode_engine.interaction import (
     SCAN_COMPLETED_READY,
     build_runtime_missing_event_payload,
 )
+from app.specter_sourcecode_engine.logging import (
+    configure_child_process_logging,
+    task_logging_context,
+)
 from app.specter_sourcecode_engine.models import (
     TaskCancelMessage,
     TaskControlMessage,
@@ -114,6 +118,7 @@ class _TaskExecutionProcess:
         *,
         config: SpecterControlPlaneBridgeConfig,
         task_message: TaskScanMessage,
+        log_queue: Any | None = None,
     ) -> None:
         self._control_queue = multiprocessing.Queue()
         self._status_queue = multiprocessing.Queue()
@@ -124,6 +129,7 @@ class _TaskExecutionProcess:
                 "task_message": task_message,
                 "control_queue": self._control_queue,
                 "status_queue": self._status_queue,
+                "log_queue": log_queue,
             },
         )
 
@@ -197,7 +203,8 @@ class _ActiveScan:
 class _InteractionRuntimeRegistry:
     """维护等待态和扫描中子进程的控制消息路由。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, engine_type: str = "specter_sourcecode_agent_engine") -> None:
+        self._engine_type = engine_type
         self._lock = threading.Lock()
         self._by_execution_id: dict[str, _InteractionRuntimeEntry] = {}
         self._session_to_execution_id: dict[str, str] = {}
@@ -217,12 +224,12 @@ class _InteractionRuntimeRegistry:
             )
             self._by_execution_id[execution_id] = entry
             self._session_to_execution_id[session_id] = execution_id
-        logger.info(
-            "交互运行时已注册。execution_id=%s session_id=%s child_pid=%s",
-            execution_id,
-            session_id,
-            process.pid,
-        )
+        with task_logging_context(
+            engine_type=self._engine_type,
+            execution_id=execution_id,
+            session_id=session_id,
+        ):
+            logger.info("交互运行时已注册。child_pid=%s", process.pid)
 
     def mark_scan_ready(self, *, execution_id: str) -> None:
         with self._lock:
@@ -238,13 +245,16 @@ class _InteractionRuntimeRegistry:
             self.remove_runtime(execution_id=entry.execution_id)
             return False
         entry.process.send_control(control_message)
-        logger.info(
-            "控制消息已路由到交互运行时。execution_id=%s session_id=%s command=%s message_id=%s",
-            control_message.execution_id,
-            control_message.session_id,
-            control_message.command,
-            control_message.message_id,
-        )
+        with task_logging_context(
+            engine_type=self._engine_type,
+            execution_id=control_message.execution_id,
+            session_id=control_message.session_id,
+        ):
+            logger.info(
+                "控制消息已路由到交互运行时。command=%s message_id=%s",
+                control_message.command,
+                control_message.message_id,
+            )
         return True
 
     def remove_runtime(self, *, execution_id: str) -> None:
@@ -255,12 +265,12 @@ class _InteractionRuntimeRegistry:
                 self._session_to_execution_id.pop(entry.session_id, None)
         if entry is not None:
             entry.process.close_queues()
-            logger.info(
-                "交互运行时已移除。execution_id=%s session_id=%s child_pid=%s",
-                entry.execution_id,
-                entry.session_id,
-                entry.process.pid,
-            )
+            with task_logging_context(
+                engine_type=self._engine_type,
+                execution_id=entry.execution_id,
+                session_id=entry.session_id,
+            ):
+                logger.info("交互运行时已移除。child_pid=%s", entry.process.pid)
 
     def reap_finished(self) -> None:
         with self._lock:
@@ -278,11 +288,12 @@ class _InteractionRuntimeRegistry:
             entries = list(self._by_execution_id.values())
         for entry in entries:
             if entry.process.is_alive():
-                logger.info(
-                    "bridge 关闭，开始终止保留的交互运行时。execution_id=%s session_id=%s",
-                    entry.execution_id,
-                    entry.session_id,
-                )
+                with task_logging_context(
+                    engine_type=self._engine_type,
+                    execution_id=entry.execution_id,
+                    session_id=entry.session_id,
+                ):
+                    logger.info("bridge 关闭，开始终止保留的交互运行时。")
                 _terminate_task_process(task_process=entry.process)
             self.remove_runtime(execution_id=entry.execution_id)
 
@@ -309,8 +320,10 @@ class TaskConsumer:
         *,
         config: SpecterControlPlaneBridgeConfig,
         handler: TaskHandler | None = None,
+        log_queue: Any | None = None,
     ) -> None:
         self._config = config
+        self._log_queue = log_queue
         self._handler = handler or TaskHandler(config=config)
         self._pika = import_pika()
         self._connection = None
@@ -320,7 +333,7 @@ class TaskConsumer:
         self._cancellation_registry = _CancellationRegistry(
             storage_path=config.workdir / "cancelled_executions.json",
         )
-        self._interaction_registry = _InteractionRuntimeRegistry()
+        self._interaction_registry = _InteractionRuntimeRegistry(engine_type=config.engine_type)
         self._cancel_listener_stop = threading.Event()
         self._cancel_listener_ready = threading.Event()
         self._cancel_listener_thread: threading.Thread | None = None
@@ -585,15 +598,21 @@ class TaskConsumer:
                 expected_engine_type=self._config.engine_type,
                 expected_input_kind=_expected_input_kind(engine_type=self._config.engine_type),
             )
-            logger.info(
-                "已拉取扫描任务。execution_id=%s session_id=%s input_kind=%s delivery_tag=%s redelivered=%s",
-                task_message.execution_id,
-                task_message.session_id,
-                task_message.input_kind,
-                method_frame.delivery_tag,
-                bool(getattr(method_frame, "redelivered", False)),
-            )
-            active_scan = self._start_task_message(task_message=task_message, delivery_tag=method_frame.delivery_tag)
+            with task_logging_context(
+                engine_type=self._config.engine_type,
+                execution_id=task_message.execution_id,
+                session_id=task_message.session_id,
+            ):
+                logger.info(
+                    "已拉取扫描任务。input_kind=%s delivery_tag=%s redelivered=%s",
+                    task_message.input_kind,
+                    method_frame.delivery_tag,
+                    bool(getattr(method_frame, "redelivered", False)),
+                )
+                active_scan = self._start_task_message(
+                    task_message=task_message,
+                    delivery_tag=method_frame.delivery_tag,
+                )
         except Exception:
             logger.exception("处理引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
             self._nack_task_delivery(
@@ -657,7 +676,11 @@ class TaskConsumer:
             len(task_message.artifacts),
         )
         self._publisher.declare_exchange(exchange=task_message.callback.exchange)
-        task_process = self._process_factory(config=self._config, task_message=task_message)
+        task_process = self._process_factory(
+            config=self._config,
+            task_message=task_message,
+            log_queue=self._log_queue,
+        )
         try:
             task_process.start()
             logger.info(
@@ -691,45 +714,49 @@ class TaskConsumer:
         for execution_id, active_scan in list(self._active_scans.items()):
             task_message = active_scan.task_message
             task_process = active_scan.process
-            if self._cancellation_registry.is_cancelled(execution_id=execution_id) and task_process.is_alive():
-                logger.info(
-                    "扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
-                    execution_id,
-                    task_message.session_id,
-                )
-                _terminate_task_process(task_process=task_process)
-
-            while True:
-                status = task_process.poll_status(timeout=0)
-                if status is None:
-                    break
-                if status.get("type") == SCAN_COMPLETED_READY:
-                    self._interaction_registry.mark_scan_ready(execution_id=execution_id)
-                    self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
-                    self._finish_active_scan(execution_id=execution_id, keep_runtime=True)
+            with task_logging_context(
+                engine_type=getattr(
+                    getattr(self, "_config", None),
+                    "engine_type",
+                    "specter_sourcecode_agent_engine",
+                ),
+                execution_id=execution_id,
+                session_id=task_message.session_id,
+            ):
+                if self._cancellation_registry.is_cancelled(execution_id=execution_id) and task_process.is_alive():
                     logger.info(
-                        "扫描阶段已完成，已确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
-                        execution_id,
-                        task_message.session_id,
-                        task_process.pid,
+                        "扫描任务收到取消指令，开始终止执行子进程。"
                     )
-                    break
+                    _terminate_task_process(task_process=task_process)
 
-            if execution_id not in self._active_scans or task_process.is_alive():
-                continue
+                while True:
+                    status = task_process.poll_status(timeout=0)
+                    if status is None:
+                        break
+                    if status.get("type") == SCAN_COMPLETED_READY:
+                        self._interaction_registry.mark_scan_ready(execution_id=execution_id)
+                        self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
+                        self._finish_active_scan(execution_id=execution_id, keep_runtime=True)
+                        logger.info(
+                            "扫描阶段已完成，已确认扫描消息并保留交互子进程。child_pid=%s",
+                            task_process.pid,
+                        )
+                        break
 
-            task_process.join(timeout=0.1)
-            cancelled = self._cancellation_registry.is_cancelled(execution_id=execution_id)
-            if cancelled or task_process.exitcode in {0, None}:
-                self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
-            else:
-                logger.error(
-                    "扫描子进程异常退出，将拒绝任务消息。execution_id=%s exitcode=%s",
-                    execution_id,
-                    task_process.exitcode,
-                )
-                self._nack_task_delivery(delivery_tag=active_scan.delivery_tag, requeue=False)
-            self._finish_active_scan(execution_id=execution_id, keep_runtime=False)
+                if execution_id not in self._active_scans or task_process.is_alive():
+                    continue
+
+                task_process.join(timeout=0.1)
+                cancelled = self._cancellation_registry.is_cancelled(execution_id=execution_id)
+                if cancelled or task_process.exitcode in {0, None}:
+                    self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
+                else:
+                    logger.error(
+                        "扫描子进程异常退出，将拒绝任务消息。exitcode=%s",
+                        task_process.exitcode,
+                    )
+                    self._nack_task_delivery(delivery_tag=active_scan.delivery_tag, requeue=False)
+                self._finish_active_scan(execution_id=execution_id, keep_runtime=False)
 
     def _finish_active_scan(self, *, execution_id: str, keep_runtime: bool) -> None:
         """移除扫描并发槽位，并按状态决定是否保留交互运行时。"""
@@ -833,21 +860,24 @@ class TaskConsumer:
             )
             return
 
-        channel.basic_ack(delivery_tag=method_frame.delivery_tag)
-        if cancelled_running_task:
+        with task_logging_context(
+            engine_type=self._config.engine_type,
+            execution_id=cancel_message.execution_id,
+            session_id=cancel_message.session_id,
+        ):
+            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
+            if cancelled_running_task:
+                logger.info(
+                    "已接收取消指令并中断运行中的扫描任务。message_id=%s listener=%s",
+                    cancel_message.message_id,
+                    listener_name,
+                )
+                return
             logger.info(
-                "已接收取消指令并中断运行中的扫描任务。execution_id=%s message_id=%s listener=%s",
-                cancel_message.execution_id,
+                "已接收取消指令，相关扫描任务将在启动前跳过或稍后终止。message_id=%s listener=%s",
                 cancel_message.message_id,
                 listener_name,
             )
-            return
-        logger.info(
-            "已接收取消指令，相关扫描任务将在启动前跳过或稍后终止。execution_id=%s message_id=%s listener=%s",
-            cancel_message.execution_id,
-            cancel_message.message_id,
-            listener_name,
-        )
 
     def _start_control_listener(self) -> None:
         if self._control_listener_thread is not None:
@@ -933,19 +963,22 @@ class TaskConsumer:
             )
             return
 
-        delivered = self._interaction_registry.route_control(control_message=control_message)
-        if not delivered:
-            self._publish_runtime_missing(control_message=control_message)
-            logger.warning(
-                "控制消息找不到对应运行时。execution_id=%s session_id=%s command=%s message_id=%s listener=%s",
-                control_message.execution_id,
-                control_message.session_id,
-                control_message.command,
-                control_message.message_id,
-                listener_name,
-            )
+        with task_logging_context(
+            engine_type=self._config.engine_type,
+            execution_id=control_message.execution_id,
+            session_id=control_message.session_id,
+        ):
+            delivered = self._interaction_registry.route_control(control_message=control_message)
+            if not delivered:
+                self._publish_runtime_missing(control_message=control_message)
+                logger.warning(
+                    "控制消息找不到对应运行时。command=%s message_id=%s listener=%s",
+                    control_message.command,
+                    control_message.message_id,
+                    listener_name,
+                )
 
-        channel.basic_ack(delivery_tag=method_frame.delivery_tag)
+            channel.basic_ack(delivery_tag=method_frame.delivery_tag)
 
     def _publish_runtime_missing(self, *, control_message: TaskControlMessage) -> None:
         payload = build_runtime_missing_event_payload(control_message=control_message)
@@ -1014,45 +1047,50 @@ def _run_task_execution_process(
     task_message: TaskScanMessage,
     control_queue: Any,
     status_queue: Any,
+    log_queue: Any | None = None,
 ) -> None:
     """在子进程内执行单次扫描，便于父进程按需终止。"""
     from app.specter_sourcecode_engine.interaction import InteractionRuntime
 
-    logger.info(
-        "扫描子进程已启动。execution_id=%s session_id=%s pid=%s parent_pid=%s callback_exchange=%s callback_routing_key=%s",
-        task_message.execution_id,
-        task_message.session_id,
-        multiprocessing.current_process().pid,
-        os.getppid(),
-        task_message.callback.exchange,
-        task_message.callback.routing_key,
-    )
-    publisher = RabbitMQEventPublisher(rabbitmq_url=config.rabbitmq_url)
-    handler = TaskHandler(config=config)
-    emitter = TaskEventEmitter(task_message=task_message, publisher=publisher)
-    interaction_runtime = InteractionRuntime(
-        task_message=task_message,
-        control_queue=control_queue,
-        status_queue=status_queue,
-        emitter=emitter,
-        poll_interval_sec=config.poll_interval_sec,
-    )
-    event_loop = asyncio.new_event_loop()
-    try:
-        publisher.declare_exchange(exchange=task_message.callback.exchange)
-        asyncio.set_event_loop(event_loop)
-        active_task = event_loop.create_task(
-            handler.handle(
-                task_message=task_message,
-                emitter=emitter,
-                interaction_runtime=interaction_runtime,
-            )
+    configure_child_process_logging(log_queue=log_queue)
+    with task_logging_context(
+        engine_type=config.engine_type,
+        execution_id=task_message.execution_id,
+        session_id=task_message.session_id,
+    ):
+        logger.info(
+            "扫描子进程已启动。pid=%s parent_pid=%s callback_exchange=%s callback_routing_key=%s",
+            multiprocessing.current_process().pid,
+            os.getppid(),
+            task_message.callback.exchange,
+            task_message.callback.routing_key,
         )
-        event_loop.run_until_complete(active_task)
-    finally:
+        publisher = RabbitMQEventPublisher(rabbitmq_url=config.rabbitmq_url)
+        handler = TaskHandler(config=config)
+        emitter = TaskEventEmitter(task_message=task_message, publisher=publisher)
+        interaction_runtime = InteractionRuntime(
+            task_message=task_message,
+            control_queue=control_queue,
+            status_queue=status_queue,
+            emitter=emitter,
+            poll_interval_sec=config.poll_interval_sec,
+        )
+        event_loop = asyncio.new_event_loop()
         try:
-            event_loop.run_until_complete(event_loop.shutdown_asyncgens())
+            publisher.declare_exchange(exchange=task_message.callback.exchange)
+            asyncio.set_event_loop(event_loop)
+            active_task = event_loop.create_task(
+                handler.handle(
+                    task_message=task_message,
+                    emitter=emitter,
+                    interaction_runtime=interaction_runtime,
+                )
+            )
+            event_loop.run_until_complete(active_task)
         finally:
-            asyncio.set_event_loop(None)
-            event_loop.close()
-            publisher.close()
+            try:
+                event_loop.run_until_complete(event_loop.shutdown_asyncgens())
+            finally:
+                asyncio.set_event_loop(None)
+                event_loop.close()
+                publisher.close()

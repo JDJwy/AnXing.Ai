@@ -12,6 +12,11 @@ from app.config import Config
 from core.ai_gateway import LLM, LLMConfig, LLMRequestFailedError
 from core.ai_gateway.memory_compressor import _extract_message_text, _get_message_tokens
 from core.ai_gateway.utils import clean_content
+from core.foundation.logging_context import (
+    agent_logging_context,
+    set_agent_logging_iteration,
+    set_global_logging_iteration,
+)
 from core.sandbox import SandboxInitializationError
 from core.capability_hub import process_tool_invocations
 
@@ -91,7 +96,7 @@ class BaseAgent(metaclass=AgentMeta):
         else:
             self.shared_iteration_counter = SharedIterationCounter()
 
-        self.llm = LLM(self.llm_config, agent_name=self.agent_name)
+        self.llm = LLM(self.llm_config, agent_name=self.state.agent_name)
 
         with contextlib.suppress(Exception):
             self.llm.set_agent_identity(self.state.agent_name, self.state.agent_id)
@@ -196,6 +201,7 @@ class BaseAgent(metaclass=AgentMeta):
         if snapshot.granted:
             counter_snapshot = self.shared_iteration_counter.consume()
             self.state.update_context("global_iteration", counter_snapshot.value)
+            set_global_logging_iteration(counter_snapshot.value)
             self.state.update_context("global_iteration_remaining", snapshot.remaining)
             self.state.update_context("agent_iteration_remaining", snapshot.remaining)
             return True
@@ -219,7 +225,16 @@ class BaseAgent(metaclass=AgentMeta):
             tracer.update_agent_status(self.state.agent_id, "completed")
         return False
 
-    async def agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
+    async def agent_loop(self, task: str) -> dict[str, Any]:
+        """在 Agent 日志上下文中运行，确保并发子 Agent 可被准确关联。"""
+        with agent_logging_context(
+            agent_id=self.state.agent_id,
+            agent_name=self.state.agent_name,
+            parent_agent_id=self.state.parent_id,
+        ):
+            return await self._agent_loop(task)
+
+    async def _agent_loop(self, task: str) -> dict[str, Any]:  # noqa: PLR0912, PLR0915
         from core.ops_signal.scan_journal import get_global_tracer
 
         tracer = get_global_tracer()
@@ -258,6 +273,7 @@ class BaseAgent(metaclass=AgentMeta):
                 continue
 
             self.state.increment_iteration()
+            set_agent_logging_iteration(self.state.iteration)
             self._log_iteration_start()
 
             if (
@@ -386,16 +402,29 @@ class BaseAgent(metaclass=AgentMeta):
             global_iteration = 0
         if self.state.parent_id is None:
             logger.info(
-                "事件=agent_loop 说明=主agent进入第%d轮迭代 字段=累计总轮次=%s",
-                self.state.iteration,
-                global_iteration,
+                "",
+                extra={
+                    "log_block_title": "Agent 新一轮迭代",
+                    "log_block_sections": [
+                        (
+                            "运行状态",
+                            f"Agent: 主 Agent\n当前轮次: {self.state.iteration}\n累计总轮次: {global_iteration}",
+                        ),
+                    ],
+                },
             )
         else:
             logger.info(
-                "事件=agent_loop 说明=子agent进入第%d轮迭代 字段=agent_name=%s,累计总轮次=%s",
-                self.state.iteration,
-                self.state.agent_name,
-                global_iteration,
+                "",
+                extra={
+                    "log_block_title": "Agent 新一轮迭代",
+                    "log_block_sections": [
+                        (
+                            "运行状态",
+                            f"Agent: {self.state.agent_name}\n当前轮次: {self.state.iteration}\n累计总轮次: {global_iteration}",
+                        ),
+                    ],
+                },
             )
 
     def _emit_thinking_replace(self, *, phase: str, text: str, next_tools: list[str] | None = None) -> None:
@@ -767,7 +796,7 @@ class BaseAgent(metaclass=AgentMeta):
             lines.append(f"      - role: {role}, chars: {chars}, tokens: {tokens}")
         lines.append(f"    total_chars: {total_chars}")
         lines.append(f"    total_tokens: {total_tokens}")
-        logger.info("\n".join(lines))
+        logger.debug("\n".join(lines))
 
     async def _execute_actions(self, actions: list[Any], tracer: Optional["Tracer"]) -> tuple[bool, bool]:
         """Execute actions and return (should_finish, retry_pending)."""
@@ -806,14 +835,14 @@ class BaseAgent(metaclass=AgentMeta):
         self.state.messages = conversation_history
         new_items = self.state.messages[old_len:]
         if new_items:
-            logger.info("事件=conversation_append 说明=本轮新增消息摘要")
+            logger.debug("事件=conversation_append 说明=本轮新增消息摘要")
             for msg in new_items:
                 content_text = msg.get("content", "")
                 if isinstance(content_text, list):
                     content_text = str(content_text)
                 if content_text is None:
                     content_text = ""
-                logger.info(
+                logger.debug(
                     "    messages:\n      - role: %s, chars: %s",
                     msg.get("role", "unknown"),
                     len(str(content_text)),
