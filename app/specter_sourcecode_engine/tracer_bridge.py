@@ -62,7 +62,9 @@ class TaskEventEmitter:
         self._lock = threading.Lock()
         self._seq = 0
         self._monotonic_clock = monotonic_clock or time.monotonic
-        engine_config = task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
+        engine_config = (
+            task_message.engine_config if isinstance(task_message.engine_config, dict) else {}
+        )
         event_policy = (
             engine_config.get("event_policy", {})
             if isinstance(engine_config.get("event_policy"), dict)
@@ -373,7 +375,9 @@ class ControlPlaneTracer(Tracer):
         )
 
     def log_tool_execution_start(self, agent_id: str, tool_name: str, args: dict[str, Any]) -> int:
-        execution_id = super().log_tool_execution_start(agent_id=agent_id, tool_name=tool_name, args=args)
+        execution_id = super().log_tool_execution_start(
+            agent_id=agent_id, tool_name=tool_name, args=args
+        )
         tool_execution = self.tool_executions.get(execution_id, {})
         self._emitter.publish(
             event_type="tool_called",
@@ -463,7 +467,9 @@ class ControlPlaneTracer(Tracer):
 
     def _handle_vulnerability_found(self, report: dict[str, Any]) -> None:
         code_locations = report.get("code_locations")
-        first_location = code_locations[0] if isinstance(code_locations, list) and code_locations else {}
+        first_location = (
+            code_locations[0] if isinstance(code_locations, list) and code_locations else {}
+        )
         references = []
         if report.get("cve"):
             references.append(str(report["cve"]))
@@ -486,11 +492,21 @@ class ControlPlaneTracer(Tracer):
                 "impact": report.get("impact"),
                 "remediation": report.get("remediation_steps"),
                 "code_location": _format_code_location(first_location),
-                "code_snippet": first_location.get("snippet") if isinstance(first_location, dict) else None,
+                "code_snippet": first_location.get("snippet")
+                if isinstance(first_location, dict)
+                else None,
                 "poc": poc_text or None,
                 "references": references,
                 "field_notes": {
                     "code_locations": code_locations if isinstance(code_locations, list) else [],
+                    "finding_key": report.get("finding_key"),
+                    "affected_environment": report.get("affected_environment"),
+                    "threat_model": report.get("threat_model"),
+                    "trigger_conditions": report.get("trigger_conditions"),
+                    "validation": report.get("validation"),
+                    "remediation_priority": report.get("remediation_priority"),
+                    "priority_rationale": report.get("priority_rationale"),
+                    "fix_verification": report.get("fix_verification"),
                 },
                 "metadata": {
                     "source": "specter_sourcecode_agent_engine",
@@ -531,7 +547,9 @@ def _summarize_payload(payload: Any, *, max_length: int = 500) -> str:
     return f"{content[:max_length]}..."
 
 
-def _build_object_payload(value: Any, *, max_text_length: int | None = None) -> dict[str, Any] | None:
+def _build_object_payload(
+    value: Any, *, max_text_length: int | None = None
+) -> dict[str, Any] | None:
     def _sanitize_json_value(item: Any) -> Any:
         if item is None:
             return None

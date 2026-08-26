@@ -357,6 +357,74 @@ _CODE_LOCATIONS_SCHEMA: dict[str, Any] = {
     },
 }
 
+_VULNERABILITY_REPORT_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
+    "affected_environment": {
+        "type": "object",
+        "description": "漏洞适用的平台、版本、构建条件和运行时条件。",
+        "additionalProperties": False,
+        "properties": {
+            "platforms": {"type": "array", "items": {"type": "string"}},
+            "versions": {"type": "array", "items": {"type": "string"}},
+            "build_conditions": {"type": "array", "items": {"type": "string"}},
+            "runtime_conditions": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    "threat_model": {
+        "type": "object",
+        "description": "攻击者能力、输入来源、前置条件和现实利用限制。",
+        "additionalProperties": False,
+        "properties": {
+            "actor": {"type": "string"},
+            "input_source": {"type": "string"},
+            "required_privileges": {"type": "array", "items": {"type": "string"}},
+            "attacker_control": {"type": "string"},
+            "prerequisites": {"type": "array", "items": {"type": "string"}},
+            "exploitability_constraints": {"type": "string"},
+        },
+    },
+    "trigger_conditions": {
+        "type": "array",
+        "description": "触发漏洞所需满足的条件列表。",
+        "items": {"type": "string"},
+    },
+    "validation": {
+        "type": "object",
+        "description": "漏洞验证状态、置信度、验证方法、证据和限制。",
+        "additionalProperties": False,
+        "properties": {
+            "status": {
+                "type": "string",
+                "enum": ["confirmed", "likely", "unconfirmed", "rejected"],
+            },
+            "confidence": {
+                "type": "string",
+                "enum": ["high", "medium", "low"],
+            },
+            "methods": {"type": "array", "items": {"type": "string"}},
+            "evidence": {"type": "string"},
+            "limitations": {"type": "string"},
+        },
+    },
+    "remediation_priority": {
+        "type": "string",
+        "description": "独立于技术严重性的修复优先级。",
+        "enum": ["P0", "P1", "P2", "P3", "P4"],
+    },
+    "fix_verification": {
+        "type": "object",
+        "description": "修复验证状态、步骤和结果。",
+        "additionalProperties": False,
+        "properties": {
+            "status": {
+                "type": "string",
+                "enum": ["not_run", "proposed", "passed", "failed", "partial"],
+            },
+            "steps": {"type": "array", "items": {"type": "string"}},
+            "result": {"type": "string"},
+        },
+    },
+}
+
 
 def _extract_tool_description(xml_schema: str) -> str:
     """从工具 XML 片段中提取 <description> 文本。"""
@@ -433,6 +501,9 @@ def get_openai_tools_format(
             if pname == "code_locations":
                 properties[pname] = _CODE_LOCATIONS_SCHEMA
                 continue
+            if pname in _VULNERABILITY_REPORT_FIELD_SCHEMAS:
+                properties[pname] = _VULNERABILITY_REPORT_FIELD_SCHEMAS[pname]
+                continue
 
             info = _extract_param_info(xml_schema, pname)
             prop: dict[str, Any] = {
@@ -459,9 +530,11 @@ def get_openai_tools_format(
         if required:
             function_def["parameters"]["required"] = required
 
-        openai_tools.append({
-            "type": "function",
-            "function": function_def,
-        })
+        openai_tools.append(
+            {
+                "type": "function",
+                "function": function_def,
+            }
+        )
 
     return openai_tools
