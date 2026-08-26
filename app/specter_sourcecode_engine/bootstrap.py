@@ -24,7 +24,7 @@ def main(
     )
     config.workdir.mkdir(parents=True, exist_ok=True)
     logging.getLogger(__name__).info(
-        "引擎 bridge 启动配置已加载。engine_type=%s config_path=%s task_queue=%s cancel_queue=%s control_queue=%s artifact_refresh_reply_queue=%s event_exchange=%s workdir=%s",
+        "引擎 bridge 启动配置已加载。engine_type=%s config_path=%s task_queue=%s cancel_queue=%s control_queue=%s artifact_refresh_reply_queue=%s event_exchange=%s workdir=%s max_concurrent_scans=%s",
         config.engine_type,
         config.config_path,
         config.task_queue,
@@ -33,6 +33,7 @@ def main(
         config.task_artifact_refresh_reply_queue,
         config.event_exchange,
         config.workdir,
+        config.max_concurrent_scans,
     )
     consumer = TaskConsumer(config=config)
     try:

@@ -14,6 +14,7 @@ DEFAULT_TASK_EXCHANGE = "engine.task.exchange"
 DEFAULT_EVENT_EXCHANGE = "engine.event.exchange"
 DEFAULT_WORKDIR = ".specter_cp_bridge/source"
 DEFAULT_POLL_INTERVAL_SEC = 1.0
+DEFAULT_MAX_CONCURRENT_SCANS = 1
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class SpecterControlPlaneBridgeConfig:
     poll_interval_sec: float
     config_path: Path | None = None
     engine_type: str = CANONICAL_ENGINE_TYPE
+    max_concurrent_scans: int = DEFAULT_MAX_CONCURRENT_SCANS
 
 
 def load_engine_config(
@@ -156,6 +158,15 @@ def load_engine_config(
                 dotted_key="poll_interval_sec",
             )
         ),
+        max_concurrent_scans=_read_positive_int(
+            _read_config_value(
+                file_config,
+                env_name="SPECTER_CP_MAX_CONCURRENT_SCANS",
+                fallback=DEFAULT_MAX_CONCURRENT_SCANS,
+                dotted_key="runtime.max_concurrent_scans",
+            ),
+            field_name="runtime.max_concurrent_scans",
+        ),
         config_path=resolved_config_path,
     )
 
@@ -241,3 +252,14 @@ def _read_nested_value(config_data: dict[str, Any], *, dotted_key: str) -> Any:
             return None
         current = current[segment]
     return current
+
+
+def _read_positive_int(value: Any, *, field_name: str) -> int:
+    """读取正整数配置，避免无效并发度使消费者永久停摆。"""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} 必须为正整数。") from exc
+    if parsed <= 0:
+        raise ValueError(f"{field_name} 必须为正整数。")
+    return parsed

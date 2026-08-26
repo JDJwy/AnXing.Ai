@@ -47,21 +47,15 @@ class _CancellationRegistry:
         self._lock = threading.Lock()
         self._storage_path = storage_path
         self._cancelled_execution_ids: set[str] = self._load_cancelled_execution_ids()
-        self._active_execution_id: str | None = None
-        self._active_process: _TaskExecutionProcess | None = None
+        self._active_processes: dict[str, _TaskExecutionProcess] = {}
 
     def mark_cancelled(self, *, execution_id: str) -> bool:
         """记录取消意图，并在命中当前运行任务时通知父进程终止。"""
         with self._lock:
             self._cancelled_execution_ids.add(execution_id)
             self._persist_locked()
-            active_execution_id = self._active_execution_id
-            active_process = self._active_process
-        return (
-            execution_id == active_execution_id
-            and active_process is not None
-            and active_process.is_alive()
-        )
+            active_process = self._active_processes.get(execution_id)
+        return active_process is not None and active_process.is_alive()
 
     def is_cancelled(self, *, execution_id: str) -> bool:
         """判断执行是否已收到取消请求。"""
@@ -76,15 +70,12 @@ class _CancellationRegistry:
     ) -> None:
         """登记当前运行中的扫描子进程。"""
         with self._lock:
-            self._active_execution_id = execution_id
-            self._active_process = process
+            self._active_processes[execution_id] = process
 
     def finish_execution(self, *, execution_id: str) -> None:
         """清理执行态缓存，避免取消标记长期残留。"""
         with self._lock:
-            if self._active_execution_id == execution_id:
-                self._active_execution_id = None
-                self._active_process = None
+            self._active_processes.pop(execution_id, None)
             self._cancelled_execution_ids.discard(execution_id)
             self._persist_locked()
 
@@ -192,6 +183,15 @@ class _InteractionRuntimeEntry:
     session_id: str
     process: _TaskExecutionProcess
     scan_ready: bool = False
+
+
+@dataclass
+class _ActiveScan:
+    """父进程持有的未确认扫描消息及其执行子进程。"""
+
+    delivery_tag: int
+    task_message: TaskScanMessage
+    process: _TaskExecutionProcess
 
 
 class _InteractionRuntimeRegistry:
@@ -328,6 +328,7 @@ class TaskConsumer:
         self._control_listener_ready = threading.Event()
         self._control_listener_thread: threading.Thread | None = None
         self._process_factory = _TaskExecutionProcess
+        self._active_scans: dict[str, _ActiveScan] = {}
         self._ensure_main_connection()
 
     def _declare_topology(self) -> None:
@@ -521,53 +522,43 @@ class TaskConsumer:
         self._start_cancel_listener()
         self._start_control_listener()
         logger.info(
-            "引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s control_queue=%s",
+            "引擎 bridge 已启动，开始轮询任务。queue=%s cancel_queue=%s control_queue=%s max_concurrent_scans=%s",
             self._config.task_queue,
             self._config.task_cancel_queue,
             self._config.task_control_queue,
+            self._config.max_concurrent_scans,
         )
         while True:
             self._ensure_main_connection()
+            self._service_active_scans()
             self._interaction_registry.reap_finished()
             try:
                 self._drain_pending_cancel_messages(max_messages=20)
-                method_frame, _, body = self._channel.basic_get(
-                    queue=self._config.task_queue,
-                    auto_ack=False,
-                )
             except Exception as error:
-                if self._handle_main_connection_error(action="拉取任务消息", error=error):
+                if self._handle_main_connection_error(action="拉取取消消息", error=error):
                     time.sleep(max(self._config.poll_interval_sec, 0.1))
                     continue
                 raise
-            if method_frame is None:
-                time.sleep(self._config.poll_interval_sec)
-                continue
-            try:
-                raw_message = json.loads(body.decode("utf-8"))
-                task_message = TaskScanMessage.from_raw(
-                    raw_message,
-                    expected_engine_type=self._config.engine_type,
-                    expected_input_kind=_expected_input_kind(engine_type=self._config.engine_type),
-                )
-                logger.info(
-                    "已拉取扫描任务。execution_id=%s session_id=%s input_kind=%s delivery_tag=%s redelivered=%s",
-                    task_message.execution_id,
-                    task_message.session_id,
-                    task_message.input_kind,
-                    method_frame.delivery_tag,
-                    bool(getattr(method_frame, "redelivered", False)),
-                )
-                self._run_task_message(task_message=task_message)
-            except Exception:
-                logger.exception("处理引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
-                self._nack_task_delivery(
-                    delivery_tag=method_frame.delivery_tag,
-                    requeue=_should_requeue_current_exception(),
-                )
-                continue
 
-            self._ack_task_delivery(delivery_tag=method_frame.delivery_tag)
+            pulled_task = False
+            while len(self._active_scans) < self._config.max_concurrent_scans:
+                try:
+                    method_frame, _, body = self._channel.basic_get(
+                        queue=self._config.task_queue,
+                        auto_ack=False,
+                    )
+                except Exception as error:
+                    if self._handle_main_connection_error(action="拉取任务消息", error=error):
+                        break
+                    raise
+                if method_frame is None:
+                    break
+                pulled_task = True
+                self._start_task_delivery(method_frame=method_frame, body=body)
+
+            self._service_main_connection()
+            if not pulled_task:
+                time.sleep(self._config.poll_interval_sec)
 
     def close(self) -> None:
         self._cancel_listener_stop.set()
@@ -581,10 +572,47 @@ class TaskConsumer:
                 timeout=max(self._config.poll_interval_sec, 1.0) + 1.0
             )
         self._interaction_registry.close_all()
+        self._active_scans.clear()
         self._publisher.close()
         self._close_main_connection()
 
-    def _run_task_message(self, *, task_message: TaskScanMessage) -> None:
+    def _start_task_delivery(self, *, method_frame, body: bytes) -> None:
+        """解析并启动一条任务，消息确认留给并发监督器处理。"""
+        try:
+            raw_message = json.loads(body.decode("utf-8"))
+            task_message = TaskScanMessage.from_raw(
+                raw_message,
+                expected_engine_type=self._config.engine_type,
+                expected_input_kind=_expected_input_kind(engine_type=self._config.engine_type),
+            )
+            logger.info(
+                "已拉取扫描任务。execution_id=%s session_id=%s input_kind=%s delivery_tag=%s redelivered=%s",
+                task_message.execution_id,
+                task_message.session_id,
+                task_message.input_kind,
+                method_frame.delivery_tag,
+                bool(getattr(method_frame, "redelivered", False)),
+            )
+            active_scan = self._start_task_message(task_message=task_message, delivery_tag=method_frame.delivery_tag)
+        except Exception:
+            logger.exception("处理引擎任务失败。delivery_tag=%s", method_frame.delivery_tag)
+            self._nack_task_delivery(
+                delivery_tag=method_frame.delivery_tag,
+                requeue=_should_requeue_current_exception(),
+            )
+            return
+        if active_scan is None:
+            self._ack_task_delivery(delivery_tag=method_frame.delivery_tag)
+            return
+        self._active_scans[task_message.execution_id] = active_scan
+
+    def _start_task_message(
+        self,
+        *,
+        task_message: TaskScanMessage,
+        delivery_tag: int,
+    ) -> _ActiveScan | None:
+        """启动扫描子进程；终态或已取消任务不占用并发槽位。"""
         if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
             logger.info(
                 "扫描任务在启动前已收到取消指令，跳过执行。execution_id=%s session_id=%s",
@@ -592,7 +620,7 @@ class TaskConsumer:
                 task_message.session_id,
             )
             self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
-            return
+            return None
 
         if _has_terminal_persisted_result(execution_id=task_message.execution_id):
             logger.info(
@@ -600,7 +628,15 @@ class TaskConsumer:
                 task_message.execution_id,
                 task_message.session_id,
             )
-            return
+            return None
+
+        if task_message.execution_id in self._active_scans:
+            logger.warning(
+                "检测到运行中的重复扫描消息，已跳过重复启动。execution_id=%s session_id=%s",
+                task_message.execution_id,
+                task_message.session_id,
+            )
+            return None
 
         if task_message.callback.exchange != self._config.event_exchange:
             logger.warning(
@@ -622,7 +658,6 @@ class TaskConsumer:
         )
         self._publisher.declare_exchange(exchange=task_message.callback.exchange)
         task_process = self._process_factory(config=self._config, task_message=task_message)
-        scan_ready = False
         try:
             task_process.start()
             logger.info(
@@ -641,60 +676,67 @@ class TaskConsumer:
                 execution_id=task_message.execution_id,
                 process=task_process,
             )
-            while True:
-                if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
-                    logger.info(
-                        "扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
-                        task_message.execution_id,
-                        task_message.session_id,
-                    )
-                    _terminate_task_process(task_process=task_process)
-                    break
+            return _ActiveScan(
+                delivery_tag=delivery_tag,
+                task_message=task_message,
+                process=task_process,
+            )
+        except Exception:
+            self._interaction_registry.remove_runtime(execution_id=task_message.execution_id)
+            self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
+            raise
 
-                status = task_process.poll_status(
-                    timeout=max(self._config.poll_interval_sec, 0.1)
+    def _service_active_scans(self) -> None:
+        """监督全部扫描子进程，并按执行 ID 完成消息确认与资源回收。"""
+        for execution_id, active_scan in list(self._active_scans.items()):
+            task_message = active_scan.task_message
+            task_process = active_scan.process
+            if self._cancellation_registry.is_cancelled(execution_id=execution_id) and task_process.is_alive():
+                logger.info(
+                    "扫描任务收到取消指令，开始终止执行子进程。execution_id=%s session_id=%s",
+                    execution_id,
+                    task_message.session_id,
                 )
-                if status and status.get("type") == SCAN_COMPLETED_READY:
-                    scan_ready = True
-                    self._interaction_registry.mark_scan_ready(
-                        execution_id=task_message.execution_id
-                    )
+                _terminate_task_process(task_process=task_process)
+
+            while True:
+                status = task_process.poll_status(timeout=0)
+                if status is None:
+                    break
+                if status.get("type") == SCAN_COMPLETED_READY:
+                    self._interaction_registry.mark_scan_ready(execution_id=execution_id)
+                    self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
+                    self._finish_active_scan(execution_id=execution_id, keep_runtime=True)
                     logger.info(
-                        "扫描阶段已完成，父进程将确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
-                        task_message.execution_id,
+                        "扫描阶段已完成，已确认扫描消息并保留交互子进程。execution_id=%s session_id=%s child_pid=%s",
+                        execution_id,
                         task_message.session_id,
                         task_process.pid,
                     )
-                    return
-
-                self._service_main_connection()
-                if not task_process.is_alive():
                     break
 
+            if execution_id not in self._active_scans or task_process.is_alive():
+                continue
+
             task_process.join(timeout=0.1)
-            logger.info(
-                "扫描子进程已结束。execution_id=%s session_id=%s child_pid=%s exitcode=%s",
-                task_message.execution_id,
-                task_message.session_id,
-                task_process.pid,
-                task_process.exitcode,
-            )
-            if self._cancellation_registry.is_cancelled(execution_id=task_message.execution_id):
-                logger.info(
-                    "扫描任务已响应取消指令并停止执行。execution_id=%s session_id=%s",
-                    task_message.execution_id,
-                    task_message.session_id,
+            cancelled = self._cancellation_registry.is_cancelled(execution_id=execution_id)
+            if cancelled or task_process.exitcode in {0, None}:
+                self._ack_task_delivery(delivery_tag=active_scan.delivery_tag)
+            else:
+                logger.error(
+                    "扫描子进程异常退出，将拒绝任务消息。execution_id=%s exitcode=%s",
+                    execution_id,
+                    task_process.exitcode,
                 )
-                return
-            if task_process.exitcode not in {0, None}:
-                raise RuntimeError(
-                    "扫描子进程异常退出。"
-                    f"execution_id={task_message.execution_id} exitcode={task_process.exitcode}"
-                )
-        finally:
-            if not scan_ready:
-                self._interaction_registry.remove_runtime(execution_id=task_message.execution_id)
-            self._cancellation_registry.finish_execution(execution_id=task_message.execution_id)
+                self._nack_task_delivery(delivery_tag=active_scan.delivery_tag, requeue=False)
+            self._finish_active_scan(execution_id=execution_id, keep_runtime=False)
+
+    def _finish_active_scan(self, *, execution_id: str, keep_runtime: bool) -> None:
+        """移除扫描并发槽位，并按状态决定是否保留交互运行时。"""
+        self._active_scans.pop(execution_id, None)
+        self._cancellation_registry.finish_execution(execution_id=execution_id)
+        if not keep_runtime:
+            self._interaction_registry.remove_runtime(execution_id=execution_id)
 
     def _start_cancel_listener(self) -> None:
         if self._cancel_listener_thread is not None:

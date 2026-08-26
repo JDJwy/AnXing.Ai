@@ -17,3 +17,6 @@ event:
 
 workdir: ./.specter_cp_bridge/source
 poll_interval_sec: 1.0
+
+runtime:
+  max_concurrent_scans: 10
