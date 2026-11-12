@@ -93,11 +93,18 @@ class AgentState(BaseModel):
         self.last_updated = datetime.now(UTC).isoformat()
 
     def add_message(
-        self, role: str, content: Any, thinking_blocks: list[dict[str, Any]] | None = None
+        self,
+        role: str,
+        content: Any,
+        thinking_blocks: list[dict[str, Any]] | None = None,
+        reasoning_content: str | None = None,
     ) -> None:
-        message = {"role": role, "content": content}
+        message: dict[str, Any] = {"role": role, "content": content}
         if thinking_blocks:
             message["thinking_blocks"] = thinking_blocks
+        if reasoning_content:
+            # DeepSeek 思考模式要求 assistant 消息回传 reasoning_content
+            message["reasoning_content"] = reasoning_content
         self.messages.append(message)
         self.last_updated = datetime.now(UTC).isoformat()
 

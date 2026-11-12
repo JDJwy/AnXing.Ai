@@ -70,7 +70,12 @@ def _run_agent_in_thread(
         if inherited_messages:
             state.add_message("user", "<从父代理继承的上下文>")
             for msg in inherited_messages:
-                state.add_message(msg["role"], msg["content"])
+                state.add_message(
+                    msg["role"],
+                    msg["content"],
+                    thinking_blocks=msg.get("thinking_blocks"),
+                    reasoning_content=msg.get("reasoning_content"),
+                )
             state.add_message("user", "</从父代理继承的上下文>")
 
         parent_info = _agent_graph["nodes"].get(state.parent_id, {})

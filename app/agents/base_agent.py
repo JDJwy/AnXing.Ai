@@ -637,8 +637,14 @@ class BaseAgent(metaclass=AgentMeta):
             self.state.get_conversation_history()
         )
         thinking_blocks = getattr(final_response, "thinking_blocks", None)
+        reasoning_content = getattr(final_response, "reasoning_content", None)
         if content_stripped:
-            self.state.add_message("assistant", final_response.content, thinking_blocks=thinking_blocks)
+            self.state.add_message(
+                "assistant",
+                final_response.content,
+                thinking_blocks=thinking_blocks,
+                reasoning_content=reasoning_content,
+            )
         if tracer:
             tracer.clear_streaming_content(self.state.agent_id)
             if content_stripped:
@@ -735,7 +741,12 @@ class BaseAgent(metaclass=AgentMeta):
                 content_stripped2 = (final_response2.content or "").strip()
 
                 if content_stripped2:
-                    self.state.add_message("assistant", final_response2.content)
+                    self.state.add_message(
+                        "assistant",
+                        final_response2.content,
+                        thinking_blocks=getattr(final_response2, "thinking_blocks", None),
+                        reasoning_content=getattr(final_response2, "reasoning_content", None),
+                    )
                 if tracer and content_stripped2:
                     tracer.update_streaming_content(self.state.agent_id, final_response2.content)
 

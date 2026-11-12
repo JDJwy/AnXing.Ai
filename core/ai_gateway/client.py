@@ -53,6 +53,7 @@ class _LiteMessage:
     tool_calls: list[dict[str, Any]] | None = None
     function_call: dict[str, Any] | None = None
     refusal: str | None = None
+    reasoning_content: str = ""
 
 
 @dataclass
@@ -68,6 +69,7 @@ class LiteLLMTextResponse:
     function_call: dict[str, Any] | None = None
     refusal: str | None = None
     mode: str = MODE_STREAM
+    reasoning_content: str = ""
 
     @property
     def choices(self) -> list[_LiteChoice]:
@@ -78,6 +80,7 @@ class LiteLLMTextResponse:
                     tool_calls=self.tool_calls,
                     function_call=self.function_call,
                     refusal=self.refusal,
+                    reasoning_content=self.reasoning_content,
                 )
             )
         ]
@@ -173,6 +176,7 @@ def _stream_completion(completion_kwargs: dict[str, Any]) -> LiteLLMTextResponse
     usage: _LiteUsage | None = None
     tool_collector = _StreamToolCallCollector()
     refusal_parts: list[str] = []
+    reasoning_parts: list[str] = []
 
     for chunk in litellm.completion(**stream_kwargs):
         for item in _iter_stream_payloads(chunk):
@@ -186,6 +190,7 @@ def _stream_completion(completion_kwargs: dict[str, Any]) -> LiteLLMTextResponse
             refusal = _extract_stream_refusal(item)
             if refusal:
                 refusal_parts.append(refusal)
+            reasoning_parts.extend(_extract_stream_reasoning(item))
 
     tool_calls = tool_collector.finalize()
     refusal_text = "\n".join(part for part in refusal_parts if part).strip()
@@ -196,6 +201,7 @@ def _stream_completion(completion_kwargs: dict[str, Any]) -> LiteLLMTextResponse
         tool_calls=tool_calls or None,
         refusal=refusal_text or None,
         mode=MODE_STREAM,
+        reasoning_content="".join(reasoning_parts),
     )
 
 
@@ -265,6 +271,25 @@ def _extract_stream_text(chunk: Any) -> tuple[str, str]:
             return "", "".join(output_parts)
 
     return "", ""
+
+
+def _extract_stream_reasoning(chunk: Any) -> list[str]:
+    """从流式事件中收集推理内容（DeepSeek delta.reasoning_content 等）。"""
+    parts: list[str] = []
+    for choice in _get_attr(chunk, "choices") or []:
+        for holder in (_get_attr(choice, "delta"), _get_attr(choice, "message")):
+            value = _get_attr(holder, "reasoning_content")
+            if isinstance(value, str) and value:
+                parts.append(value)
+    response = _get_attr(chunk, "response")
+    for item in _get_attr(response, "output") or []:
+        if _get_attr(item, "type") != "reasoning":
+            continue
+        for summary in _get_attr(item, "summary") or []:
+            text = _get_attr(summary, "text")
+            if isinstance(text, str) and text:
+                parts.append(text)
+    return parts
 
 
 def _extract_stream_refusal(chunk: Any) -> str:

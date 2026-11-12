@@ -51,6 +51,56 @@ def _extract_reasoning_content(message: Any) -> str:
     return ""
 
 
+def _is_deepseek_model(model_name: str | None) -> bool:
+    if not model_name:
+        return False
+    return "deepseek" in model_name.lower()
+
+
+def _reasoning_text_from_thinking_blocks(blocks: Any) -> str:
+    """从历史消息的 thinking_blocks 中还原推理文本。"""
+    if not isinstance(blocks, list):
+        return ""
+    parts: list[str] = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        text = block.get("text") or block.get("reasoning") or block.get("content")
+        if isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+    return "\n".join(parts)
+
+
+def _ensure_assistant_reasoning_content(
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """为 DeepSeek 思考模式补齐 assistant 消息的 reasoning_content 字段。
+
+    DeepSeek 在思考模式（deepseek-v4-flash 默认开启）下，如果请求携带 tools
+    且最后一条消息是 assistant，该消息必须带 reasoning_content 字段，否则返回
+    HTTP 400：The reasoning_content in the thinking mode must be passed back to
+    the API.
+
+    历史消息可能来自旧版本引擎、上下文压缩摘要或子代理继承，均可能缺少该字段。
+    这里在发送前统一补齐：优先保留真实推理内容，其次从 thinking_blocks 还原，
+    最后用空字符串占位（DeepSeek 接受空串占位）。
+    """
+    result: list[dict[str, Any]] = []
+    for msg in messages:
+        if msg.get("role") != "assistant":
+            result.append(msg)
+            continue
+        current = msg.get("reasoning_content")
+        if isinstance(current, str) and current:
+            result.append(msg)
+            continue
+        reasoning = _reasoning_text_from_thinking_blocks(msg.get("thinking_blocks"))
+        if not reasoning and isinstance(current, str):
+            reasoning = current
+        result.append({**msg, "reasoning_content": reasoning})
+    return result
+
+
 def _format_response_usage(response: Any) -> str:
     usage = getattr(response, "usage", None)
     if usage is None:
@@ -76,6 +126,7 @@ class LLMResponse:
     content: str
     tool_invocations: list[dict[str, Any]] | None = None
     thinking_blocks: list[dict[str, Any]] | None = None
+    reasoning_content: str = ""
 
 
 @dataclass
@@ -262,6 +313,7 @@ class LLM:
                     thinking_blocks=[{"type": "reasoning", "text": reasoning_content}]
                     if reasoning_content
                     else None,
+                    reasoning_content=reasoning_content,
                 )
             except Exception as e:  # noqa: BLE001
                 elapsed_ms = int((time.time() - request_start) * 1000)
@@ -370,6 +422,11 @@ class LLM:
 
         # 使用规范化后的模型名传递给 litellm（无前缀时默认加 openai/）
         litellm_model, _ = resolve_specter_model(self.config.model_name)
+
+        # DeepSeek 思考模式：assistant 消息必须回传 reasoning_content，
+        # 否则在"最后一条为 assistant + tools"时会被服务端以 400 拒绝。
+        if _is_deepseek_model(litellm_model or self.config.model_name):
+            messages = _ensure_assistant_reasoning_content(messages)
 
         args: dict[str, Any] = {
             "model": litellm_model or self.config.model_name,

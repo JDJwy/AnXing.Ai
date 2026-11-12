@@ -420,7 +420,7 @@ def _generate_readonly_response(
     return "保留上下文不足，无法生成可靠回答。请查看已生成的报告、漏洞列表和证据链。"
 
 
-def _build_readonly_messages(*, state: Any, user_question: str) -> list[dict[str, str]]:
+def _build_readonly_messages(*, state: Any, user_question: str) -> list[dict[str, Any]]:
     history = _normalize_history(getattr(state, "messages", []))
     context_message = {
         "role": "user",
@@ -442,10 +442,10 @@ def _build_readonly_messages(*, state: Any, user_question: str) -> list[dict[str
     ]
 
 
-def _normalize_history(raw_messages: Any) -> list[dict[str, str]]:
+def _normalize_history(raw_messages: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_messages, list):
         return []
-    normalized: list[dict[str, str]] = []
+    normalized: list[dict[str, Any]] = []
     for item in raw_messages:
         if not isinstance(item, dict):
             continue
@@ -454,8 +454,28 @@ def _normalize_history(raw_messages: Any) -> list[dict[str, str]]:
             role = "user"
         content = _stringify_content(item.get("content", ""))
         if content:
-            normalized.append({"role": role, "content": content})
+            message: dict[str, Any] = {"role": role, "content": content}
+            if role == "assistant":
+                # DeepSeek 思考模式要求 assistant 消息回传 reasoning_content
+                reasoning = item.get("reasoning_content") or _extract_thinking_text(
+                    item.get("thinking_blocks")
+                )
+                if isinstance(reasoning, str) and reasoning:
+                    message["reasoning_content"] = reasoning
+            normalized.append(message)
     return normalized
+
+
+def _extract_thinking_text(thinking_blocks: Any) -> str:
+    if not isinstance(thinking_blocks, list):
+        return ""
+    parts: list[str] = []
+    for block in thinking_blocks:
+        if isinstance(block, dict):
+            text = block.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+    return "\n".join(parts)
 
 
 def _stringify_content(content: Any) -> str:
@@ -469,7 +489,7 @@ def _stringify_content(content: Any) -> str:
         return str(content)
 
 
-def _build_readonly_completion_args(*, messages: list[dict[str, str]]) -> dict[str, Any]:
+def _build_readonly_completion_args(*, messages: list[dict[str, Any]]) -> dict[str, Any]:
     from core.ai_gateway.config import LLMConfig
     from core.ai_gateway.utils import resolve_specter_model
 
