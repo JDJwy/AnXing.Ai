@@ -16,6 +16,8 @@
 
 白盒要求（当你有代码访问权限时）：必须包含 code_locations 列表，包括提出修复的位置的 fix_before/fix_after。
 
+静态暴露类发现（硬编码凭证、密钥、令牌、连接串、私钥）使用 finding_class="exposure" 提交，仍需提供 code_locations 和静态证据；此类发现不要求动态利用载荷。
+
 去重：如果此工具返回 success=false 并提到重复，不要尝试重新提交。该漏洞已被报告。继续测试其他区域。
 
 专业面向客户报告规则（PDF 就绪）：
@@ -61,7 +63,7 @@
         <description>复现漏洞的分步指导</description>
       </parameter>
       <parameter name="poc_script_code" type="string" required="true">
-        <description>展示漏洞的实际概念验证代码、利用代码、载荷或脚本。支持 Python 或 C 代码。</description>
+        <description>展示漏洞的实际概念验证代码、利用代码、载荷或脚本。支持 Python 或 C 代码。对于 finding_class="exposure" 的静态暴露类发现（如硬编码凭证），可填写只读的静态证据命令或代码片段（如 grep/cat），不要求动态利用载荷。</description>
       </parameter>
       <parameter name="remediation_steps" type="string" required="true">
         <description>修复漏洞的具体可行步骤</description>
@@ -142,6 +144,9 @@
       </parameter>
       <parameter name="fix_verification" type="object" required="false">
         <description>修复验证的 JSON 对象。可包含 status（not_run、proposed、passed、failed、partial）、steps 字符串数组和 result 字符串。明确区分建议的验证步骤与已经执行的验证结果。</description>
+      </parameter>
+      <parameter name="finding_class" type="string" required="false">
+        <description>发现类型。exploit：可利用漏洞（默认）；exposure：静态暴露类发现（如硬编码凭证、配置泄露）。省略时，CWE-798/CWE-259/CWE-321 自动按 exposure 处理并使用 7.5 High 基线评分（AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N）；如确需按 exploit 评分，显式传 exploit 并在 technical_analysis 中说明生产环境可达性证据。CWE-256/CWE-916 仅在显式传 exposure 时套用基线。</description>
       </parameter>
       <parameter name="code_locations" type="array" required="false">
         <description>漏洞存在的代码位置的 JSON 数组。白盒测试时必填。每个位置是一个 JSON 对象，包含以下字段：

@@ -62,6 +62,22 @@ _REPORT_OBJECT_ENUMS: dict[tuple[str, str], set[str]] = {
     ("fix_verification", "status"): {"not_run", "proposed", "passed", "failed", "partial"},
 }
 
+# 静态暴露类发现的 CVSS 基线：AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N = 7.5 High。
+# 仅对硬编码凭证/密钥类 CWE 生效；未显式指定 finding_class 时，CWE-798/259/321
+# 默认按 exposure 处理，避免模型自评把分值抬到 9.1+。
+_EXPOSURE_BASELINE_CWES = frozenset({"CWE-798", "CWE-259", "CWE-321", "CWE-256", "CWE-916"})
+_DEFAULT_EXPOSURE_CWES = frozenset({"CWE-798", "CWE-259", "CWE-321"})
+_EXPOSURE_CVSS_BASELINE: dict[str, str] = {
+    "attack_vector": "N",
+    "attack_complexity": "L",
+    "privileges_required": "N",
+    "user_interaction": "N",
+    "scope": "U",
+    "confidentiality": "H",
+    "integrity": "N",
+    "availability": "N",
+}
+
 
 def parse_cvss_xml(xml_str: str) -> dict[str, str] | None:
     if not xml_str or not xml_str.strip():
@@ -258,6 +274,27 @@ def _validate_cvss_parameters(**kwargs: str) -> list[str]:
     return validation_errors
 
 
+def _resolve_finding_class(
+    finding_class: str | None, normalized_cwe: str | None
+) -> tuple[str, str | None]:
+    """解析发现类型，返回 (有效类型, 错误信息)。
+
+    - 显式传入 exploit/exposure 时以传入值为准；
+    - 未传入时，硬编码凭证/密钥类 CWE 默认按 exposure 处理；
+    - 其他情况保持原行为（exploit）。
+    """
+    if finding_class is not None and str(finding_class).strip():
+        normalized = str(finding_class).strip().lower()
+        if normalized not in {"exploit", "exposure"}:
+            return "exploit", (
+                f"Invalid finding_class: {finding_class}. Must be one of: ['exploit', 'exposure']"
+            )
+        return normalized, None
+    if normalized_cwe in _DEFAULT_EXPOSURE_CWES:
+        return "exposure", None
+    return "exploit", None
+
+
 def _normalize_vulnerability_method(method: str | None) -> str | None:
     if method is None:
         return None
@@ -425,6 +462,7 @@ def create_vulnerability_report(  # noqa: PLR0912
     remediation_priority: str | None = None,
     priority_rationale: str | None = None,
     fix_verification: dict[str, Any] | None = None,
+    finding_class: str | None = None,
 ) -> dict[str, Any]:
     validation_errors = _validate_required_fields(
         title=title,
@@ -448,6 +486,21 @@ def create_vulnerability_report(  # noqa: PLR0912
         "integrity": integrity,
         "availability": availability,
     }
+
+    # 先归一化 CWE，再判定发现类型；静态暴露类发现使用 7.5 基线，
+    # 且基线覆盖必须发生在 _validate_cvss_parameters 之前。
+    normalized_cwe = _extract_cwe(cwe) if cwe else None
+    effective_finding_class, finding_class_error = _resolve_finding_class(
+        finding_class, normalized_cwe
+    )
+    if finding_class_error:
+        validation_errors.append(finding_class_error)
+    if (
+        effective_finding_class == "exposure"
+        and normalized_cwe in _EXPOSURE_BASELINE_CWES
+    ):
+        parsed_cvss = dict(_EXPOSURE_CVSS_BASELINE)
+
     validation_errors.extend(_validate_cvss_parameters(**parsed_cvss))
 
     parsed_locations = _normalize_code_locations(code_locations)
@@ -459,11 +512,11 @@ def create_vulnerability_report(  # noqa: PLR0912
         cve_err = _validate_cve(cve)
         if cve_err:
             validation_errors.append(cve_err)
-    if cwe:
-        cwe = _extract_cwe(cwe)
-        cwe_err = _validate_cwe(cwe)
+    if normalized_cwe:
+        cwe_err = _validate_cwe(normalized_cwe)
         if cwe_err:
             validation_errors.append(cwe_err)
+        cwe = normalized_cwe
 
     normalized_enrichment, enrichment_errors = _normalize_report_enrichment(
         finding_key=finding_key,

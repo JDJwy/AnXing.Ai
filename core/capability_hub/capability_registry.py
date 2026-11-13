@@ -423,6 +423,14 @@ _VULNERABILITY_REPORT_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
             "result": {"type": "string"},
         },
     },
+    "finding_class": {
+        "type": "string",
+        "description": (
+            "发现类型：exploit（可利用漏洞）或 exposure"
+            "（静态暴露类发现，如硬编码凭证）。"
+        ),
+        "enum": ["exploit", "exposure"],
+    },
 }
 
 
