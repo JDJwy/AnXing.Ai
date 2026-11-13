@@ -1,3 +1,4 @@
+import contextlib
 import json
 import re
 from pathlib import Path
@@ -345,6 +346,415 @@ def search_files(
 
     except (OSError, ValueError) as e:
         return {"error": f"Error searching files: {e!s}"}
+
+
+# ============================================================================
+# 密钥/凭证确定性预扫 - 静态暴露类发现的补充通道
+# ============================================================================
+# 该工具只返回“候选”而不是结论：命中行会脱敏，且不返回完整值；
+# 模型需要按 hardcoded_credentials 技能逐条读取原始行进行判定。
+_SECRET_SCAN_EXCLUDE_GLOBS = (
+    "!**/.git/**",
+    "!**/.svn/**",
+    "!**/.hg/**",
+    "!**/node_modules/**",
+    "!**/vendor/**",
+    "!**/Pods/**",
+    "!**/build/**",
+    "!**/dist/**",
+    "!**/target/**",
+    "!**/__pycache__/**",
+    "!**/.venv/**",
+    "!**/venv/**",
+    "!**/env/**",
+    "!**/coverage/**",
+    "!**/htmlcov/**",
+    "!**/*.min.js",
+    "!**/*.map",
+)
+
+_SECRET_SCAN_RULES: tuple[dict[str, str], ...] = (
+    {
+        "id": "php_define_secret",
+        "regex": (
+            r"define\s*\(\s*['\"][A-Za-z0-9_]*"
+            r"(?:PASS|PWD|SECRET|KEY|TOKEN|CREDENTIAL)[A-Za-z0-9_]*['\"]"
+            r"\s*,\s*['\"][^'\"]{6,}['\"]"
+        ),
+        "confidence": "high",
+    },
+    {
+        "id": "php_array_secret",
+        "regex": (
+            r"['\"][A-Za-z0-9_]*"
+            r"(?:pass|pwd|secret|key|token|credential)[A-Za-z0-9_]*['\"]"
+            r"\s*=>\s*['\"][^'\"]{6,}['\"]"
+        ),
+        "confidence": "high",
+    },
+    {
+        "id": "provider_api_key",
+        "regex": (
+            r"(?i)\b(?:AKIA|ASIA|ghp_|gho_|github_pat_|glpat-|xox[baprs]-|sk-|AIza)"
+            r"[-_A-Za-z0-9]{12,}\b"
+        ),
+        "confidence": "high",
+    },
+    {
+        "id": "private_key_block",
+        "regex": (
+            r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |OPENPGP )?"
+            r"PRIVATE KEY-----"
+        ),
+        "confidence": "high",
+    },
+    {
+        "id": "connection_string",
+        "regex": (
+            r"(?i)(?:mysql|postgres(?:ql)?|mongodb(?:\+srv)?|redis|rediss|"
+            r"amqp|mssql|jdbc:[a-z0-9]+)://[^:\s/'\"]+:[^@\s/'\"]+@[^\s'\"]+"
+        ),
+        "confidence": "high",
+    },
+    {
+        "id": "quoted_secret_assignment",
+        "regex": (
+            r"(?i)\b[A-Za-z0-9_]*(?:pass|pwd|secret|key|token|credential)"
+            r"[A-Za-z0-9_]*\s*[:=]\s*['\"][^'\"]{6,}['\"]"
+        ),
+        "confidence": "medium",
+    },
+    {
+        "id": "config_secret_assignment",
+        "regex": (
+            r"(?i)^\s*(?:export\s+)?[A-Za-z0-9_.-]*"
+            r"(?:pass|pwd|secret|key|token|credential)[A-Za-z0-9_.-]*"
+            r"\s*[:=]\s*[^\s#'\"]{6,}\s*$"
+        ),
+        "confidence": "medium",
+    },
+)
+
+_SECRET_RULES_BY_ID = {rule["id"]: rule for rule in _SECRET_SCAN_RULES}
+_SECRET_ASSIGNMENT_RULES = frozenset(
+    {
+        "php_define_secret",
+        "php_array_secret",
+        "quoted_secret_assignment",
+        "config_secret_assignment",
+    }
+)
+
+_SECRET_PLACEHOLDER_VALUES = frozenset(
+    {
+        "changeme",
+        "change_me",
+        "change-me",
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "your_password_here",
+        "yourpassword",
+        "your_secret",
+        "your_secret_here",
+        "example",
+        "dummy",
+        "test",
+        "sample",
+        "placeholder",
+        "todo",
+        "none",
+        "null",
+        "true",
+        "false",
+        "utf8",
+        "utf-8",
+        "localhost",
+        "127.0.0.1",
+        "default",
+        "undefined",
+    }
+)
+
+_SECRET_ENV_REF_PATTERN = re.compile(
+    r"(?i)(?:getenv\s*\(|\$_ENV|\$_SERVER|\$[A-Za-z_][A-Za-z0-9_]*\b|"
+    r"os\.environ|process\.env|env\s*\(|\$\{[^}]+\}|\{\{.*?\}\}|"
+    r"%[A-Za-z_][A-Za-z0-9_]*%)"
+)
+
+_SECRET_TEST_PATH_PATTERN = re.compile(
+    r"(?i)(?:^|/)(?:tests?|spec|specs|fixtures?|examples?|samples?|docs?|mocks?)(?:/|$)"
+)
+
+
+def _is_placeholder_secret(value: str) -> bool:  # noqa: PLR0911
+    """判断值是否为占位符、环境变量引用或明显非机密内容。"""
+    if not value:
+        return True
+    cleaned = value.strip().strip("'\"")
+    if len(cleaned) < 6:
+        return True
+    lowered = cleaned.lower()
+    if lowered in _SECRET_PLACEHOLDER_VALUES:
+        return True
+    if cleaned.startswith(("<", "${", "{{", "%(")) or cleaned.endswith(">"):
+        return True
+    if re.fullmatch(r"[xX*.\-_]+", cleaned):
+        return True
+    if len(set(cleaned)) == 1:
+        return True
+    if _SECRET_ENV_REF_PATTERN.search(cleaned):
+        return True
+    return bool(re.match(r"^(?:https?://|/|\./|\.\./|[A-Za-z]:\\)", cleaned))
+
+
+def _mask_secret_value(value: str, rule_id: str) -> str:
+    """脱敏返回值；绝不返回完整密钥。"""
+    cleaned = value.strip()
+    if rule_id == "connection_string":
+        # 贪婪匹配到最后一个 @，兼容口令本身含 @ 的连接串，避免只遮住前半段。
+        return re.sub(r"(://[^:/@\s]+:)(.*)(@)", r"\1***\3", cleaned)
+    if rule_id == "private_key_block":
+        return cleaned
+    if len(cleaned) < 10:
+        return "*" * len(cleaned)
+    return f"{cleaned[:3]}***{cleaned[-2:]}"
+
+
+def _extract_secret_name_value(  # noqa: PLR0911
+    rule_id: str, matched_text: str
+) -> tuple[str, str]:
+    """从命中片段中提取名称与值。"""
+    if rule_id == "php_define_secret":
+        match = re.search(
+            r"define\s*\(\s*['\"]([A-Za-z0-9_]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]",
+            matched_text,
+        )
+        if match:
+            return match.group(1), match.group(2)
+    elif rule_id == "php_array_secret":
+        match = re.search(
+            r"['\"]([A-Za-z0-9_]+)['\"]\s*=>\s*['\"]([^'\"]+)['\"]",
+            matched_text,
+        )
+        if match:
+            return match.group(1), match.group(2)
+    elif rule_id in {"quoted_secret_assignment", "config_secret_assignment"}:
+        match = re.search(
+            r"([A-Za-z0-9_.-]+)\s*[:=]\s*['\"]?([^'\"\s#]+)",
+            matched_text,
+        )
+        if match:
+            return match.group(1), match.group(2)
+    elif rule_id == "connection_string":
+        return "connection_string", re.sub(r"[),;]+$", "", matched_text)
+    elif rule_id == "private_key_block":
+        return "private_key", matched_text
+    elif rule_id == "provider_api_key":
+        return "provider_api_key", matched_text
+    return "secret", matched_text
+
+
+def _classify_secret_match(line_text: str) -> tuple[str, str, str] | None:
+    """按规则顺序识别一行中的密钥候选，返回 (rule, name, value)。"""
+    for rule in _SECRET_SCAN_RULES:
+        match = re.search(rule["regex"], line_text)
+        if match:
+            name, value = _extract_secret_name_value(rule["id"], match.group(0))
+            return rule["id"], name, value
+    return None
+
+
+def _parse_rg_json_matches(stdout: str) -> tuple[list[dict[str, Any]], bool]:
+    """解析 `rg --json` 输出，返回 (匹配列表, 是否被截断)。
+
+    使用 JSON 格式是为了正确处理带冒号的路径（`path:line:content` 无法可靠拆分）。
+    对截断标记、非法 JSON 行做跳过处理，避免沙箱输出裁剪导致整个工具失败。
+    """
+    matches: list[dict[str, Any]] = []
+    clipped = False
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "<response clipped>" in line or line.startswith("<response"):
+            clipped = True
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if payload.get("type") != "match":
+            continue
+        data = payload.get("data", {})
+        path_info = data.get("path", {})
+        file_path = path_info.get("text") or ""
+        if not file_path and path_info.get("bytes"):
+            with contextlib.suppress(Exception):
+                import base64
+
+                file_path = base64.b64decode(path_info["bytes"]).decode("utf-8", "replace")
+        lines_info = data.get("lines", {})
+        line_text = lines_info.get("text") or ""
+        if not line_text and lines_info.get("bytes"):
+            with contextlib.suppress(Exception):
+                import base64
+
+                line_text = base64.b64decode(lines_info["bytes"]).decode("utf-8", "replace")
+        line_number = data.get("line_number")
+        if not file_path or not line_number:
+            continue
+        matches.append(
+            {
+                "file": file_path,
+                "line": int(line_number),
+                "text": line_text.rstrip("\r\n"),
+            }
+        )
+    return matches, clipped
+
+
+def _build_secret_scan_command(path: str) -> str:
+    """构建单次 rg 扫描命令；路径和正则都经过 shell 转义。"""
+    import shlex
+
+    parts = [
+        "rg",
+        "--json",
+        "--line-number",
+        "--no-heading",
+        "--color",
+        "never",
+        "--hidden",
+        "--no-ignore",
+        "--max-count",
+        "20",
+        "--max-columns",
+        "500",
+        "--max-filesize",
+        "2M",
+    ]
+    for glob in _SECRET_SCAN_EXCLUDE_GLOBS:
+        parts.extend(["--glob", glob])
+    for rule in _SECRET_SCAN_RULES:
+        parts.extend(["-e", rule["regex"]])
+    parts.append("--")
+    parts.append(path)
+    return " ".join(shlex.quote(part) for part in parts)
+
+
+def _relative_to_workspace(file_path: str) -> str:
+    with contextlib.suppress(ValueError, OSError):
+        return str(Path(file_path).resolve().relative_to(Path("/workspace"))).replace("\\", "/")
+    return file_path.replace("\\", "/")
+
+
+@register_tool
+def scan_secrets(path: str, max_results: int = 40) -> dict[str, Any]:
+    """确定性预扫源码/配置中的硬编码凭证候选。
+
+    该工具只做规则匹配和脱敏，不代表漏洞已确认。候选需要模型用
+    `search_files`/`str_replace_editor` 读取原始行后，按
+    hardcoded_credentials 技能判定，再通过 create_vulnerability_report 的
+    finding_class="exposure" 提交。
+    """
+    from openhands_aci.utils.shell import run_shell_cmd
+
+    try:
+        path_obj = Path(path)
+        if not path_obj.is_absolute():
+            path = str(Path("/workspace") / path_obj)
+
+        if not Path(path).exists():
+            return {"error": f"Directory not found: {path}"}
+        if not Path(path).is_dir():
+            return {"error": f"Path is not a directory: {path}"}
+
+        if max_results is None or max_results <= 0:
+            max_results = 40
+        max_results = min(int(max_results), 100)
+
+        cmd = _build_secret_scan_command(path)
+        exit_code, stdout, stderr = run_shell_cmd(cmd)
+
+        warnings: list[str] = []
+        if exit_code not in {0, 1, 2}:
+            return {
+                "error": f"Error scanning secrets: {stderr or f'rg exited with {exit_code}'}"
+            }
+        if exit_code == 2:
+            warnings.append("rg 返回码为 2，结果可能不完整，请检查目标路径权限或正则兼容性。")
+
+        raw_matches, clipped = _parse_rg_json_matches(stdout)
+        if clipped:
+            warnings.append("工具输出被截断，结果可能不完整；可缩小路径或使用 search_files 补充。")
+
+        candidates: list[dict[str, Any]] = []
+        filtered_placeholders = 0
+        filtered_duplicates = 0
+        seen: set[tuple[str, int]] = set()
+
+        for match in raw_matches:
+            classified = _classify_secret_match(match["text"])
+            if not classified:
+                continue
+            rule_id, name, value = classified
+            if rule_id in _SECRET_ASSIGNMENT_RULES and _is_placeholder_secret(value):
+                filtered_placeholders += 1
+                continue
+
+            dedupe_key = (match["file"], match["line"])
+            if dedupe_key in seen:
+                filtered_duplicates += 1
+                continue
+            seen.add(dedupe_key)
+
+            is_test_path = bool(_SECRET_TEST_PATH_PATTERN.search(match["file"]))
+            confidence = "low" if is_test_path else _SECRET_RULES_BY_ID[rule_id]["confidence"]
+            candidates.append(
+                {
+                    "rule": rule_id,
+                    "file": match["file"],
+                    "relative_path": _relative_to_workspace(match["file"]),
+                    "line": match["line"],
+                    "name": name,
+                    "value_preview": _mask_secret_value(value, rule_id),
+                    "confidence": confidence,
+                    "path_class": "test" if is_test_path else "production",
+                }
+            )
+
+        confidence_rank = {"high": 0, "medium": 1, "low": 2}
+        candidates.sort(
+            key=lambda item: (
+                confidence_rank.get(item["confidence"], 3),
+                item["relative_path"],
+                item["line"],
+            )
+        )
+
+        total_matches = len(candidates)
+        truncated = total_matches > max_results
+        results = candidates[:max_results]
+
+        return {
+            "path": path,
+            "results": results,
+            "total_matches": total_matches,
+            "returned": len(results),
+            "truncated": truncated,
+            "warnings": warnings,
+            "note": (
+                "静态候选，不代表已确认漏洞。请逐条读取原始行并按 hardcoded_credentials "
+                '技能判定；确认后以 finding_class="exposure" 提交报告。'
+            ),
+        }
+
+    except TimeoutError:
+        return {"error": "Error scanning secrets: 扫描超时，请缩小路径后重试。"}
+    except (OSError, ValueError) as e:
+        return {"error": f"Error scanning secrets: {e!s}"}
 
 
 # ruff: noqa: TRY300

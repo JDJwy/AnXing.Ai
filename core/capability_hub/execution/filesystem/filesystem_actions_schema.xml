@@ -85,6 +85,39 @@
   </function>
     </examples>
   </tool>
+  <tool name="scan_secrets">
+    <description>确定性预扫源码和配置中的硬编码凭证候选（口令、密钥、令牌、连接串、私钥）。
+
+该工具是只读扫描，只返回候选而不是漏洞结论。它会按内置规则匹配、过滤明显占位符/环境变量引用，并对返回值脱敏；不会返回完整密钥值。命中后必须用 search_files 或 str_replace_editor 读取原始行，确认值不是占位符且随产品分发，再按 hardcoded_credentials 技能判定。
+
+适用目标：源码常量（define/const/赋值）、配置文件（.env、application.yml、application.properties、config.php、appsettings.json）、连接串、私钥块、云/第三方 API key。默认排除 .git、node_modules、vendor、build、dist、target、__pycache__、venv 等目录。
+
+若目标镜像未包含该工具，使用 search_files 配合 hardcoded_credentials 技能中的正则作为回退方案。</description>
+    <parameters>
+      <parameter name="path" type="string" required="true">
+        <description>要扫描的目录路径；相对路径按 /workspace 解析</description>
+      </parameter>
+      <parameter name="max_results" type="integer" required="false">
+        <description>最多返回的候选数量，默认 40，最大 100</description>
+      </parameter>
+    </parameters>
+    <returns type="Dict[str, Any]">
+      <description>响应包含：results（候选列表）、total_matches、returned、truncated、warnings、note。
+每个候选包含：rule（规则 ID）、file（绝对路径）、relative_path（相对 /workspace 的路径）、line（行号）、name（变量/配置项名）、value_preview（脱敏值）、confidence（high/medium/low）、path_class（production/test）。</description>
+    </returns>
+    <notes>
+  - 只读扫描，不修改文件
+  - 返回值已脱敏，禁止把 value_preview 当作完整密钥使用
+  - 候选不等于已确认漏洞，必须读取原始行后判定
+  - 测试目录中的命中会标记为 low confidence，不直接过滤
+    </notes>
+    <examples>
+  <function=scan_secrets>
+  <parameter=path>/workspace</parameter>
+  <parameter=max_results>40</parameter>
+  </function>
+    </examples>
+  </tool>
   <tool name="str_replace_editor">
     <description>用于查看、创建和编辑文件的文本编辑器工具。</description>
     <parameters>
