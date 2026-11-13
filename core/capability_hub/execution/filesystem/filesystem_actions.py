@@ -587,15 +587,21 @@ def _parse_rg_json_matches(stdout: str) -> tuple[list[dict[str, Any]], bool]:
             continue
         if payload.get("type") != "match":
             continue
-        data = payload.get("data", {})
-        path_info = data.get("path", {})
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            continue
+        path_info = data.get("path")
+        if not isinstance(path_info, dict):
+            path_info = {}
         file_path = path_info.get("text") or ""
         if not file_path and path_info.get("bytes"):
             with contextlib.suppress(Exception):
                 import base64
 
                 file_path = base64.b64decode(path_info["bytes"]).decode("utf-8", "replace")
-        lines_info = data.get("lines", {})
+        lines_info = data.get("lines")
+        if not isinstance(lines_info, dict):
+            lines_info = {}
         line_text = lines_info.get("text") or ""
         if not line_text and lines_info.get("bytes"):
             with contextlib.suppress(Exception):
@@ -605,10 +611,14 @@ def _parse_rg_json_matches(stdout: str) -> tuple[list[dict[str, Any]], bool]:
         line_number = data.get("line_number")
         if not file_path or not line_number:
             continue
+        try:
+            parsed_line_number = int(line_number)
+        except (TypeError, ValueError):
+            continue
         matches.append(
             {
                 "file": file_path,
-                "line": int(line_number),
+                "line": parsed_line_number,
                 "text": line_text.rstrip("\r\n"),
             }
         )
@@ -686,7 +696,7 @@ def scan_secrets(path: str, max_results: int = 40) -> dict[str, Any]:
         if exit_code == 2:
             warnings.append("rg 返回码为 2，结果可能不完整，请检查目标路径权限或正则兼容性。")
 
-        raw_matches, clipped = _parse_rg_json_matches(stdout)
+        raw_matches, clipped = _parse_rg_json_matches(stdout or "")
         if clipped:
             warnings.append("工具输出被截断，结果可能不完整；可缩小路径或使用 search_files 补充。")
 

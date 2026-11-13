@@ -122,6 +122,9 @@ def test_parse_rg_json_handles_colon_paths_and_clipped_output() -> None:
     stdout = "\n".join(
         [
             _rg_match("/workspace/a:b.php", 12, "define('DB_PASS', 'Pr0d@mysql_2026');"),
+            '{"type":"match","data":{"path":{"text":"/workspace/b.php"},'
+            '"lines":{"text":"x"},"line_number":"bad"}}',
+            '{"type":"match","data":["unexpected"]}',
             "<response clipped>",
             "not-json",
         ]
