@@ -78,6 +78,20 @@ _EXPOSURE_CVSS_BASELINE: dict[str, str] = {
     "availability": "N",
 }
 
+# 内存读取类发现的 CVSS 基线：AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N = 7.5 High。
+# 仅对 CWE-125（越界读取）生效；显式 finding_class="exploit" 时保留模型自评。
+_MEMORY_READ_CWES = frozenset({"CWE-125"})
+_MEMORY_READ_CVSS_BASELINE: dict[str, str] = {
+    "attack_vector": "N",
+    "attack_complexity": "L",
+    "privileges_required": "N",
+    "user_interaction": "N",
+    "scope": "U",
+    "confidentiality": "H",
+    "integrity": "N",
+    "availability": "N",
+}
+
 
 def parse_cvss_xml(xml_str: str) -> dict[str, str] | None:
     if not xml_str or not xml_str.strip():
@@ -279,19 +293,23 @@ def _resolve_finding_class(
 ) -> tuple[str, str | None]:
     """解析发现类型，返回 (有效类型, 错误信息)。
 
-    - 显式传入 exploit/exposure 时以传入值为准；
+    - 显式传入 exploit/exposure/memory_read 时以传入值为准；
     - 未传入时，硬编码凭证/密钥类 CWE 默认按 exposure 处理；
+    - 未传入时，CWE-125 越界读取默认按 memory_read 处理；
     - 其他情况保持原行为（exploit）。
     """
     if finding_class is not None and str(finding_class).strip():
         normalized = str(finding_class).strip().lower()
-        if normalized not in {"exploit", "exposure"}:
+        if normalized not in {"exploit", "exposure", "memory_read"}:
             return "exploit", (
-                f"Invalid finding_class: {finding_class}. Must be one of: ['exploit', 'exposure']"
+                f"Invalid finding_class: {finding_class}. "
+                "Must be one of: ['exploit', 'exposure', 'memory_read']"
             )
         return normalized, None
     if normalized_cwe in _DEFAULT_EXPOSURE_CWES:
         return "exposure", None
+    if normalized_cwe in _MEMORY_READ_CWES:
+        return "memory_read", None
     return "exploit", None
 
 
@@ -500,6 +518,11 @@ def create_vulnerability_report(  # noqa: PLR0912
         and normalized_cwe in _EXPOSURE_BASELINE_CWES
     ):
         parsed_cvss = dict(_EXPOSURE_CVSS_BASELINE)
+    elif (
+        effective_finding_class == "memory_read"
+        and normalized_cwe in _MEMORY_READ_CWES
+    ):
+        parsed_cvss = dict(_MEMORY_READ_CVSS_BASELINE)
 
     validation_errors.extend(_validate_cvss_parameters(**parsed_cvss))
 

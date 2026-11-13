@@ -426,10 +426,11 @@ _VULNERABILITY_REPORT_FIELD_SCHEMAS: dict[str, dict[str, Any]] = {
     "finding_class": {
         "type": "string",
         "description": (
-            "发现类型：exploit（可利用漏洞）或 exposure"
-            "（静态暴露类发现，如硬编码凭证）。"
+            "发现类型：exploit（可利用漏洞）、exposure"
+            "（静态暴露类发现，如硬编码凭证）或 memory_read"
+            "（越界读取类发现，CWE-125）。"
         ),
-        "enum": ["exploit", "exposure"],
+        "enum": ["exploit", "exposure", "memory_read"],
     },
 }
 
