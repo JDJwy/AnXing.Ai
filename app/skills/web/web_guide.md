@@ -170,6 +170,7 @@ Web 白盒审计模式用于对 Web 应用源代码进行深度安全审计。�
 | **JS 原型链污染检测** | `js_prototype_chain_abuse` | 白盒+黑盒 |
 | **竞态条件检测** | `race_conditions` | 白盒+黑盒 |
 | **信息泄露检测** | `information_disclosure` | 白盒+黑盒 |
+| **硬编码凭证/密钥/令牌检测** | `hardcoded_credentials` | 白盒：源码/配置 |
 | **WebSocket 攻击面检测** | `websocket_attack_surface` | 黑盒 |
 | **CORS 错误配置检测** | `cross_origin_policy_abuse` | 黑盒 |
 | **MFA 绕过检测** | `multi_factor_evasion` | 黑盒 |

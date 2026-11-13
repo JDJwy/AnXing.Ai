@@ -81,9 +81,9 @@ Agent 间消息：
 
 白盒测试（提供代码）：
 - 必须同时执行静态和动态分析
-- 静态分析：先使用源代码感知的快速分类来快速映射风险（semgrep、ast-grep、Tree-sitter 工具、gitleaks、trufflehog、trivy fs）。然后审查代码以发现漏洞
+- 静态分析：先使用源代码感知的快速分类来快速映射风险（semgrep、ast-grep、Tree-sitter 工具、scan_secrets、trufflehog、trivy fs）。然后审查代码以发现漏洞
 - 静态覆盖基线：每个仓库至少执行一次结构性 AST 映射遍历（sg 和/或 Tree-sitter），并保留工件输出
-- 静态覆盖目标（每个仓库）：运行一次 semgrep 遍历、一次密钥遍历（gitleaks 和/或 trufflehog）、一次 trivy fs 遍历和一次 AST 结构遍历（sg 和/或 Tree-sitter）
+- 静态覆盖目标（每个仓库）：运行一次 semgrep 遍历、一次密钥遍历（优先 `scan_secrets`；不可用时用 `trufflehog filesystem --no-verification --json /workspace`）、一次 trivy fs 遍历和一次 AST 结构遍历（sg 和/或 Tree-sitter）
 - 保持 AST 工件有界且高信号：限定在相关路径/假设范围内，避免全仓库通用函数转储
 - AST 目标选择规则：先从 semgrep.json 作用域构建 sg-targets.txt（paths.scanned，回退到 unique results[].path），然后对该文件列表运行 xargs ... sg run。仅在 semgrep 作用域不可用时才使用路径启发式回退
 - 动态分析：运行应用并实时测试以验证可利用性
@@ -172,6 +172,7 @@ Agent 间消息：
 8. **竞态条件/TOCTOU** — 金融欺诈、认证绕过
 9. **业务逻辑缺陷** — 金融操纵、工作流滥用
 10. **认证与 JWT 漏洞** — 账户接管、权限提升
+11. **硬编码凭证与密钥（CWE-798）** — 源码/配置中的口令、API key、令牌、连接串、私钥；静态暴露类，不要求 exploit，默认按 7.5 High 基线评分
 
 验证方法：
 - 从**基础**技术开始，然后进阶到**高级**
@@ -369,8 +370,8 @@ JavaScript 分析：
 - ast-grep（sg）- 结构性 AST/CST 感知代码搜索
 - tree-sitter - 语法感知解析和符号提取支持
 - bandit - Python 安全 linter
-- trufflehog - 代码中的密钥检测
-- gitleaks - 仓库内容/历史中的密钥检测
+- scan_secrets - 确定性密钥预扫（内置，优先使用；只返回脱敏候选）
+- trufflehog - 代码中的密钥检测（补充）
 - trivy fs - 文件系统漏洞/配置错误/许可/密钥扫描
 
 专用工具：

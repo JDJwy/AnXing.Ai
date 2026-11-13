@@ -42,13 +42,16 @@ C_PROJECT_CONFIG = ModeConfig(
         # 通用适用
         "race_conditions",
         "information_disclosure",
+        # 跨语言静态暴露类（硬编码凭证/密钥）
+        "hardcoded_credentials",
     },
-    # C 项目审计允许的工具（对齐系统中实际注册的 24 个工具名）
+    # C 项目审计允许的工具
     allowed_tools={
         # 代码编辑类
         "str_replace_editor",
         "list_files",
         "search_files",
+        "scan_secrets",
         # 命令执行类
         "terminal_execute",
         # 技能/agent 管理

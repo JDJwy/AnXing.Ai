@@ -39,6 +39,7 @@ WEB_CONFIG = ModeConfig(
         "js_prototype_chain_abuse",
         "race_conditions",
         "information_disclosure",
+        "hardcoded_credentials",
         "websocket_attack_surface",
         "cross_origin_policy_abuse",
         "multi_factor_evasion",
@@ -72,6 +73,7 @@ WEB_CONFIG = ModeConfig(
         "str_replace_editor",
         "list_files",
         "search_files",
+        "scan_secrets",
         # 命令执行类
         "terminal_execute",
         # 技能/agent 管理

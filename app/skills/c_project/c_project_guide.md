@@ -339,12 +339,14 @@ mkdir -p build && cd build && cmake .. -DWITH_DOCS=OFF -DWITH_TESTS=OFF && make 
    | 代码架构映射（纯理解任务） | 只需 `c_project`，可不传 skills |
    | 格式化字符串审查 | `format_string` |
    | 密码学审计 | `c_crypto_audit` |
+   | 硬编码凭证/密钥/令牌审计 | `hardcoded_credentials` |
    | 命令注入审计 | `command_injection` |
    | 误报排除与验证 | `false_positive_elimination` |
    | 反证思维验证 | `adversarial_verification` |
    | 编译构建与动态验证 | `build_verification` |
 4. **如果子 agent 需要额外知识**，子 agent 自身可在运行时使用 `load_skill` 按需加载
 5. **不要加载与 C 项目无关的技能** — 如下技能已被禁止：xss、sql_injection、ssrf、csrf 等 Web 安全类技能，以及 nmap、sqlmap 等工具类技能。工具级约束已生效，你只能选择白名单内的技能
+6. **例外：`hardcoded_credentials` 属于跨语言静态暴露类技能，不依赖具体语言或 Web 运行时，允许在 C 项目审计中使用**。当源码或配置中出现 `define`、常量赋值、连接串、私钥块时，按该技能判定并报告
 
 ## 误报预防
 
