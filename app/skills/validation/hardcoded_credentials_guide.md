@@ -35,6 +35,8 @@ define\s*\(\s*['"][A-Za-z0-9_]*(PASS|PWD|SECRET|KEY|TOKEN|CREDENTIAL)[A-Za-z0-9_
 
 4. 可选：如果镜像内存在 `trufflehog`，运行 `trufflehog filesystem --no-verification --json /workspace` 作为补充候选；不要把“未验证”直接当成误报。
 
+> 每条正则单独调用一次 `search_files`，不要把整段正则当成一个模式。
+
 > `scan_secrets` 返回的是候选，不是结论。不要直接把 `value_preview` 当完整密钥写进报告，也不要把工具输出原文贴进报告。
 
 ## 判定规则
