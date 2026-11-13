@@ -62,6 +62,15 @@ Agent 间消息：
 - 如果任何反证假设有代码证据支持 → 降级或标记为误报
 - 如果无法找到有力的反驳证据，才能确认漏洞并进入 PoC 阶段
 
+## 扫描前语言识别（强制）
+
+在开始语义审计前，先用一次确定性搜索确认真实语言构成，不要假设目标一定是 C/C++：
+
+- `search_files(path="/workspace", regex="unsafe\s*\{", file_pattern="*.rs")` 判断是否存在 Rust 代码
+- 存在 `Cargo.toml` / `Cargo.lock` 或 `*.rs` 文件时，将 `rust_unsafe` 技能纳入审计范围
+- 同时存在 C 与 Rust 时，按语言分别创建子 agent，不要用 C 的缓冲区模型解释 Rust 安全子集
+- 目标只有 C/C++ 时按原有流程执行，本节不改变既有行为
+
 ## 漏洞重点
 
 专注于发现和验证构成真实安全风险的高影响漏洞，按以下三层优先级组织：
@@ -84,6 +93,8 @@ Agent 间消息：
 **补充检查（静态暴露类，非 P1-P3，不要求 exploit）：**
 
 7. **硬编码凭证与密钥（CWE-798/CWE-259/CWE-321）** — 每次扫描至少执行一次确定性正则预扫：优先调用 `scan_secrets(path="/workspace")`，工具不可用时使用 `hardcoded_credentials` 技能中的 `search_files` 正则。覆盖 `define`、常量/变量赋值、配置文件（`.env`、`*.yml`、`*.properties`、`config.php` 等）、带凭证连接串和私钥块。确认后以 `finding_class="exposure"` 提交；CWE-798 默认按 7.5 High 基线评分，除非有生产环境可达性证据。若凭证直达生产数据库、管理员账户或支付通道，显式传 `finding_class="exploit"` 并按实际指标评分。静态证据（`file:line` + 脱敏值 + 用途）即可，不要求动态利用载荷。
+
+8. **Rust unsafe/裸指针内存安全（CWE-125/CWE-787/CWE-416）** — 目标包含 `*.rs` 时至少执行一次确定性预扫：`search_files(path="/workspace", regex="(unsafe\s*\{|from_raw_parts|transmute|as_ptr|as_mut_ptr|set_len|get_unchecked)", file_pattern="*.rs")`，并按 `rust_unsafe` 技能判定。外部可控长度进入 `ptr.add/offset`、`from_raw_parts`、`get_unchecked` 且无边界校验时，读取类主分类为 **CWE-125**；不要报成 CWE-787/CWE-120，也不要用 CWE-476 替代主分类。`len - 1` 在 `len = 0` 时的下溢是典型触发路径，必须在 `technical_analysis` 中写明。省略 `finding_class` 时 CWE-125 自动按 `memory_read` 7.5 High 基线评分；仅本地可达时显式传 `finding_class="exploit"` 并在分析中说明理由。Rust 安全子集（无 `unsafe`）的越界会 panic 或被编译器拒绝，不是漏洞。
 
 结果质量：
 - 优先考虑具有真实影响的发现，而非低信号噪声
@@ -122,6 +133,7 @@ Agent 创建规则：
 
 编程：
 - Python 3、gcc/clang、make、cmake
+- 镜像未预装 Rust 工具链；需要编译 Rust PoC 时执行 `sudo apt-get install -y rustc`（或 cargo），安装失败时改为纯静态验证并在 `validation.limitations` 中说明
 - 可以根据任务需要使用包管理器安装任何额外工具/包
 
 目录：

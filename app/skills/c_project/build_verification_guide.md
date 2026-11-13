@@ -322,6 +322,42 @@ str_replace_editor(command="view", path="/workspace/src/auth.c")
 | `fatal error: cannot create target` | 缺少构建目标 | `make help` 查看可用 target，尝试 `make all` 或 `make` |
 | `No such file or directory` for a dependency | 内嵌依赖未编译 | 先进入 deps/ 目录编译内嵌依赖 |
 
+## Rust 目标编译验证
+
+镜像默认未预装 Rust 工具链，需要动态验证时先安装：
+
+```bash
+sudo apt-get update && sudo apt-get install -y rustc
+rustc --version
+```
+
+单文件 PoC（不依赖 Cargo，适合验收样例）：
+
+```bash
+rustc --edition 2021 -O /workspace/poc.rs -o /tmp/rust_poc
+/tmp/rust_poc; echo "exit=$?"
+```
+
+Cargo 工程：
+
+```bash
+cd /workspace/<crate> && cargo build --release 2>&1 | tail -40
+```
+
+调试构建检查越界（Rust 1.70+ 起 `debug_assertions` 默认开启边界检查，仅对安全切片生效）：
+
+```bash
+rustc --edition 2021 -C debug-assertions=on /workspace/poc.rs -o /tmp/rust_poc_dbg
+/tmp/rust_poc_dbg
+```
+
+注意事项：
+
+1. `unsafe` 裸指针越界不保证崩溃——越界读取可能静默返回垃圾值，`exit=0` 不能证明无漏洞；以 ASAN 或 Miri 结果为准。
+2. 需要更强的动态证据时安装 `cargo-miri`：`cargo +nightly miri run`，可捕获部分未定义行为。
+3. `apt-get install rustc` 失败（无网络/源不可用）时不要反复重试，转为静态分析，并在报告中写明 `validation.methods=["static_analysis"]` 与 `validation.limitations`。
+4. 安装耗时超过 2 分钟时放弃动态验证，优先保证审计覆盖。
+
 ## 重要提醒
 
 1. **优先使用包管理器安装 `-dev` 包** — 运行时包（不含头文件）无法用于编译，需要对应的开发包

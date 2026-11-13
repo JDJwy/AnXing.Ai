@@ -42,6 +42,8 @@ C_PROJECT_CONFIG = ModeConfig(
         # 通用适用
         "race_conditions",
         "information_disclosure",
+        # Rust unsafe/裸指针内存安全（按目标语言自动派生）
+        "rust_unsafe",
         # 跨语言静态暴露类（硬编码凭证/密钥）
         "hardcoded_credentials",
     },
