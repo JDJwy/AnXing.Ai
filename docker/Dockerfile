@@ -47,7 +47,7 @@ RUN apt-get update && \
     nodejs npm pipx \
     libcap2-bin \
     gdb \
-    gcc-*-plugin-dev \
+    gcc-15-plugin-dev \
     cmake make \
     afl++ \
     tmux \
@@ -55,7 +55,6 @@ RUN apt-get update && \
     libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libpango-1.0-0 libcairo2 libasound2t64 \
     fonts-unifont fonts-noto-color-emoji fonts-freefont-ttf fonts-dejavu-core ttf-bitstream-vera \
     libnss3-tools \
-    # C 项目构建依赖（用于 mosquitto 等 C 项目源码审计）
     libcjson-dev \
     libsqlite3-dev \
     libmicrohttpd-dev \
@@ -154,11 +153,11 @@ USER root
 
 RUN curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin
 
-RUN apt-get update && apt-get install -y zaproxy
+RUN for i in 1 2 3; do apt-get update && apt-get install -y zaproxy && break || sleep 10; done
 
 RUN curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
 
-RUN apt-get install -y wapiti
+RUN for i in 1 2 3; do apt-get update && apt-get install -y wapiti && break || sleep 10; done
 
 USER pentester
 
